@@ -37,7 +37,7 @@ PASS  uac (6.31s)
 
 ## Write a scenario
 
-An agent is one SIP endpoint with its own UDP socket. To test a SUT, put the caller aand the callee
+An agent is one SIP endpoint with its own UDP socket. To test a SUT, put the caller and the callee
 in one file: alice sends to the SUT, and bob binds the address the SUT routes the call to.
 
 ```lua

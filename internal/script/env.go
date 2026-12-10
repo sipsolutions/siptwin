@@ -1,0 +1,150 @@
+// Package script is the Lua API of siptwin scenarios: agent{}, messages,
+// templates, sdp, rtp and the helpers sleep, log, check and fail.
+//
+// One Env holds the state of one running test file. Everything here runs
+// on the script goroutine, the only goroutine that touches the Lua state.
+package script
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+	"time"
+
+	lua "github.com/yuin/gopher-lua"
+
+	"siptwin/internal/agent"
+)
+
+// Env is the state of one running test file.
+type Env struct {
+	Vars       map[string]string
+	OldCallIDs map[string]bool // Call-IDs of earlier files; read-only
+	NewID      func() string   // makes Call-IDs, tags and branches; random when nil
+	Tap        func(at time.Time, src, dst netip.AddrPort, datagram []byte)
+	OnEvent    func(agent.Event)
+	Log        func(text string) // receives log() output and check failures
+
+	Failures []Failure // test failures, in order
+
+	ctx       context.Context
+	stop      *lua.LUserData // raised to end the file after a failure
+	agents    []*agentObj
+	templates map[string]*lua.LFunction // compiled {{ }} expressions
+}
+
+// Failure is one test failure.
+type Failure struct {
+	Where string // "tests/call.lua:12"
+	Msg   string
+}
+
+// Open installs the siptwin API in L.
+func (e *Env) Open(ctx context.Context, L *lua.LState) {
+	e.ctx = ctx
+	e.stop = L.NewUserData()
+	e.templates = make(map[string]*lua.LFunction)
+
+	L.SetGlobal("agent", L.NewFunction(e.newAgent))
+	L.SetGlobal("sleep", L.NewFunction(e.sleep))
+	L.SetGlobal("log", L.NewFunction(e.log))
+	L.SetGlobal("check", L.NewFunction(e.check))
+	L.SetGlobal("fail", L.NewFunction(e.fail))
+
+	vars := L.NewTable()
+	for k, v := range e.Vars {
+		vars.RawSetString(k, lua.LString(v))
+	}
+	L.SetGlobal("vars", vars)
+
+	openMessage(L)
+	openSDP(L)
+	e.openAgent(L)
+}
+
+// IsStop reports whether a Lua error is the one raised after a failure.
+func (e *Env) IsStop(err error) bool {
+	apiErr, ok := errors.AsType[*lua.ApiError](err)
+	return ok && apiErr.Object == e.stop
+}
+
+// Close closes every socket and RTP stream of the file.
+func (e *Env) Close() {
+	for _, a := range e.agents {
+		a.rtp.Close()
+		a.sip.Close()
+	}
+	e.agents = nil
+}
+
+// CallIDs returns the Call-IDs the file's agents used.
+func (e *Env) CallIDs() []string {
+	var ids []string
+	for _, a := range e.agents {
+		ids = append(ids, a.sip.KnownCallIDs()...)
+	}
+	return ids
+}
+
+// addFailure records a failure at the script line that called the current
+// Go function.
+func (e *Env) addFailure(L *lua.LState, msg string) {
+	e.Failures = append(e.Failures, Failure{Where: strings.TrimSuffix(L.Where(1), ":"), Msg: msg})
+}
+
+// failNow records a failure and ends the file.
+func (e *Env) failNow(L *lua.LState, msg string) {
+	e.addFailure(L, msg)
+	L.Error(e.stop, 0)
+}
+
+// interrupted ends the file when the run is cancelled (Ctrl-C).
+func interrupted(L *lua.LState) {
+	L.RaiseError("interrupted")
+}
+
+// sleep(ms)
+func (e *Env) sleep(L *lua.LState) int {
+	ms := L.CheckNumber(1)
+	select {
+	case <-time.After(time.Duration(float64(ms) * float64(time.Millisecond))):
+	case <-e.ctx.Done():
+		interrupted(L)
+	}
+	return 0
+}
+
+// log(...)
+func (e *Env) log(L *lua.LState) int {
+	parts := make([]string, L.GetTop())
+	for i := range parts {
+		parts[i] = L.ToStringMeta(L.Get(i + 1)).String()
+	}
+	e.print(strings.Join(parts, " "))
+	return 0
+}
+
+// check(cond, msg) records a failure when cond is false, and goes on.
+func (e *Env) check(L *lua.LState) int {
+	if lua.LVAsBool(L.Get(1)) {
+		return 0
+	}
+	msg := L.OptString(2, "check failed")
+	e.addFailure(L, msg)
+	e.print(fmt.Sprintf("check failed: %s (%s)", msg, strings.TrimSuffix(L.Where(1), ":")))
+	return 0
+}
+
+// fail(msg) records a failure and ends the file.
+func (e *Env) fail(L *lua.LState) int {
+	e.failNow(L, L.OptString(1, "fail() called"))
+	return 0
+}
+
+func (e *Env) print(text string) {
+	if e.Log != nil {
+		e.Log(text)
+	}
+}

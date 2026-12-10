@@ -1,0 +1,83 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runCLI(args ...string) (code int, stdout, stderr string) {
+	var out, errOut bytes.Buffer
+	code = run(args, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func TestRunExitCodes(t *testing.T) {
+	dir := t.TempDir()
+	pass := filepath.Join(dir, "pass.lua")
+	fail := filepath.Join(dir, "fail.lua")
+	broken := filepath.Join(dir, "broken.lua")
+	os.WriteFile(pass, []byte(`check(vars.sut == "10.0.0.2:5060", "vars")`), 0o644)
+	os.WriteFile(fail, []byte(`check(false, "nope")`), 0o644)
+	os.WriteFile(broken, []byte(`not lua`), 0o644)
+
+	// Flags after file names work, and -v repeats.
+	code, out, _ := runCLI("run", pass, "-v", "sut=10.0.0.2:5060", "--var", "x=1")
+	if code != exitPass || !strings.Contains(out, "1 passed, 0 failed, 0 error(s)") {
+		t.Errorf("pass: code %d\n%s", code, out)
+	}
+	if code, out, _ = runCLI("run", "-v", "sut=10.0.0.2:5060", pass, fail); code != exitFail {
+		t.Errorf("fail: code %d\n%s", code, out)
+	}
+	if code, out, _ = runCLI("run", pass, fail, broken); code != exitError {
+		t.Errorf("error: code %d\n%s", code, out)
+	}
+	if code, _, _ = runCLI("run", "-v", "novalue", pass); code != exitError {
+		t.Errorf("a bad -v must be a usage error, got %d", code)
+	}
+	if code, _, _ = runCLI("run"); code != exitError {
+		t.Errorf("no file: got %d", code)
+	}
+	if code, _, _ = runCLI("bogus"); code != exitError {
+		t.Errorf("unknown command: got %d", code)
+	}
+	if code, _, _ = runCLI("run", "--help"); code != exitPass {
+		t.Errorf("--help: got %d", code)
+	}
+}
+
+func TestRunWritesPcap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.pcap")
+	example, _ := filepath.Abs("../../examples/call.lua")
+	code, out, errOut := runCLI("run", "--pcap", path, example)
+	if code != exitPass {
+		t.Fatalf("code %d\n%s%s", code, out, errOut)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() < 10000 {
+		t.Errorf("pcap: %v, %d bytes (SIP and 2 s of RTP expected)", err, info.Size())
+	}
+}
+
+func TestGenNeedsSUT(t *testing.T) {
+	if code, _, errOut := runCLI("gen", "missing.pcap"); code != exitError || errOut == "" {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestGenVarSyntax(t *testing.T) {
+	code, _, errOut := runCLI("gen", "--sut", "10.0.0.2", "-v", "alice", "missing.pcap")
+	if code != exitError || !strings.Contains(errOut, "want key=value") {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestVersion(t *testing.T) {
+	for _, flag := range []string{"-v", "--version"} {
+		code, out, _ := runCLI(flag)
+		if code != exitPass || !strings.HasPrefix(out, `{"revision":"`) || !strings.Contains(out, `,"date":"`) {
+			t.Errorf("%s: code %d, output %q", flag, code, out)
+		}
+	}
+}

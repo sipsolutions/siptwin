@@ -1,0 +1,207 @@
+package gen
+
+import (
+	"flag"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	lua "github.com/yuin/gopher-lua"
+
+	"siptwin/internal/capture"
+)
+
+var update = flag.Bool("update", false, "rewrite the golden files in testdata")
+
+var captureStart = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+// wire turns a ladder message into wire format: CRLF line ends and the real
+// Content-Length. Other text (RTP) is returned as it is.
+func wire(text string) []byte {
+	if !strings.Contains(text, "SIP/2.0") {
+		return []byte(text)
+	}
+	text = strings.ReplaceAll(text, "\n", "\r\n")
+	_, body, _ := strings.Cut(text, "\r\n\r\n")
+	return []byte(strings.Replace(text, "Content-Length: N", fmt.Sprintf("Content-Length: %d", len(body)), 1))
+}
+
+// readLadder writes a ladder to a pcap file and reads it back, as gen
+// reads a real capture.
+func readLadder(t *testing.T, ladder []packet) []capture.Datagram {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "ladder.pcap")
+	w, err := capture.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ladder {
+		at := captureStart.Add(time.Duration(p.ms) * time.Millisecond)
+		w.Tap(at, netip.MustParseAddrPort(p.src), netip.MustParseAddrPort(p.dst), wire(p.text))
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	datagrams, err := capture.ReadUDP(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return datagrams
+}
+
+func TestGolden(t *testing.T) {
+	cases := []struct {
+		name   string
+		ladder []packet
+		sut    []string
+	}{
+		{"basic_call", basicCall, []string{sut}},
+		{"basic_call_uas", basicCall, []string{alice}}, // the other side of the same call
+		{"two_legs", twoLegs, []string{"10.0.0.2"}},
+		{"cancel", cancel, []string{sut}},
+		{"late_offer", lateOffer, []string{sut}},
+		{"platform", platform, []string{"10.0.0.2"}},                   // a B2BUA with two profiles on one IP
+		{"platform_b2bua", platform, []string{carrier, proxy, farEnd}}, // the B2BUA's twin
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := Generate(readLadder(t, c.ladder), Options{SUT: c.sut, Source: c.name + ".pcap"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := lua.NewState().LoadString(got); err != nil {
+				t.Errorf("the generated scenario is not valid Lua: %v\n%s", err, got)
+			}
+			golden := filepath.Join("testdata", c.name+".lua")
+			if *update {
+				if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(golden)
+			if err != nil {
+				t.Fatalf("%v (run go test ./internal/gen -update to create it)", err)
+			}
+			if got != string(want) {
+				t.Errorf("%s differs from the generated scenario (run go test ./internal/gen -update and review the diff):\n%s", golden, got)
+			}
+		})
+	}
+}
+
+// TestCancelAckHelpers checks when a CANCEL or an ACK is written with its
+// helper: with extra headers in the headers option, and as a template when
+// the helper would not build what the capture shows.
+func TestCancelAckHelpers(t *testing.T) {
+	edit := func(ms int, old, new string) []packet {
+		ladder := slices.Clone(cancel)
+		for i, p := range ladder {
+			if p.ms == ms {
+				ladder[i].text = strings.Replace(p.text, old, new, 1)
+			}
+		}
+		return ladder
+	}
+	for _, c := range []struct {
+		name   string
+		ladder []packet
+		want   string
+	}{
+		{"extra header", edit(1050, "CSeq: 1 CANCEL\n", "CSeq: 1 CANCEL\nReason: Q.850;cause=16\n"),
+			"alice:cancel(alice_invite, {\n  headers = [[\nReason: Q.850;cause=16\n]],\n})\n"},
+		{"ACK without the 487's To tag", edit(1054, "To: <sip:+33123456@10.0.0.2>;tag=s1", "To: <sip:+33123456@10.0.0.2>"),
+			"alice:send [[\nACK sip:+33123456@{{remote_ip}}:{{remote_port}} SIP/2.0\n"},
+		{"CANCEL without Max-Forwards", edit(1050, "Max-Forwards: 70\n", ""),
+			"alice:send [[\nCANCEL sip:+33123456@{{remote_ip}}:{{remote_port}} SIP/2.0\n"},
+	} {
+		got, err := Generate(readLadder(t, c.ladder), Options{SUT: []string{sut}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%s: no %q in:\n%s", c.name, c.want, got)
+		}
+	}
+}
+
+func TestReplayAddresses(t *testing.T) {
+	datagrams := readLadder(t, twoLegs)
+	got, err := Generate(datagrams, Options{SUT: []string{"10.0.0.2"}, Replay: map[string]string{
+		"a": "172.30.0.1:5061", "b": "172.30.0.1:5081",
+		"sut": "172.30.0.10:5060", "sb": "172.30.0.10:5080",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`local alice = agent { name = "alice", bind = vars.a or "172.30.0.1:5061",`,
+		`remote = vars.sa or vars.sut or "172.30.0.10:5060" }`, // sut applies to every agent
+		`local bob = agent { name = "bob", bind = vars.b or "172.30.0.1:5081",`,
+		`remote = vars.sb or vars.sut or "172.30.0.10:5080" }`, // sb wins over sut
+		"-- alice  10.0.0.1:5060         10.0.0.2:5060         -v a=ip:port -v sa=ip:port\n",
+		"-- Replay addresses (siptwin gen -v): a=172.30.0.1:5061 b=172.30.0.1:5081 sb=172.30.0.10:5080 sut=172.30.0.10:5060\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+	for _, c := range []struct {
+		replay map[string]string
+		want   string
+	}{
+		{map[string]string{"alice": "172.30.0.1:5061"}, "-v alice: no such name in this capture (names: sut, a, sa, b, sb)"},
+		{map[string]string{"a": "172.30.0.1"}, "-v a=172.30.0.1: want an IPv4 ip:port"},
+	} {
+		if _, err := Generate(datagrams, Options{SUT: []string{"10.0.0.2"}, Replay: c.replay}); err == nil || err.Error() != c.want {
+			t.Errorf("replay %v: got %v, want %q", c.replay, err, c.want)
+		}
+	}
+}
+
+func TestExtract(t *testing.T) {
+	msgs := Extract(readLadder(t, basicCall))
+	var summaries []string
+	for _, m := range msgs {
+		summaries = append(summaries, m.SIP.Summary())
+	}
+	want := "INVITE sip:+33123456@10.0.0.2:5060|100 Trying (INVITE)|180 Ringing (INVITE)|200 OK (INVITE)|ACK sip:sut-c1@10.0.0.2:5060|BYE sip:sut-c1@10.0.0.2:5060|200 OK (BYE)"
+	if got := strings.Join(summaries, "|"); got != want {
+		t.Errorf("extracted %s\nwant      %s\n(the OPTIONS ping, RTP and the retransmitted 200 must be dropped)", got, want)
+	}
+}
+
+func TestErrors(t *testing.T) {
+	datagrams := readLadder(t, basicCall)
+	for _, c := range []struct {
+		sut  []string
+		want string
+	}{
+		{nil, "--sut is required"},
+		{[]string{"nowhere"}, "is not an IPv4"},
+		{[]string{"10.0.0.9:5060"}, "no message goes to or from the SUT"},
+	} {
+		if _, err := Generate(datagrams, Options{SUT: c.sut}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("--sut %v: got %v, want an error containing %q", c.sut, err, c.want)
+		}
+	}
+	if _, err := Generate(nil, Options{SUT: []string{sut}}); err == nil {
+		t.Error("an empty capture must be an error")
+	}
+}
+
+func TestHelpers(t *testing.T) {
+	if got := replaceToken("sip:a@10.0.0.1;x=10.0.0.10 110.0.0.1 10.0.0.1", "10.0.0.1", "IP"); got != "sip:a@IP;x=10.0.0.10 110.0.0.1 IP" {
+		t.Errorf("replaceToken: %q", got)
+	}
+	if got := longString("a]]b]"); got != "[=[\na]]b]]=]" {
+		t.Errorf("longString: %q", got)
+	}
+	if got := luaQuote("a\"{}\r\n"); got != `"a\"\123\125\r\n"` {
+		t.Errorf("luaQuote: %s", got)
+	}
+}

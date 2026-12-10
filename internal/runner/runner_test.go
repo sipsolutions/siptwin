@@ -1,0 +1,357 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func counterIDs() func() string {
+	var n atomic.Int64
+	return func() string { return fmt.Sprintf("id%d", n.Add(1)) }
+}
+
+// runLua runs a script and returns its result and log.
+func runLua(t *testing.T, code string) (Result, string) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "test.lua")
+	if err := os.WriteFile(file, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	res, err := New(Options{Log: &log, NewID: counterIDs()}).Run(t.Context(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res, log.String()
+}
+
+func wantStatus(t *testing.T, res Result, log string, want Status) {
+	t.Helper()
+	if res.Status != want {
+		t.Fatalf("status %s, want %s\nfailures: %v\nerror: %s\nlog:\n%s", res.Status, want, res.Failures, res.Err, log)
+	}
+}
+
+// setup is the start of most test scripts: alice sends to bob.
+const setup = `
+local bob   = agent { name = "bob",   bind = "127.0.0.1:0" }
+local alice = agent { name = "alice", bind = "127.0.0.1:0",
+                      remote = bob.local_ip .. ":" .. bob.local_port }
+`
+
+// TestExamples runs every scenario in examples/: each must pass, and some
+// must log these lines.
+func TestExamples(t *testing.T) {
+	wantLog := map[string][]string{
+		"call": {"alice -> ", "INVITE sip:bob@127.0.0.1", "180 Ringing (INVITE) (skipped)",
+			"+ SDP (PCMU,PCMA)\n", "200 OK (INVITE) + SDP (PCMU)\n"},
+		"register": {"(answered 200 automatically)"},
+	}
+	files, _ := filepath.Glob("../../examples/*.lua")
+	if len(files) == 0 {
+		t.Fatal("no examples/*.lua")
+	}
+	for _, file := range files {
+		name := strings.TrimSuffix(filepath.Base(file), ".lua")
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var log bytes.Buffer
+			res, err := New(Options{Log: &log}).Run(t.Context(), file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantStatus(t, res, log.String(), Pass)
+			for _, want := range append(wantLog[name], "PASS  "+name) {
+				if !strings.Contains(log.String(), want) {
+					t.Errorf("log has no %q:\n%s", want, log.String())
+				}
+			}
+		})
+	}
+}
+
+func TestTemplateFormatting(t *testing.T) {
+	res, log := runLua(t, setup+`
+empty = ""
+local sent = alice:send [[
+MESSAGE sip:bob@{{remote_ip}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+X-Same-Branch: {{branch}}
+{{empty}}
+Call-ID: {{call_id}}
+CSeq: 1 MESSAGE
+X-Literal: {{"{{"}}x}}
+]]
+local got = bob:expect("MESSAGE")
+check(tostring(got) == tostring(sent), "bob must receive what alice sent")
+check(got:header("X-Same-Branch") == got:branch(), "one render uses one branch")
+check(got:header("X-Literal") == "{{x}}", "literal {{")
+check(got:header("Content-Length") == "0", "Content-Length is added")
+check(not string.find(tostring(got), "\r\n\r\n.", 1), "the message ends with the empty line")
+check(select(2, string.gsub(tostring(got), "\r\n\r\n", "")) == 1, "exactly one empty line")
+
+alice:send [[
+MESSAGE sip:bob@x SIP/2.0
+Call-ID: {{call_id}}
+CSeq: 2 MESSAGE
+Content-Type: application/sdp
+
+v=0
+m=audio 1 RTP/AVP 0
+]]
+check(bob:expect("MESSAGE").body == "v=0\r\nm=audio 1 RTP/AVP 0\r\n", "SDP bodies get CRLF")
+
+alice:send [[
+MESSAGE sip:bob@x SIP/2.0
+Call-ID: {{call_id}}
+CSeq: 3 MESSAGE
+Content-Type: text/plain
+
+hello
+world
+]]
+local text = bob:expect("MESSAGE")
+check(text.body == "hello\nworld\n", "other bodies are kept as written")
+check(text:header("Content-Length") == "12", "Content-Length counts the body")
+`)
+	wantStatus(t, res, log, Pass)
+}
+
+func TestNameLookup(t *testing.T) {
+	res, log := runLua(t, setup+`
+x = "global"
+n = 1
+local tpl = [[
+MESSAGE sip:bob@x SIP/2.0
+Call-ID: {{call_id}}
+CSeq: {{n}} MESSAGE
+X-Value: {{x}}
+]]
+alice:send(tpl)
+check(bob:expect("MESSAGE"):header("X-Value") == "global", "globals are visible")
+n = 2
+alice:send(tpl, { x = "vars" })
+check(bob:expect("MESSAGE"):header("X-Value") == "vars", "the vars table wins")
+`)
+	wantStatus(t, res, log, Pass)
+
+	// Locals are never visible, so a local declared after a loop cannot be
+	// paired with a wrong value by gopher-lua's debug information.
+	res, log = runLua(t, setup+`
+for _, v in ipairs { 1, 2 } do end
+local hidden = "local"
+alice:send [[
+MESSAGE sip:bob@x SIP/2.0
+X-Value: {{hidden}}
+]]
+`)
+	wantStatus(t, res, log, Error)
+	if !strings.Contains(res.Err, "'hidden' is nil") || !strings.Contains(res.Err, "send(tpl, {hidden = hidden})") {
+		t.Errorf("error %q must say how to pass a local", res.Err)
+	}
+}
+
+func TestUnknownNameIsAnError(t *testing.T) {
+	res, log := runLua(t, setup+`
+alice:send [[
+MESSAGE sip:bob@x SIP/2.0
+X-Value: {{nope:thing()}}
+]]
+`)
+	wantStatus(t, res, log, Error)
+	if !strings.Contains(res.Err, "test.lua:6: template {{nope:thing()}}: 'nope' is nil") {
+		t.Errorf("error %q must name the line, the template and the name", res.Err)
+	}
+}
+
+func TestReply(t *testing.T) {
+	res, log := runLua(t, setup+`
+alice:send [[
+INVITE sip:bob@x SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+Record-Route: <sip:proxy;lr>
+From: <sip:alice@x>;tag={{tag}}
+To: <sip:bob@x>
+Call-ID: {{call_id}}
+CSeq: 1 INVITE
+Supported: timer
+]]
+local inv = bob:expect("INVITE")
+bob:reply(inv, 100)
+bob:reply(inv, 180, { reason = "Ringing Loudly", headers = "X-B: 2\nX-A: 1\nX-A: 3" })
+bob:reply(inv, 200, { headers = { ["X-Echo"] = inv.from_user }, remove = { "Record-Route" },
+                      sdp = "v=0\nc=IN IP4 {{local_ip}}\nm=audio {{rtp_port}} RTP/AVP 0" })
+
+local trying = alice:expect(100)
+check(trying.to_tag == nil, "no To tag on 100")
+check(trying:header("Contact") == nil and trying:header("Record-Route") == nil, "100 has no Contact or Record-Route")
+
+local ringing = alice:expect(180)
+check(ringing.reason == "Ringing Loudly", "reason")
+check(ringing.to_tag == bob.tag, "To tag")
+check(ringing:contact_uri() == "sip:" .. bob.local_ip .. ":" .. bob.local_port, "Contact is added")
+check(ringing:header("Record-Route") == "<sip:proxy;lr>", "Record-Route is copied")
+local names = {}
+for line in string.gmatch(tostring(ringing), "X%-%a: %d") do names[#names + 1] = line end
+check(table.concat(names, ",") == "X-B: 2,X-A: 1,X-A: 3", "header string order: " .. table.concat(names, ","))
+
+local ok = alice:expect { 200, method = "INVITE" }
+check(ok:header("X-Echo") == "alice", "value copied from the request")
+check(ok:header("Record-Route") == nil, "remove")
+check(ok.sdp ~= nil and ok.sdp.media[1].port == bob.rtp_port, "SDP template")
+check(ok:header("Content-Type") == "application/sdp", "Content-Type")
+`)
+	wantStatus(t, res, log, Pass)
+}
+
+func TestCancelAndAck(t *testing.T) {
+	res, log := runLua(t, setup+`
+local function invite(cseq)
+  return alice:send([[
+INVITE sip:bob@x SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+Max-Forwards: 70
+From: <sip:alice@x>;tag={{tag}}
+To: <sip:bob@x>
+Call-ID: {{call_id}}
+CSeq: {{cseq}} INVITE
+Contact: <sip:alice@{{local_ip}}:{{local_port}}>
+]], { cseq = cseq })
+end
+
+-- CANCEL, then the ACK of the 487: both in the INVITE transaction.
+local sent = invite(5)
+local inv = bob:expect("INVITE")
+bob:reply(inv, 180)
+alice:expect(180)
+alice:cancel(sent, { headers = "Reason: Q.850;cause=16" })
+local cancel = bob:expect("CANCEL")
+check(cancel:branch() == inv:branch(), "CANCEL reuses the INVITE's branch")
+check(cancel:header("To") == inv:header("To") and cancel.uri == inv.uri, "CANCEL has the INVITE's To and Request-URI")
+check(cancel:header("CSeq") == "5 CANCEL", "CSeq " .. cancel:header("CSeq"))
+check(cancel:header("Reason") == "Q.850;cause=16", "headers option")
+bob:reply(cancel, 200)
+bob:reply(inv, 487)
+alice:expect { 200, method = "CANCEL" }
+local terminated = alice:expect { 487, method = "INVITE" }
+
+local ok, err = pcall(alice.ack, alice, sent, inv)
+check(not ok and string.find(err, "want a final response"), "ack of a request: " .. tostring(err))
+alice:ack(sent, terminated)
+local ack = bob:expect("ACK")
+check(ack:branch() == inv:branch(), "the ACK of a 487 reuses the INVITE's branch")
+check(ack.to_tag == bob.tag and ack.uri == inv.uri, "the ACK of a 487 has its To and the INVITE's Request-URI")
+check(ack:header("CSeq") == "5 ACK", "CSeq " .. ack:header("CSeq"))
+
+-- The ACK of a 200 is in the dialog: to the Contact, with a new branch,
+-- here carrying the answer to an offer in the 200.
+alice:new_call()
+sent = invite(1)
+inv = bob:expect("INVITE")
+bob:reply(inv, 200, { sdp = "v=0\nc=IN IP4 {{local_ip}}\nm=audio {{rtp_port}} RTP/AVP 0" })
+local answered = alice:expect { 200, method = "INVITE" }
+alice:ack(sent, answered, { sdp = "v=0\nc=IN IP4 {{local_ip}}\nm=audio {{rtp_port}} RTP/AVP 0" })
+ack = bob:expect("ACK")
+check(ack:branch() ~= inv:branch(), "the ACK of a 200 has a new branch")
+check(ack.uri == answered:contact_uri(), "the ACK of a 200 goes to its Contact")
+check(ack.sdp ~= nil and ack.sdp.media[1].port == alice.rtp_port, "sdp option")
+`)
+	wantStatus(t, res, log, Pass)
+}
+
+func TestRenderEditSend(t *testing.T) {
+	res, log := runLua(t, setup+`
+local m = alice:render [[
+MESSAGE sip:bob@x SIP/2.0
+Call-ID: {{call_id}}
+CSeq: 1 MESSAGE
+User-Agent: x
+]]
+m:set("X-A", "1")
+m:remove("User-Agent")
+local s = sdp.parse("v=0\r\nc=IN IP4 1.2.3.4\r\nm=audio 4000 RTP/AVP 8\r\n")
+s:set("c", "IN IP4 5.6.7.8")
+m.sdp = s
+alice:send(m)
+local got = bob:expect("MESSAGE")
+check(got:header("X-A") == "1" and got:header("User-Agent") == nil, "edits")
+check(got.sdp:get("c") == "IN IP4 5.6.7.8", "sdp")
+check(tonumber(got:header("Content-Length")) == #got.body, "Content-Length follows edits")
+
+local copy = got.sdp
+copy:set("c", "IN IP4 9.9.9.9")
+check(got.sdp:get("c") == "IN IP4 5.6.7.8", "m.sdp is a copy")
+`)
+	wantStatus(t, res, log, Pass)
+}
+
+func TestFailures(t *testing.T) {
+	res, log := runLua(t, `
+check(false, "first")
+check(1 == 1, "fine")
+check(false, "second")
+log("still running")
+`)
+	wantStatus(t, res, log, Fail)
+	if len(res.Failures) != 2 || res.Failures[1].Where != res.File+":4" || res.Failures[1].Msg != "second" {
+		t.Errorf("failures %+v", res.Failures)
+	}
+	if !strings.Contains(log, "still running") {
+		t.Error("check must not stop the file")
+	}
+
+	res, log = runLua(t, `fail("boom") log("not reached")`)
+	wantStatus(t, res, log, Fail)
+	if strings.Contains(log, "not reached") {
+		t.Error("fail must stop the file")
+	}
+
+	res, log = runLua(t, setup+`bob:expect { "INVITE", timeout = 50 }`)
+	wantStatus(t, res, log, Fail)
+	if res.Failures[0].Msg != "expect INVITE: timeout after 50 ms" || !strings.HasSuffix(res.Failures[0].Where, ":5") {
+		t.Errorf("failure %+v", res.Failures[0])
+	}
+
+	res, log = runLua(t, `local x = nil; x.y = 1`)
+	wantStatus(t, res, log, Error)
+
+	res, log = runLua(t, `this is not lua`)
+	wantStatus(t, res, log, Error)
+}
+
+func TestRawSend(t *testing.T) {
+	res, log := runLua(t, setup+`
+local m = alice:send("NOT SIP AT ALL\n", nil, { raw = true })
+check(m == nil, "a raw send that is not SIP returns nil")
+sleep(100)
+`)
+	wantStatus(t, res, log, Pass)
+	if !strings.Contains(log, "WARN datagram is not valid SIP") {
+		t.Errorf("bob must log the invalid datagram:\n%s", log)
+	}
+}
+
+func TestInterrupt(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "slow.lua")
+	os.WriteFile(file, []byte(`sleep(10000)`), 0o644)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	res, err := New(Options{}).Run(ctx, file)
+	if err != nil || res.Status != Error || res.Err != "interrupted" || time.Since(start) > 2*time.Second {
+		t.Errorf("got %+v, %v after %s", res, err, time.Since(start))
+	}
+}
+
+func TestMissingFile(t *testing.T) {
+	if _, err := New(Options{}).Run(t.Context(), "does-not-exist.lua"); err == nil {
+		t.Error("want an error for a missing file")
+	}
+}

@@ -1,0 +1,245 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"siptwin/internal/sip"
+)
+
+// counter returns an ID generator that makes repeatable IDs.
+func counter(prefix string) func() string {
+	var n atomic.Int64
+	return func() string { return fmt.Sprintf("%s%d", prefix, n.Add(1)) }
+}
+
+// events collects events from both agent goroutines.
+type events struct {
+	mu   sync.Mutex
+	list []Event
+}
+
+func (e *events) add(ev Event) { e.mu.Lock(); e.list = append(e.list, ev); e.mu.Unlock() }
+
+func (e *events) count(kind EventKind) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, ev := range e.list {
+		if ev.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// pair starts bob, then alice with bob as her remote.
+func pair(t *testing.T, log *events) (alice, bob *Agent) {
+	t.Helper()
+	var err error
+	bob, err = New(Options{Name: "bob", Bind: "127.0.0.1:0", AutoOptions: true, NewID: counter("b"), OnEvent: log.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { bob.Close() })
+	alice, err = New(Options{Name: "alice", Bind: "127.0.0.1:0", Remote: bob.LocalAddr().String(), AutoOptions: true, NewID: counter("a"), OnEvent: log.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { alice.Close() })
+	return alice, bob
+}
+
+func request(t *testing.T, a *Agent, method string, cseq int, extra string) *sip.Message {
+	t.Helper()
+	text := fmt.Sprintf("%s sip:bob@example.com SIP/2.0\r\nVia: SIP/2.0/UDP %s;branch=%s\r\nFrom: <sip:alice@x>;tag=%s\r\nTo: <sip:bob@x>%s\r\nCall-ID: %s\r\nCSeq: %d %s\r\nContent-Length: 0\r\n\r\n",
+		method, a.LocalAddr(), a.NewBranch(), a.Tag(), extra, a.CallID(), cseq, method)
+	m, err := sip.Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func send(t *testing.T, a *Agent, m *sip.Message) {
+	t.Helper()
+	dst, err := a.Destination(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Send(m.Bytes(), m, dst); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func expect(t *testing.T, a *Agent, spec Spec) *sip.Message {
+	t.Helper()
+	if spec.Timeout == 0 {
+		spec.Timeout = 2 * time.Second
+	}
+	r, err := a.Expect(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.Msg
+}
+
+func reply(t *testing.T, a *Agent, req *sip.Message, code int) {
+	t.Helper()
+	resp := sip.NewResponse(req, code, "", a.Tag())
+	resp.Set("Content-Length", "0")
+	send(t, a, resp)
+}
+
+func TestCall(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	inv := expect(t, bob, Spec{Method: "INVITE"})
+	reply(t, bob, inv, 180)
+	reply(t, bob, inv, 200)
+	ok := expect(t, alice, Spec{Status: 200, Method: "INVITE", Skip: []string{"180"}})
+	if ok.ToTag() != bob.Tag() {
+		t.Errorf("To tag %q, want bob's tag %q", ok.ToTag(), bob.Tag())
+	}
+	send(t, alice, request(t, alice, "ACK", 1, ";tag="+ok.ToTag()))
+	expect(t, bob, Spec{Method: "ACK"})
+	send(t, alice, request(t, alice, "BYE", 2, ";tag="+ok.ToTag()))
+	bye := expect(t, bob, Spec{Method: "BYE"})
+	reply(t, bob, bye, 200)
+	expect(t, alice, Spec{Status: 200, Method: "BYE"})
+
+	if got := log.count(Skipped); got != 1 {
+		t.Errorf("%d skipped events, want 1 (the 180)", got)
+	}
+}
+
+func TestUnexpectedAndTimeout(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	_, err := bob.Expect(t.Context(), Spec{Method: "BYE", Timeout: time.Second})
+	if err == nil || !strings.Contains(err.Error(), "unexpected INVITE") {
+		t.Errorf("want an unexpected-message error, got %v", err)
+	}
+	_, err = bob.Expect(t.Context(), Spec{Method: "BYE", Timeout: 50 * time.Millisecond})
+	if err == nil || err.Error() != "expect BYE: timeout after 50 ms" {
+		t.Errorf("want a timeout error, got %v", err)
+	}
+}
+
+func TestStrayAndRetransmission(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+
+	// A response for a dialog bob never saw is stray.
+	stray := sip.NewResponse(request(t, alice, "INVITE", 1, ""), 200, "", "x")
+	stray.Set("Call-ID", "unknown")
+	if err := alice.Send(stray.Bytes(), stray, bob.LocalAddr()); err != nil {
+		t.Fatal(err)
+	}
+	// The same INVITE twice: the copy is a retransmission.
+	inv := request(t, alice, "INVITE", 1, "")
+	send(t, alice, inv)
+	send(t, alice, inv)
+	expect(t, bob, Spec{Method: "INVITE"})
+	if _, err := bob.Expect(t.Context(), Spec{Method: "INVITE", Timeout: 100 * time.Millisecond}); err == nil {
+		t.Error("the retransmitted INVITE must not reach Expect")
+	}
+	if log.count(Stray) != 1 || log.count(Retransmission) != 1 {
+		t.Errorf("stray %d, retransmission %d, want 1 and 1", log.count(Stray), log.count(Retransmission))
+	}
+}
+
+func TestLateCancelIsStray(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+
+	// A CANCEL from an earlier run: no To tag, but its INVITE never came here.
+	late := request(t, alice, "CANCEL", 1, "")
+	late.Set("Call-ID", "earlier-run")
+	send(t, alice, late)
+	// This test's own CANCEL, after its INVITE, is part of the test.
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	send(t, alice, request(t, alice, "CANCEL", 1, ""))
+	expect(t, bob, Spec{Method: "INVITE"})
+	expect(t, bob, Spec{Method: "CANCEL"})
+	if log.count(Stray) != 1 {
+		t.Errorf("stray %d, want 1 (the late CANCEL)", log.count(Stray))
+	}
+}
+
+func TestOldCallIDsAreStray(t *testing.T) {
+	var log events
+	bob, err := New(Options{Name: "bob", Bind: "127.0.0.1:0", OldCallIDs: map[string]bool{"old": true}, OnEvent: log.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bob.Close()
+	alice, err := New(Options{Name: "alice", Bind: "127.0.0.1:0", Remote: bob.LocalAddr().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alice.Close()
+
+	inv := request(t, alice, "INVITE", 1, "")
+	inv.Set("Call-ID", "old")
+	send(t, alice, inv)
+	if _, err := bob.Expect(t.Context(), Spec{Method: "INVITE", Timeout: 100 * time.Millisecond}); err == nil {
+		t.Error("an INVITE from an earlier test file must be stray")
+	}
+}
+
+func TestAutoOptions(t *testing.T) {
+	var log events
+	alice, _ := pair(t, &log)
+	send(t, alice, request(t, alice, "OPTIONS", 1, ""))
+	expect(t, alice, Spec{Status: 200, Method: "OPTIONS"})
+	if log.count(AutoAnswered) != 1 {
+		t.Error("bob must answer OPTIONS by himself")
+	}
+}
+
+func TestSkipping100relFails(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	inv := expect(t, bob, Spec{Method: "INVITE"})
+	resp := sip.NewResponse(inv, 183, "", bob.Tag())
+	resp.Set("Require", "100rel")
+	resp.Set("RSeq", "1")
+	resp.Set("Content-Length", "0")
+	send(t, bob, resp)
+	_, err := alice.Expect(t.Context(), Spec{Status: 200, Skip: []string{"183"}, Timeout: time.Second})
+	if err == nil || !strings.Contains(err.Error(), "100rel") {
+		t.Errorf("want a 100rel error, got %v", err)
+	}
+}
+
+func TestAddresses(t *testing.T) {
+	a, err := New(Options{Name: "a", Bind: ":0", Remote: "127.0.0.1:5999"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if got := a.LocalAddr().Addr().String(); got != "127.0.0.1" {
+		t.Errorf("local IP %s, want the route to the remote (127.0.0.1)", got)
+	}
+	b, err := New(Options{Name: "b", Bind: "127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if _, err := b.Destination(request(t, b, "BYE", 1, "")); err == nil || !strings.Contains(err.Error(), "no remote") {
+		t.Errorf("a request without a remote must fail clearly, got %v", err)
+	}
+	if _, err := New(Options{Name: "c", Remote: "example.com:5060"}); err == nil {
+		t.Error("a non-IP remote must be refused")
+	}
+}

@@ -25,13 +25,11 @@ func newSession(t *testing.T, tap func(time.Time, netip.AddrPort, netip.AddrPort
 
 func TestSilenceAndEcho(t *testing.T) {
 	var mu sync.Mutex
-	var sentByA [][]byte
-	a := newSession(t, func(_ time.Time, src, _ netip.AddrPort, b []byte) {
-		if src.Addr() == loopback && src.Port() != 0 {
-			mu.Lock()
-			sentByA = append(sentByA, b)
-			mu.Unlock()
-		}
+	var tapped [][]byte
+	a := newSession(t, func(_ time.Time, _, _ netip.AddrPort, b []byte) {
+		mu.Lock()
+		tapped = append(tapped, b)
+		mu.Unlock()
 	})
 	b := newSession(t, nil)
 	aAddr := netip.AddrPortFrom(loopback, uint16(a.Port()))
@@ -62,7 +60,7 @@ func TestSilenceAndEcho(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	var first []byte
-	for _, p := range sentByA {
+	for _, p := range tapped {
 		if binary.BigEndian.Uint32(p[8:]) == a.ssrc { // a's own packets, not the echo it received
 			if first == nil {
 				first = p

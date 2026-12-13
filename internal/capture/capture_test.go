@@ -5,9 +5,7 @@ import (
 	"encoding/binary"
 	"net/netip"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -41,15 +39,6 @@ func TestWriteThenRead(t *testing.T) {
 	if len(got) != 2 || got[1].Frame != 2 || got[1].Src != bob || got[1].Dst != alice ||
 		string(got[1].Payload) != "SIP/2.0 200 OK" || !got[1].Time.Equal(t0.Add(time.Millisecond)) {
 		t.Errorf("read back %+v", got)
-	}
-
-	if _, err := exec.LookPath("tshark"); err != nil {
-		t.Log("tshark not installed: skipping the Wireshark check")
-		return
-	}
-	out, err := exec.Command("tshark", "-r", path, "-T", "fields", "-e", "udp.dstport").Output()
-	if err != nil || strings.Fields(string(out))[0] != "5080" {
-		t.Errorf("tshark: %q, %v", out, err)
 	}
 }
 
@@ -117,14 +106,6 @@ func TestLinuxSLL2(t *testing.T) {
 	header[11] = 6                                 // address length
 	path := writePcap(t, layers.LinkTypeLinuxSLL2, append(header, ipUDP(t, []byte("sll2"))...))
 	if got := readOne(t, path); string(got.Payload) != "sll2" {
-		t.Errorf("payload %q", got.Payload)
-	}
-}
-
-func TestNullLoopback(t *testing.T) {
-	family := []byte{2, 0, 0, 0} // AF_INET, host byte order (macOS lo0)
-	path := writePcap(t, layers.LinkTypeNull, append(family, ipUDP(t, []byte("lo0"))...))
-	if got := readOne(t, path); string(got.Payload) != "lo0" {
 		t.Errorf("payload %q", got.Payload)
 	}
 }

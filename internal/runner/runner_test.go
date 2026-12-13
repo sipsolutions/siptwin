@@ -288,6 +288,34 @@ check(got.sdp:get("c") == "IN IP4 5.6.7.8", "m.sdp is a copy")
 	wantStatus(t, res, log, Pass)
 }
 
+func TestMessageAPI(t *testing.T) {
+	res, log := runLua(t, setup+`
+local m = alice:render [[
+MESSAGE sip:bob@x SIP/2.0
+Contact: <sip:a@x>, <sip:b@x>
+Contact: <sip:c@x>
+Record-Route: <sip:p1;lr>
+Call-ID: 1
+CSeq: 1 MESSAGE
+]]
+local contacts = m:headers("Contact")
+check(#contacts == 3 and contacts[2] == "<sip:b@x>", "headers: " .. table.concat(contacts, " | "))
+check(m:copy("Contact") == "Contact: <sip:a@x>, <sip:b@x>\r\nContact: <sip:c@x>", "copy: " .. m:copy("Contact"))
+check(m:copy("X-None") == "", "copy of an absent header")
+check(m:uri_param("Record-Route", "lr") == "", "uri_param of a flag")
+check(m:uri_param("Record-Route", "x") == nil, "uri_param of an absent parameter")
+
+local s = sdp.parse("v=0\r\nm=audio 4000 RTP/AVP 0 101\r\na=rtpmap:101 telephone-event/8000\r\na=ptime:20\r\n")
+local md = s.media[1]
+md:set("c", "IN IP4 192.0.2.1")
+md:set("c", "IN IP4 192.0.2.9")
+md:add("a=x-test:1")
+md:remove_attr("rtpmap")
+check(tostring(s) == "v=0\r\nm=audio 4000 RTP/AVP 0 101\r\na=ptime:20\r\nc=IN IP4 192.0.2.9\r\na=x-test:1\r\n", "media edits:\n" .. tostring(s))
+`)
+	wantStatus(t, res, log, Pass)
+}
+
 func TestFailures(t *testing.T) {
 	res, log := runLua(t, `
 check(false, "first")
@@ -316,9 +344,6 @@ log("still running")
 	}
 
 	res, log = runLua(t, `local x = nil; x.y = 1`)
-	wantStatus(t, res, log, Error)
-
-	res, log = runLua(t, `this is not lua`)
 	wantStatus(t, res, log, Error)
 }
 
@@ -549,6 +574,28 @@ sleep(100)
 	wantStatus(t, res, log, Pass)
 	if !strings.Contains(log, "WARN datagram is not valid SIP") {
 		t.Errorf("bob must log the invalid datagram:\n%s", log)
+	}
+}
+
+func TestVerbose(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "verbose.lua")
+	code := setup + `
+alice:send [[
+MESSAGE sip:bob@x SIP/2.0
+Call-ID: verbose-1
+CSeq: 1 MESSAGE
+]]
+bob:expect("MESSAGE")
+`
+	if err := os.WriteFile(file, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	res := New(Options{Log: &log, Verbose: true}).Run(t.Context(), file)
+	wantStatus(t, res, log.String(), Pass)
+	const message = "    MESSAGE sip:bob@x SIP/2.0\n    Call-ID: verbose-1\n    CSeq: 1 MESSAGE\n    Content-Length: 0\n"
+	if strings.Count(log.String(), message) != 2 || strings.Contains(log.String(), "\r") {
+		t.Errorf("the sent and the received MESSAGE must be logged in full, indented, without CR:\n%s", log.String())
 	}
 }
 

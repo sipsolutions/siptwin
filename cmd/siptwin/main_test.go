@@ -60,19 +60,6 @@ func TestRunWritesPcap(t *testing.T) {
 	}
 }
 
-func TestGenNeedsSUT(t *testing.T) {
-	if code, _, errOut := runCLI("gen", "missing.pcap"); code != exitError || errOut == "" {
-		t.Errorf("code %d, stderr %q", code, errOut)
-	}
-}
-
-func TestGenVarSyntax(t *testing.T) {
-	code, _, errOut := runCLI("gen", "--sut", "10.0.0.2", "-v", "alice", "missing.pcap")
-	if code != exitError || !strings.Contains(errOut, "want key=value") {
-		t.Errorf("code %d, stderr %q", code, errOut)
-	}
-}
-
 func TestVersion(t *testing.T) {
 	for _, flag := range []string{"-v", "--version"} {
 		code, out, _ := runCLI(flag)

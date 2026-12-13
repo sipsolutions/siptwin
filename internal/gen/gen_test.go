@@ -68,6 +68,7 @@ func TestGolden(t *testing.T) {
 		{"platform", platform, []string{"10.0.0.2"}},                   // a B2BUA with two profiles on one IP
 		{"platform_b2bua", platform, []string{carrier, proxy, farEnd}}, // the B2BUA's twin
 		{"auth", auth, []string{sut}},
+		{"prack", prack, []string{sut}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -75,7 +76,9 @@ func TestGolden(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := lua.NewState().LoadString(got); err != nil {
+			L := lua.NewState()
+			defer L.Close()
+			if _, err := L.LoadString(got); err != nil {
 				t.Errorf("the generated scenario is not valid Lua: %v\n%s", err, got)
 			}
 			golden := filepath.Join("testdata", c.name+".lua")

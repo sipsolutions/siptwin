@@ -152,6 +152,15 @@ func TestRoundTripAuth(t *testing.T) {
 	playBothSides(t, auth, []leg{{test: alice, sut: sut}})
 }
 
+// TestRoundTripPrack plays a call whose reliable 183 the test acknowledges
+// with a PRACK.
+func TestRoundTripPrack(t *testing.T) {
+	if testing.Short() {
+		t.Skip("plays a 1-second call")
+	}
+	playBothSides(t, prack, []leg{{test: alice, sut: sut}})
+}
+
 // TestRoundTripTwoLegs plays a B2BUA's twin, with its two profiles, against
 // the test of that B2BUA.
 func TestRoundTripTwoLegs(t *testing.T) {

@@ -45,6 +45,7 @@ func openMessage(L *lua.LState) {
 		"set":         msgSet,
 		"add":         msgAdd,
 		"remove":      msgRemove,
+		"authorize":   msgAuthorize,
 	}
 	mt := L.NewTypeMetatable("message")
 	mt.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
@@ -242,5 +243,20 @@ func msgAdd(L *lua.LState) int {
 // m:remove(name) deletes every header of that name
 func msgRemove(L *lua.LState) int {
 	checkMessage(L, 1).msg.Remove(L.CheckString(2))
+	return 0
+}
+
+// m:authorize(challenge, user, password) adds the digest credentials that
+// answer challenge, a 401 or 407
+func msgAuthorize(L *lua.LState) int {
+	m := checkMessage(L, 1).msg
+	challenge := checkMessage(L, 2).msg
+	user := L.CheckString(3)
+	if L.Get(4) == lua.LNil {
+		L.RaiseError("authorize: no password (pass it with -v password=...)")
+	}
+	if err := sip.Authorize(m, challenge, user, L.CheckString(4)); err != nil {
+		L.RaiseError("%v", err)
+	}
 	return 0
 }

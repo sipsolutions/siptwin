@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -408,6 +409,106 @@ log("not reached")
 	}
 	if strings.Contains(log, "not reached") {
 		t.Error("expect_none must stop the file")
+	}
+}
+
+// runWithRegistrar runs registrar (a script) in the background, then
+// client; both get vars.reg, the registrar's address. It returns the
+// client's result and both logs.
+func runWithRegistrar(t *testing.T, registrar, client string) (Result, string) {
+	t.Helper()
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := conn.LocalAddr().String()
+	conn.Close()
+	vars := map[string]string{"reg": addr}
+
+	dir := t.TempDir()
+	files := map[string]string{"registrar": registrar, "client": client}
+	for name, code := range files {
+		files[name] = filepath.Join(dir, name+".lua")
+		if err := os.WriteFile(files[name], []byte(code), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var regLog, clientLog bytes.Buffer // read once both runs are over
+	done := make(chan struct{})
+	go func() {
+		New(Options{Vars: vars, Log: &regLog}).Run(t.Context(), files["registrar"])
+		close(done)
+	}()
+	time.Sleep(200 * time.Millisecond) // the registrar binds first
+	res, err := New(Options{Vars: vars, Log: &clientLog, NewID: counterIDs()}).Run(t.Context(), files["client"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	return res, clientLog.String() + "registrar:\n" + regLog.String()
+}
+
+func TestRegister(t *testing.T) {
+	const registrar = `local registrar = agent { name = "registrar", bind = vars.reg }
+`
+	challenge := `registrar:reply(first, 401, { headers = { ["WWW-Authenticate"] = 'Digest realm="lab", nonce="n1", qop="auth"' } })
+`
+	for _, c := range []struct {
+		name, registrar, client string
+		want                    Status
+		msg                     string // the client's failure or error
+	}{
+		{"challenge, then unregister", registrar + `
+local first = registrar:expect("REGISTER")
+check_no_header(first, "Authorization")
+` + challenge + `
+local reg = registrar:expect("REGISTER")
+check(reg.cseq == 2 and reg.call_id == first.call_id, "the second REGISTER continues the first")
+check_header(reg, "Authorization", 'username="1001", realm="lab", nonce="n1", uri="sip:127.0.0.1"')
+check_header(reg, "Contact", "<sip:1001@127.0.0.1:")
+check_header(reg, "Expires", "3600")
+registrar:reply(reg, 200, { headers = { Contact = reg:header("Contact") .. ";expires=3600" } })
+local unreg = registrar:expect("REGISTER")
+check(unreg.cseq == 3 and unreg.call_id == first.call_id, "the unregister continues the registration")
+check_header(unreg, "Expires", "0")
+registrar:reply(unreg, 200)
+`, `local bob = agent { name = "bob", remote = vars.reg }
+local ok = bob:register { user = "1001", password = "secret" }
+check(ok:param("Contact", "expires") == "3600", "the binding is not kept")
+bob:register { user = "1001", password = "secret", expires = 0 }
+`, Pass, ""},
+		{"no challenge", registrar + `registrar:reply(registrar:expect("REGISTER"), 200)
+`, `local bob = agent { name = "bob", remote = vars.reg }
+bob:register { user = "1001", domain = "lab.example" }
+`, Pass, ""},
+		{"forbidden", registrar + `registrar:reply(registrar:expect("REGISTER"), 403)
+`, `local bob = agent { name = "bob", remote = vars.reg }
+bob:register { user = "1001" }
+`, Fail, "register: expect 200 (REGISTER): unexpected 403 Forbidden (REGISTER)"},
+		{"no password", registrar + `local first = registrar:expect("REGISTER")
+` + challenge, `local bob = agent { name = "bob", remote = vars.reg }
+bob:register { user = "1001" }
+`, Error, "register: 401 Unauthorized (REGISTER) asks for credentials, and register{} has no password"},
+		{"refused", registrar + `local first = registrar:expect("REGISTER")
+` + challenge + `first = registrar:expect("REGISTER")
+` + challenge, `local bob = agent { name = "bob", remote = vars.reg }
+bob:register { user = "1001", password = "wrong" }
+`, Fail, "register: 401 Unauthorized (REGISTER) refused the credentials of 1001"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, log := runWithRegistrar(t, c.registrar, c.client)
+			wantStatus(t, res, log, c.want)
+			got := res.Err
+			if len(res.Failures) > 0 {
+				got = res.Failures[0].Msg
+			}
+			if !strings.Contains(got, c.msg) {
+				t.Errorf("got %q, want %q\n%s", got, c.msg, log)
+			}
+			if c.want == Pass && strings.Contains(log, "FAIL") {
+				t.Errorf("the registrar failed:\n%s", log)
+			}
+		})
 	}
 }
 

@@ -97,12 +97,14 @@ hold, header and SDP injection, and REGISTER.
 | `a:cancel(invite [, opts])`, `a:ack(invite, resp [, opts])` | CANCEL and ACK built as RFC 3261 says |
 | `a:expect("BYE")`, `a:expect(200)`, `a:expect{200, method=, skip=, timeout=}` | wait for a message; any other message fails the test |
 | `a:expect_none(ms)` | fail if a message arrives within `ms` |
+| `a:register{user, password, domain, expires, timeout, to}` | register with the SUT (or `to`), answering a 401/407; returns the 200; `expires = 0` unregisters |
 | `a:new_call()` | a new Call-ID and tag |
 | `a.name`, `a.local_ip`, `a.local_port`, `a.remote_ip`, `a.remote_port`, `a.rtp_port`, `a.call_id`, `a.tag` | agent values, also usable in templates, with `{{branch}}` |
 | `m.status`, `m.reason`, `m.method`, `m.uri`, `m.call_id`, `m.cseq`, `m.cseq_method`, `m.from_user`, `m.from_tag`, `m.to_user`, `m.to_tag`, `m.src`, `m.body`, `m.sdp` | message fields |
 | `m:header(name [, i])`, `m:headers(name)`, `m:copy(name)`, `m:param(name, p)`, `m:uri_param(name, p)` | header access |
 | `m:contact_uri()`, `m:branch()`, `m:route_set()` | dialog values |
 | `m:set(name, v)`, `m:add(name, v)`, `m:remove(name)`, `m.sdp = s`, `m.body = text` | editing |
+| `m:authorize(challenge, user, password)` | add the digest credentials that answer a 401 or 407 |
 | `sdp.parse(text)`, `sdp.answer(offer, {ip, port})`, `s:get/set/add`, `s.media[i]` | SDP |
 | `md:get/set/add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | one media section |
 | `a.rtp:start{to = sdp, send = "silence"/"tone"/"echo"}`, `a.rtp:stop()`, `a.rtp:stats()` | RTP |
@@ -120,6 +122,17 @@ local inv = bob:expect("INVITE")
 check_header(inv, "Reason", "cause=16")
 -- FAIL  t  t.lua:2: INVITE sip:bob@10.0.0.3: Reason "Q.850;cause=17" does not contain "cause=16"
 ```
+
+### Register first, answer challenges
+
+```lua
+local bob = agent { name = "bob", bind = ":5081", remote = vars.sut }
+bob:register { user = "1001", password = vars.password }
+```
+
+`register` sends the REGISTER again with MD5 digest credentials when the SUT answers 401 or 407.
+For other requests, answer the challenge yourself: ACK it, render the request again with the next CSeq,
+call `m:authorize(challenge, user, password)` on it and send it ([examples/register.lua](examples/register.lua)).
 
 
 ## Generate a scenario from a capture

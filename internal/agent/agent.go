@@ -160,6 +160,9 @@ func (a *Agent) Tag() string { return a.tag }
 
 func (a *Agent) NewBranch() string { return "z9hG4bK" + a.opts.NewID() }
 
+// NewID returns a new value for a Call-ID or a tag.
+func (a *Agent) NewID() string { return a.opts.NewID() }
+
 // NewCall starts a new call: a new Call-ID and a new tag.
 func (a *Agent) NewCall() {
 	a.callID = a.opts.NewID()

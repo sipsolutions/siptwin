@@ -124,9 +124,12 @@ func TestUnexpectedAndTimeout(t *testing.T) {
 	alice, bob := pair(t, &log)
 
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
-	_, err := bob.Expect(t.Context(), Spec{Method: "BYE", Timeout: time.Second})
+	r, err := bob.Expect(t.Context(), Spec{Method: "BYE", Timeout: time.Second})
 	if err == nil || !strings.Contains(err.Error(), "unexpected INVITE") {
 		t.Errorf("want an unexpected-message error, got %v", err)
+	}
+	if r.Msg == nil || r.Msg.Method() != "INVITE" {
+		t.Errorf("Expect must return the unexpected message with its error, got %v", r.Msg)
 	}
 	_, err = bob.Expect(t.Context(), Spec{Method: "BYE", Timeout: 50 * time.Millisecond})
 	if err == nil || err.Error() != "expect BYE: timeout after 50 ms" {

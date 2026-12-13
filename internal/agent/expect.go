@@ -51,7 +51,8 @@ func (s Spec) skips(m *sip.Message) bool {
 // fails the wait: the test is strict, as with sipp.
 //
 // The returned error describes a test failure, except ctx.Err() when the
-// run is interrupted.
+// run is interrupted. When the failure is a message, Expect returns that
+// message along with the error.
 func (a *Agent) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 	timer := time.NewTimer(spec.Timeout)
 	defer timer.Stop()

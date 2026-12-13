@@ -21,6 +21,7 @@ import (
 type agentObj struct {
 	sip *agent.Agent
 	rtp *rtp.Session
+	reg registration // a:register state (register.go)
 }
 
 func (e *Env) openAgent(L *lua.LState) {
@@ -32,6 +33,7 @@ func (e *Env) openAgent(L *lua.LState) {
 		"ack":         e.agentAck,
 		"expect":      e.agentExpect,
 		"expect_none": e.agentExpectNone,
+		"register":    e.agentRegister,
 		"new_call":    agentNewCall,
 	}
 	mt := L.NewTypeMetatable("agent")

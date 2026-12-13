@@ -134,6 +134,41 @@ func TestUnexpectedAndTimeout(t *testing.T) {
 	}
 }
 
+func TestExpectNone(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+
+	if err := bob.ExpectNone(t.Context(), 50*time.Millisecond); err != nil {
+		t.Errorf("nothing was sent, got %v", err)
+	}
+
+	// A stray message is not part of the test.
+	stray := request(t, alice, "BYE", 1, ";tag=x")
+	stray.Set("Call-ID", "unknown")
+	send(t, alice, stray)
+	if err := bob.ExpectNone(t.Context(), 100*time.Millisecond); err != nil {
+		t.Errorf("a stray message must be ignored, got %v", err)
+	}
+
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	err := bob.ExpectNone(t.Context(), time.Second)
+	if err == nil || !strings.HasPrefix(err.Error(), "expect_none: unexpected INVITE sip:bob@example.com within 1000 ms") {
+		t.Errorf("want an unexpected-message error, got %v", err)
+	}
+	if log.count(Received) != 1 {
+		t.Errorf("%d received events, want 1 (the INVITE)", log.count(Received))
+	}
+
+	// A message already queued is seen even with no time to wait.
+	send(t, alice, request(t, alice, "OPTIONS", 2, ";tag=y"))
+	for deadline := time.Now().Add(time.Second); len(bob.inbox) == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if err := bob.ExpectNone(t.Context(), 0); err == nil {
+		t.Error("a queued message must fail ExpectNone(0)")
+	}
+}
+
 func TestStrayAndRetransmission(t *testing.T) {
 	var log events
 	alice, bob := pair(t, &log)

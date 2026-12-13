@@ -96,6 +96,7 @@ hold, header and SDP injection, and REGISTER.
 | `a:reply(req, code [, {reason, headers, remove, sdp, body, content_type}])` | answer a request |
 | `a:cancel(invite [, opts])`, `a:ack(invite, resp [, opts])` | CANCEL and ACK built as RFC 3261 says |
 | `a:expect("BYE")`, `a:expect(200)`, `a:expect{200, method=, skip=, timeout=}` | wait for a message; any other message fails the test |
+| `a:expect_none(ms)` | fail if a message arrives within `ms` |
 | `a:new_call()` | a new Call-ID and tag |
 | `a.name`, `a.local_ip`, `a.local_port`, `a.remote_ip`, `a.remote_port`, `a.rtp_port`, `a.call_id`, `a.tag` | agent values, also usable in templates, with `{{branch}}` |
 | `m.status`, `m.reason`, `m.method`, `m.uri`, `m.call_id`, `m.cseq`, `m.cseq_method`, `m.from_user`, `m.from_tag`, `m.to_user`, `m.to_tag`, `m.src`, `m.body`, `m.sdp` | message fields |

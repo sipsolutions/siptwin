@@ -388,6 +388,29 @@ log("still running")
 	}
 }
 
+func TestExpectNone(t *testing.T) {
+	res, log := runLua(t, setup+`
+bob:expect_none(50)
+alice:send [[
+MESSAGE sip:bob@{{remote_ip}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: {{call_id}}
+CSeq: 1 MESSAGE
+]]
+bob:expect_none(1000)
+log("not reached")
+`)
+	wantStatus(t, res, log, Fail)
+	if len(res.Failures) != 1 || res.Failures[0].Msg != "expect_none: unexpected MESSAGE sip:bob@127.0.0.1 within 1000 ms" || !strings.HasSuffix(res.Failures[0].Where, ":15") {
+		t.Errorf("failures %+v", res.Failures)
+	}
+	if strings.Contains(log, "not reached") {
+		t.Error("expect_none must stop the file")
+	}
+}
+
 func TestRawSend(t *testing.T) {
 	res, log := runLua(t, setup+`
 local m = alice:send("NOT SIP AT ALL\n", nil, { raw = true })

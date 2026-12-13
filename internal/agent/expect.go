@@ -56,32 +56,68 @@ func (a *Agent) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 	timer := time.NewTimer(spec.Timeout)
 	defer timer.Stop()
 	for {
-		select {
-		case <-ctx.Done():
-			return Incoming{}, ctx.Err()
-		case <-timer.C:
+		r, ok, err := a.next(ctx, timer.C)
+		switch {
+		case err != nil:
+			return Incoming{}, err
+		case !ok:
 			return Incoming{}, fmt.Errorf("expect %s: timeout after %d ms", spec, spec.Timeout.Milliseconds())
-		case r := <-a.inbox:
-			m := r.Msg
-			if a.isStray(m) {
-				a.event(Event{Time: r.At, Kind: Stray, Peer: r.Src, Msg: m})
-				continue
+		}
+		m := r.Msg
+		switch {
+		case spec.matches(m):
+			a.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: m})
+			return r, nil
+		case spec.skips(m):
+			a.event(Event{Time: r.At, Kind: Skipped, Peer: r.Src, Msg: m})
+			if code := m.StatusCode(); code > 100 && code < 200 && m.Requires("100rel") {
+				return r, fmt.Errorf("expect %s: skipped %s requires 100rel, so the SUT waits for a PRACK: expect it instead of skipping it", spec, m.Summary())
 			}
-			a.remember(r)
-			switch {
-			case spec.matches(m):
-				a.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: m})
-				return r, nil
-			case spec.skips(m):
-				a.event(Event{Time: r.At, Kind: Skipped, Peer: r.Src, Msg: m})
-				if code := m.StatusCode(); code > 100 && code < 200 && m.Requires("100rel") {
-					return r, fmt.Errorf("expect %s: skipped %s requires 100rel, so the SUT waits for a PRACK: expect it instead of skipping it", spec, m.Summary())
-				}
-			default:
-				a.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: m})
-				return r, fmt.Errorf("expect %s: unexpected %s", spec, m.Summary())
+		default:
+			a.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: m})
+			return r, fmt.Errorf("expect %s: unexpected %s", spec, m.Summary())
+		}
+	}
+}
+
+// ExpectNone checks that no message of the test arrives for d. Stray
+// messages are logged and ignored, as in Expect.
+//
+// The returned error describes a test failure, except ctx.Err() when the
+// run is interrupted.
+func (a *Agent) ExpectNone(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	r, ok, err := a.next(ctx, timer.C)
+	if err != nil || !ok {
+		return err
+	}
+	a.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: r.Msg})
+	return fmt.Errorf("expect_none: unexpected %s within %d ms", r.Msg.Summary(), d.Milliseconds())
+}
+
+// next returns the next message of the test. Stray messages are logged
+// and dropped. ok is false when deadline fires first. A message already
+// in the inbox is returned even when deadline has fired.
+func (a *Agent) next(ctx context.Context, deadline <-chan time.Time) (r Incoming, ok bool, err error) {
+	for {
+		select {
+		case r = <-a.inbox:
+		default:
+			select {
+			case <-ctx.Done():
+				return Incoming{}, false, ctx.Err()
+			case <-deadline:
+				return Incoming{}, false, nil
+			case r = <-a.inbox:
 			}
 		}
+		if a.isStray(r.Msg) {
+			a.event(Event{Time: r.At, Kind: Stray, Peer: r.Src, Msg: r.Msg})
+			continue
+		}
+		a.remember(r)
+		return r, true, nil
 	}
 }
 

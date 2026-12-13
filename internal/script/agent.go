@@ -25,13 +25,14 @@ type agentObj struct {
 
 func (e *Env) openAgent(L *lua.LState) {
 	methods := map[string]lua.LGFunction{
-		"send":     e.agentSend,
-		"render":   e.agentRender,
-		"reply":    e.agentReply,
-		"cancel":   e.agentCancel,
-		"ack":      e.agentAck,
-		"expect":   e.agentExpect,
-		"new_call": agentNewCall,
+		"send":        e.agentSend,
+		"render":      e.agentRender,
+		"reply":       e.agentReply,
+		"cancel":      e.agentCancel,
+		"ack":         e.agentAck,
+		"expect":      e.agentExpect,
+		"expect_none": e.agentExpectNone,
+		"new_call":    agentNewCall,
 	}
 	mt := L.NewTypeMetatable("agent")
 	mt.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
@@ -366,6 +367,19 @@ func (e *Env) agentExpect(L *lua.LState) int {
 	}
 	L.Push(newMessage(L, in.Msg, in.Src))
 	return 1
+}
+
+// a:expect_none(ms)
+func (e *Env) agentExpectNone(L *lua.LState) int {
+	a := checkAgent(L, 1)
+	ms := L.CheckNumber(2)
+	if err := a.sip.ExpectNone(e.ctx, time.Duration(float64(ms)*float64(time.Millisecond))); err != nil {
+		if e.ctx.Err() != nil {
+			interrupted(L)
+		}
+		e.failNow(L, err.Error())
+	}
+	return 0
 }
 
 // parseSpec reads "INVITE", 200 or {200, method=, skip=, timeout=}.

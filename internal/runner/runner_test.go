@@ -27,10 +27,7 @@ func runLua(t *testing.T, code string) (Result, string) {
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	res, err := New(Options{Log: &log, NewID: counterIDs()}).Run(t.Context(), file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	res := New(Options{Log: &log, NewID: counterIDs()}).Run(t.Context(), file)
 	return res, log.String()
 }
 
@@ -65,10 +62,7 @@ func TestExamples(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var log bytes.Buffer
-			res, err := New(Options{Log: &log}).Run(t.Context(), file)
-			if err != nil {
-				t.Fatal(err)
-			}
+			res := New(Options{Log: &log}).Run(t.Context(), file)
 			wantStatus(t, res, log.String(), Pass)
 			for _, want := range append(wantLog[name], "PASS  "+name) {
 				if !strings.Contains(log.String(), want) {
@@ -442,11 +436,7 @@ CSeq: 1 INVITE
 	var log bytes.Buffer
 	r := New(Options{Log: &log, NewID: counterIDs()})
 	for _, file := range files {
-		res, err := r.Run(t.Context(), file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		wantStatus(t, res, log.String(), Pass)
+		wantStatus(t, r.Run(t.Context(), file), log.String(), Pass)
 	}
 	if !strings.Contains(log.String(), "INVITE sip:bob@127.0.0.1 (stray: not part of this test)") {
 		t.Errorf("the second file must log the INVITE as stray:\n%s", log.String())
@@ -481,10 +471,7 @@ func runWithRegistrar(t *testing.T, registrar, client string) (Result, string) {
 		close(done)
 	}()
 	time.Sleep(200 * time.Millisecond) // the registrar binds first
-	res, err := New(Options{Vars: vars, Log: &clientLog, NewID: counterIDs()}).Run(t.Context(), files["client"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	res := New(Options{Vars: vars, Log: &clientLog, NewID: counterIDs()}).Run(t.Context(), files["client"])
 	<-done
 	return res, clientLog.String() + "registrar:\n" + regLog.String()
 }
@@ -571,14 +558,15 @@ func TestInterrupt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	res, err := New(Options{}).Run(ctx, file)
-	if err != nil || res.Status != Error || res.Err != "interrupted" || time.Since(start) > 2*time.Second {
-		t.Errorf("got %+v, %v after %s", res, err, time.Since(start))
+	res := New(Options{}).Run(ctx, file)
+	if res.Status != Error || res.Err != "interrupted" || time.Since(start) > 2*time.Second {
+		t.Errorf("got %+v after %s", res, time.Since(start))
 	}
 }
 
 func TestMissingFile(t *testing.T) {
-	if _, err := New(Options{}).Run(t.Context(), "does-not-exist.lua"); err == nil {
-		t.Error("want an error for a missing file")
+	res := New(Options{}).Run(t.Context(), "does-not-exist.lua")
+	if res.Status != Error || res.Err != "open does-not-exist.lua: no such file or directory" {
+		t.Errorf("got %+v", res)
 	}
 }

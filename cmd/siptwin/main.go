@@ -143,14 +143,10 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 		if ctx.Err() != nil {
 			break
 		}
-		res, err := r.Run(ctx, file)
-		switch {
-		case err != nil:
-			fmt.Fprintf(stdout, "ERROR %s  %v\n", file, err)
-			errored++
-		case res.Status == runner.Pass:
+		switch r.Run(ctx, file).Status {
+		case runner.Pass:
 			passed++
-		case res.Status == runner.Fail:
+		case runner.Fail:
 			failed++
 		default:
 			errored++

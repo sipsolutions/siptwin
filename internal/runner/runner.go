@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -69,13 +68,8 @@ func New(opts Options) *Runner {
 	}
 }
 
-// Run runs one file. The error is only for a file that cannot be started
-// (it does not exist); everything that happens while it runs is in the
-// Result.
-func (r *Runner) Run(ctx context.Context, file string) (Result, error) {
-	if _, err := os.Stat(file); err != nil {
-		return Result{}, err
-	}
+// Run runs one file. A file that cannot be read is an Error.
+func (r *Runner) Run(ctx context.Context, file string) Result {
 	name := strings.TrimSuffix(filepath.Base(file), ".lua")
 	start := time.Now()
 
@@ -109,7 +103,7 @@ func (r *Runner) Run(ctx context.Context, file string) (Result, error) {
 		res.Status = Pass
 	}
 	r.log.result(name, res)
-	return res, nil
+	return res
 }
 
 // errorText returns a Lua error without its stack traceback.

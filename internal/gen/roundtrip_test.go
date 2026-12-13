@@ -111,14 +111,10 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) {
 	var twinLog, testLog bytes.Buffer // read once both runs are over
 	twinDone := make(chan runner.Result, 1)
 	go func() {
-		res, _ := runner.New(runner.Options{Vars: twinVars, Log: &twinLog}).Run(ctx, files["twin"])
-		twinDone <- res
+		twinDone <- runner.New(runner.Options{Vars: twinVars, Log: &twinLog}).Run(ctx, files["twin"])
 	}()
 	time.Sleep(300 * time.Millisecond) // the twin binds before the test sends its first INVITE
-	testRes, err := runner.New(runner.Options{Vars: testVars, Log: &testLog, Tap: w.Tap}).Run(ctx, files["test"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	testRes := runner.New(runner.Options{Vars: testVars, Log: &testLog, Tap: w.Tap}).Run(ctx, files["test"])
 	twinRes := <-twinDone
 	if err := w.Close(); err != nil {
 		t.Fatal(err)

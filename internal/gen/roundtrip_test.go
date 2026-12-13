@@ -93,7 +93,7 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) {
 
 	// Every leg end gets its own localhost port.
 	runAddr := map[string]string{}
-	testVars, twinVars := map[string]string{}, map[string]string{}
+	testVars, twinVars := map[string]string{"password": "secret"}, map[string]string{"password": "secret"}
 	for i, l := range legs {
 		runAddr[l.test], runAddr[l.sut] = freeAddr(t), freeAddr(t)
 		name := agentNames[i]
@@ -145,6 +145,15 @@ func TestRoundTrip(t *testing.T) {
 		t.Skip("plays a 2-second call")
 	}
 	playBothSides(t, basicCall, []leg{{test: alice, sut: sut}})
+}
+
+// TestRoundTripAuth plays a call that the SUT challenges with a 407: the
+// twin sends the captured challenge, and the test answers it.
+func TestRoundTripAuth(t *testing.T) {
+	if testing.Short() {
+		t.Skip("plays a 2-second call")
+	}
+	playBothSides(t, auth, []leg{{test: alice, sut: sut}})
 }
 
 // TestRoundTripTwoLegs plays a B2BUA's twin, with its two profiles, against

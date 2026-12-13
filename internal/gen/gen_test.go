@@ -67,6 +67,7 @@ func TestGolden(t *testing.T) {
 		{"late_offer", lateOffer, []string{sut}},
 		{"platform", platform, []string{"10.0.0.2"}},                   // a B2BUA with two profiles on one IP
 		{"platform_b2bua", platform, []string{carrier, proxy, farEnd}}, // the B2BUA's twin
+		{"auth", auth, []string{sut}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -126,6 +127,22 @@ func TestCancelAckHelpers(t *testing.T) {
 		if !strings.Contains(got, c.want) {
 			t.Errorf("%s: no %q in:\n%s", c.name, c.want, got)
 		}
+	}
+}
+
+// TestCredentialsWithoutChallenge checks that credentials answering no
+// challenge the agent received are replayed as captured.
+func TestCredentialsWithoutChallenge(t *testing.T) {
+	ladder := slices.Clone(auth)
+	for i, p := range ladder {
+		ladder[i].text = strings.ReplaceAll(p.text, `Proxy-Authenticate: Digest realm="sut.example"`, `Proxy-Authenticate: Digest realm="other"`)
+	}
+	got, err := Generate(readLadder(t, ladder), Options{SUT: []string{sut}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, ":authorize(") || !strings.Contains(got, "\nProxy-Authorization: Digest username=\"alice\", realm=\"sut.example\"") {
+		t.Errorf("the credentials must stay as captured:\n%s", got)
 	}
 }
 

@@ -63,6 +63,7 @@ func Generate(datagrams []capture.Datagram, opts Options) (string, error) {
 		start:   steps[0].msg.Time,
 		flows:   map[*agentInfo]*flow{},
 		used:    map[*step]bool{},
+		authBy:  map[*agentInfo]bool{},
 	}
 	for _, a := range agents {
 		g.flows[a] = &flow{branches: map[string]*step{}}
@@ -78,7 +79,8 @@ type generator struct {
 	skipped []int     // frames that do not go to or from the SUT
 	start   time.Time // time of the first step
 	flows   map[*agentInfo]*flow
-	used    map[*step]bool // steps that later code refers to, so they need a global
+	used    map[*step]bool      // steps that later code refers to, so they need a global
+	authBy  map[*agentInfo]bool // agents that answer digest challenges with vars.password
 }
 
 // stepCode is the Lua for one step.
@@ -122,14 +124,17 @@ func (g *generator) sendCode(s *step) string {
 			return code
 		}
 		lines := []string{m.Method() + " " + g.requestURI(s) + " SIP/2.0"}
-		return s.agent.name + ":send " + longString(g.messageText(s, lines, nil))
+		if code, ok := g.authorizeCode(s, lines); ok {
+			return code
+		}
+		return s.agent.name + ":send " + longString(g.messageText(s, lines, nil, true))
 	}
 	g.learnResponse(s)
 	if req := g.answeredRequest(s); req != nil {
 		return g.replyCode(s, req)
 	}
 	// No request to answer in the capture: write the whole response.
-	return s.agent.name + ":send " + longString(g.messageText(s, []string{literal(m.StartLine)}, nil))
+	return s.agent.name + ":send " + longString(g.messageText(s, []string{literal(m.StartLine)}, nil, true))
 }
 
 // replyMakes are the headers reply() writes itself.
@@ -158,7 +163,7 @@ func (g *generator) replyCode(s *step, req *step) string {
 	if m.Reason() != sip.ReasonPhrase(code) {
 		opts = append(opts, "reason = "+luaQuote(m.Reason()))
 	}
-	if headers := g.messageText(s, nil, replyKeeps(m, req.msg.SIP)); headers != "" {
+	if headers := g.messageText(s, nil, replyKeeps(m, req.msg.SIP), false); headers != "" {
 		opts = append(opts, "headers = "+longString(headers))
 	}
 	switch {
@@ -225,7 +230,7 @@ func (g *generator) helperCode(s *step) (code string, ok bool) {
 	if m.HasSDP() {
 		makes["content-type"] = true // the sdp option sets it
 	}
-	if headers := g.messageText(s, nil, makes); headers != "" {
+	if headers := g.messageText(s, nil, makes, false); headers != "" {
 		opts = append(opts, "headers = "+longString(headers))
 	}
 	if m.HasSDP() {
@@ -236,6 +241,52 @@ func (g *generator) helperCode(s *step) (code string, ok bool) {
 		return call + ")", true
 	}
 	return call + ", {\n  " + strings.Join(opts, ",\n  ") + ",\n})", true
+}
+
+// authorizeCode writes a request whose credentials answer a 401 or 407
+// the agent received: the template without them, then authorize(), which
+// computes them at run time from vars.password. ok is false when the
+// request has no credentials, is an ACK or a CANCEL (never challenged), or
+// when no received challenge has the credentials' realm: the credentials
+// are then written as captured.
+func (g *generator) authorizeCode(s *step, start []string) (code string, ok bool) {
+	m := s.msg.SIP
+	if m.Method() == "ACK" || m.Method() == "CANCEL" {
+		return "", false
+	}
+	header, status, challengeHeader := "Proxy-Authorization", 407, "Proxy-Authenticate"
+	if m.Get(header) == "" {
+		header, status, challengeHeader = "Authorization", 401, "WWW-Authenticate"
+	}
+	if m.Get(header) == "" {
+		return "", false
+	}
+	_, creds := sip.DigestParams(m.Get(header))
+	challenge := g.challenge(s, status, challengeHeader, creds["realm"])
+	if challenge == nil {
+		return "", false
+	}
+	g.used[s], g.used[challenge], g.authBy[s.agent] = true, true, true
+	text := g.messageText(s, start, map[string]bool{sip.CanonicalName(header): true}, true)
+	a := s.agent.name
+	return fmt.Sprintf("%s:render %s\n%s:authorize(%s, %s, vars.password)\n%s:send(%s)",
+		a, longString(text), s.name, challenge.name, luaQuote(creds["username"]), a, s.name), true
+}
+
+// challenge returns the newest response with this status (401 or 407)
+// the agent received whose challenge header has this realm, or nil.
+func (g *generator) challenge(s *step, status int, header, realm string) *step {
+	for _, r := range g.flows[s.agent].received() {
+		if r.msg.SIP.StatusCode() != status {
+			continue
+		}
+		for _, v := range r.msg.SIP.Values(header) {
+			if _, params := sip.DigestParams(v); params["realm"] == realm {
+				return r
+			}
+		}
+	}
+	return nil
 }
 
 // sentInvite returns the agent's INVITE that the CANCEL or ACK of step s
@@ -265,9 +316,9 @@ func (g *generator) finalResponse(s *step) *step {
 }
 
 // messageText writes the lines after start (the start line, if any): every
-// header except Content-Length and the skipped ones, then the body. It
-// returns "" when there is nothing to write.
-func (g *generator) messageText(s *step, start []string, skip map[string]bool) string {
+// header except Content-Length and the skipped ones, then the body when
+// withBody is true. It returns "" when there is nothing to write.
+func (g *generator) messageText(s *step, start []string, skip map[string]bool, withBody bool) string {
 	m := s.msg.SIP
 	lines := start
 	routesDone := false
@@ -288,8 +339,8 @@ func (g *generator) messageText(s *step, start []string, skip map[string]bool) s
 		return ""
 	}
 	text := strings.Join(lines, "\n") + "\n"
-	if skip != nil || len(m.Body) == 0 {
-		return text // reply() bodies are written as options
+	if !withBody || len(m.Body) == 0 {
+		return text
 	}
 	if m.HasSDP() {
 		return text + "\n" + g.sdpText(s)
@@ -332,6 +383,11 @@ func (g *generator) write(source string, codes []stepCode) string {
 			set = append(set, name+"="+g.replay[name].String())
 		}
 		fmt.Fprintf(&b, "--\n-- Replay addresses (siptwin gen -v): %s\n", strings.Join(set, " "))
+	}
+	for _, a := range g.agents {
+		if g.authBy[a] {
+			fmt.Fprintf(&b, "--\n-- %s answers digest challenges: pass -v password=...\n", a.name)
+		}
 	}
 	if len(g.skipped) > 0 {
 		frames := make([]string, len(g.skipped))

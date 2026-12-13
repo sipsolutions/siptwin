@@ -147,6 +147,7 @@ Every other endpoint that talks to the SUT becomes an agent (`alice`, then `bob`
 The scenario reproduces the capture's timing, and values taken from earlier messages (tags, Contact, route set) become references.
 It checks the order of the messages, not their content: add `check_` lines where it matters. It ends with
 `expect_none(500)` on each agent, so a message the SUT sends after the capture's last one fails the test.
+A request that answers a 401/407 gets its credentials at run time: pass `-v password=...`.
 
 The top of the generated file lists the `-v` names you can override: `a` and `b` for the agents' addresses, `sa` and `sb` for the SUT address
 each one talks to, and `sut` for every SUT address.  If you pass the same `-v` to `gen`, they become the scenario's defaults.

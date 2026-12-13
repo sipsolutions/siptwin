@@ -674,3 +674,122 @@ Content-Length: N
 
 `},
 }
+
+// auth: the SUT challenges alice's INVITE with a 407; alice ACKs it and
+// sends the INVITE again with her credentials, which the ACK of the 200
+// repeats.
+var auth = []packet{
+	{0, alice, sut, `INVITE sip:+33123456@10.0.0.2:5060 SIP/2.0
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-d1
+Max-Forwards: 70
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>
+Call-ID: call-d
+CSeq: 1 INVITE
+Contact: <sip:alice@10.0.0.1:5060>
+Content-Type: application/sdp
+Content-Length: N
+
+v=0
+o=alice 1 1 IN IP4 10.0.0.1
+s=-
+c=IN IP4 10.0.0.1
+t=0 0
+m=audio 40000 RTP/AVP 0
+`},
+	{3, sut, alice, `SIP/2.0 407 Proxy Authentication Required
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-d1
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s407
+Call-ID: call-d
+CSeq: 1 INVITE
+Proxy-Authenticate: Digest realm="sut.example", nonce="abc123", algorithm=MD5, qop="auth"
+Content-Length: N
+
+`},
+	{5, alice, sut, `ACK sip:+33123456@10.0.0.2:5060 SIP/2.0
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-d1
+Max-Forwards: 70
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s407
+Call-ID: call-d
+CSeq: 1 ACK
+Content-Length: N
+
+`},
+	{7, alice, sut, `INVITE sip:+33123456@10.0.0.2:5060 SIP/2.0
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-d2
+Max-Forwards: 70
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>
+Call-ID: call-d
+CSeq: 2 INVITE
+Contact: <sip:alice@10.0.0.1:5060>
+Proxy-Authorization: Digest username="alice", realm="sut.example", nonce="abc123", uri="sip:+33123456@10.0.0.2:5060", response="00112233445566778899aabbccddeeff", algorithm=MD5, qop=auth, nc=00000001, cnonce="c1"
+Content-Type: application/sdp
+Content-Length: N
+
+v=0
+o=alice 1 2 IN IP4 10.0.0.1
+s=-
+c=IN IP4 10.0.0.1
+t=0 0
+m=audio 40000 RTP/AVP 0
+`},
+	{9, sut, alice, `SIP/2.0 100 Trying
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-d2
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>
+Call-ID: call-d
+CSeq: 2 INVITE
+Content-Length: N
+
+`},
+	{1000, sut, alice, `SIP/2.0 200 OK
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-d2
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s1
+Call-ID: call-d
+CSeq: 2 INVITE
+Contact: <sip:sut-d1@10.0.0.2:5060>
+Content-Type: application/sdp
+Content-Length: N
+
+v=0
+o=sut 7 7 IN IP4 10.0.0.2
+s=-
+c=IN IP4 10.0.0.2
+t=0 0
+m=audio 50000 RTP/AVP 0
+`},
+	{1004, alice, sut, `ACK sip:sut-d1@10.0.0.2:5060 SIP/2.0
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-d3
+Max-Forwards: 70
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s1
+Call-ID: call-d
+CSeq: 2 ACK
+Proxy-Authorization: Digest username="alice", realm="sut.example", nonce="abc123", uri="sip:+33123456@10.0.0.2:5060", response="00112233445566778899aabbccddeeff", algorithm=MD5, qop=auth, nc=00000001, cnonce="c1"
+Content-Length: N
+
+`},
+	{2004, alice, sut, `BYE sip:sut-d1@10.0.0.2:5060 SIP/2.0
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-d4
+Max-Forwards: 70
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s1
+Call-ID: call-d
+CSeq: 3 BYE
+Content-Length: N
+
+`},
+	{2006, sut, alice, `SIP/2.0 200 OK
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-d4
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s1
+Call-ID: call-d
+CSeq: 3 BYE
+Content-Length: N
+
+`},
+}

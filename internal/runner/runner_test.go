@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -324,6 +325,67 @@ log("still running")
 
 	res, log = runLua(t, `this is not lua`)
 	wantStatus(t, res, log, Error)
+}
+
+func TestCheckHelpers(t *testing.T) {
+	res, log := runLua(t, setup+`
+m = alice:render [[
+INVITE sip:bob@x SIP/2.0
+Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK1
+i: abc
+Reason: Q.850;cause=17
+Contact: <sip:a@192.0.2.1>, <sip:b@192.0.2.1>
+Content-Type: application/sdp
+
+v=0
+a=sendonly
+]]
+check_header(m, "Reason")
+check_header(m, "Call-ID", "abc")
+check_header(m, "Contact", "sip:b@")
+check_header_match(m, "Reason", "cause=1[67]")
+check_no_header(m, "X-Internal")
+check_body(m)
+check_body(m, "a=sendonly")
+check_no_body(m, "a=recvonly")
+
+check_header(m, "X-Missing")
+check_header(m, "Reason", "cause=16")
+check_header_match(m, "Contact", "^<sip:c@")
+check_no_header(m, "i")
+check_body(m, "a=send")
+check_no_body(m)
+check_no_body(m, "a=sendonly")
+check_body(alice:render("BYE sip:bob@x SIP/2.0\nCall-ID: 1\n"))
+log("still running")
+`)
+	wantStatus(t, res, log, Fail)
+	want := []string{
+		`INVITE sip:bob@x: no X-Missing header`,
+		`INVITE sip:bob@x: Reason "Q.850;cause=17" does not contain "cause=16"`,
+		`INVITE sip:bob@x: Contact "<sip:a@192.0.2.1>", "<sip:b@192.0.2.1>" does not match "^<sip:c@"`,
+		`INVITE sip:bob@x: unexpected i header "abc"`,
+		`INVITE sip:bob@x: no body line "a=send"`,
+		`INVITE sip:bob@x: unexpected body (application/sdp, 17 bytes)`,
+		`INVITE sip:bob@x: unexpected body line "a=sendonly"`,
+		`BYE sip:bob@x: no body`,
+	}
+	var got []string
+	for _, f := range res.Failures {
+		got = append(got, f.Msg)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("failures:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if !strings.HasSuffix(res.Failures[0].Where, ":26") || !strings.Contains(log, "still running") {
+		t.Errorf("the first failure is at %s, and the checks must not stop the file:\n%s", res.Failures[0].Where, log)
+	}
+
+	res, log = runLua(t, setup+`check_header_match(alice:render("BYE sip:bob@x SIP/2.0\n"), "Via", "[")`)
+	wantStatus(t, res, log, Error)
+	if !strings.Contains(res.Err, `check_header_match: pattern "["`) {
+		t.Errorf("error %q", res.Err)
+	}
 }
 
 func TestRawSend(t *testing.T) {

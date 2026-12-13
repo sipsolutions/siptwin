@@ -1,5 +1,6 @@
 // Package script is the Lua API of siptwin scenarios: agent{}, messages,
-// templates, sdp, rtp and the helpers sleep, log, check and fail.
+// templates, sdp, rtp and the helpers sleep, log, check, the check_
+// helpers and fail.
 //
 // One Env holds the state of one running test file. Everything here runs
 // on the script goroutine, the only goroutine that touches the Lua state.
@@ -51,6 +52,11 @@ func (e *Env) Open(ctx context.Context, L *lua.LState) {
 	L.SetGlobal("sleep", L.NewFunction(e.sleep))
 	L.SetGlobal("log", L.NewFunction(e.log))
 	L.SetGlobal("check", L.NewFunction(e.check))
+	L.SetGlobal("check_header", L.NewFunction(e.checkHeader))
+	L.SetGlobal("check_header_match", L.NewFunction(e.checkHeaderMatch))
+	L.SetGlobal("check_no_header", L.NewFunction(e.checkNoHeader))
+	L.SetGlobal("check_body", L.NewFunction(e.checkBody))
+	L.SetGlobal("check_no_body", L.NewFunction(e.checkNoBody))
 	L.SetGlobal("fail", L.NewFunction(e.fail))
 
 	vars := L.NewTable()
@@ -128,13 +134,17 @@ func (e *Env) log(L *lua.LState) int {
 
 // check(cond, msg) records a failure when cond is false, and goes on.
 func (e *Env) check(L *lua.LState) int {
-	if lua.LVAsBool(L.Get(1)) {
-		return 0
+	if !lua.LVAsBool(L.Get(1)) {
+		e.checkFailed(L, L.OptString(2, "check failed"))
 	}
-	msg := L.OptString(2, "check failed")
+	return 0
+}
+
+// checkFailed records and logs the failure of check() or of a check_
+// helper (checks.go); the file goes on.
+func (e *Env) checkFailed(L *lua.LState, msg string) {
 	e.addFailure(L, msg)
 	e.print(fmt.Sprintf("check failed: %s (%s)", msg, strings.TrimSuffix(L.Where(1), ":")))
-	return 0
 }
 
 // fail(msg) records a failure and ends the file.

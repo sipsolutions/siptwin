@@ -2,8 +2,8 @@
 -- and bob's answer must be a=recvonly.
 --
 -- Shows a request inside the dialog (Contact, route set, To tag, next
--- CSeq) and render, edit, send: the re-INVITE gets an edited copy of the
--- first offer.
+-- CSeq), render, edit, send: the re-INVITE gets an edited copy of the
+-- first offer, and check_body on the SDP lines.
 
 local bob   = agent { name = "bob",   bind = "127.0.0.1:0" }
 local alice = agent { name = "alice", bind = "127.0.0.1:0",
@@ -56,11 +56,11 @@ reinvite = alice:send(reinvite)
 
 local reinv = bob:expect("INVITE")
 check(reinv.to_tag == bob.tag, "the re-INVITE is not in bob's dialog")
-check(reinv.body:find("a=sendonly", 1, true), "the re-INVITE does not put bob on hold")
+check_body(reinv, "a=sendonly") -- the re-INVITE puts bob on hold
 bob:reply(reinv, 200, { sdp = sdp.answer(reinv.sdp, { ip = bob.local_ip, port = bob.rtp_port }) })
 
 local held = alice:expect { 200, method = "INVITE" }
-check(held.body:find("a=recvonly", 1, true), "bob's answer to the hold is not a=recvonly")
+check_body(held, "a=recvonly")
 alice:ack(reinvite, held)
 bob:expect("ACK")
 sleep(500)

@@ -106,9 +106,19 @@ hold, header and SDP injection, and REGISTER.
 | `md:get/set/add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | one media section |
 | `a.rtp:start{to = sdp, send = "silence"/"tone"/"echo"}`, `a.rtp:stop()`, `a.rtp:stats()` | RTP |
 | `sleep(ms)`, `log(...)`, `check(cond, msg)`, `fail(msg)`, `vars` | helpers; `check` goes on, `fail` stops |
+| `check_header(m, name [, text])`, `check_header_match(m, name, pattern)`, `check_no_header(m, name)` | the header is present, contains `text`, matches a Lua pattern, is absent |
+| `check_body(m [, line])`, `check_no_body(m [, line])` | the message has a body (with this exact line), or has none (or not this line) |
 
 `headers` is a table `{Name = value}`, or text with one header per line, which is a template and keeps its order.
 Each header replaces any header of that name. All times are in milliseconds.
+
+The `check_` helpers go on like `check`, and their failure shows the value found:
+
+```lua
+local inv = bob:expect("INVITE")
+check_header(inv, "Reason", "cause=16")
+-- FAIL  t  t.lua:2: INVITE sip:bob@10.0.0.3: Reason "Q.850;cause=17" does not contain "cause=16"
+```
 
 
 ## Generate a scenario from a capture

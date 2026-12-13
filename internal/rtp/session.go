@@ -2,9 +2,9 @@
 // 20 ms G.711 packet every 20 ms (silence, a 1 kHz tone, or an echo of
 // what it receives) and counts the packets it receives.
 //
-// Two goroutines run per session: a reader for the session's lifetime,
-// and a ticker while silence or tone is being sent. A mutex guards the
-// sending state and the statistics.
+// Two goroutines run for the session's lifetime: a reader, and a ticker
+// that sends silence or tone while the session sends them. A mutex guards
+// the sending state and the statistics.
 package rtp
 
 import (
@@ -53,19 +53,18 @@ type Session struct {
 	closeOnce sync.Once
 	wg        sync.WaitGroup
 
-	mu         sync.Mutex // guards the fields below
-	dst        netip.AddrPort
-	pt         uint8
-	mode       Mode
-	sending    bool
-	stopTicker chan struct{} // closed to stop the ticker goroutine; nil when none runs
-	ssrc       uint32
-	seq        uint16
-	timestamp  uint32
-	marker     bool
-	sent       uint64
-	lastSrc    netip.AddrPort
-	streams    map[uint32]*stream // receive statistics per SSRC
+	mu        sync.Mutex // guards the fields below
+	dst       netip.AddrPort
+	pt        uint8
+	mode      Mode
+	sending   bool
+	ssrc      uint32
+	seq       uint16
+	timestamp uint32
+	marker    bool
+	sent      uint64
+	lastSrc   netip.AddrPort
+	streams   map[uint32]*stream // receive statistics per SSRC
 }
 
 // New opens the session's socket and starts its reader.
@@ -81,7 +80,7 @@ func New(opts Options) (*Session, error) {
 	port := conn.LocalAddr().(*net.UDPAddr).AddrPort().Port()
 	// Unpredictable initial values, as RFC 3550 section 5.1 recommends.
 	var r [10]byte
-	rand.Read(r[:]) // crypto/rand.Read never fails
+	rand.Read(r[:])
 	s := &Session{
 		conn:      conn,
 		local:     netip.AddrPortFrom(opts.LocalIP, port),
@@ -93,6 +92,7 @@ func New(opts Options) (*Session, error) {
 		streams:   make(map[uint32]*stream),
 	}
 	s.wg.Go(s.read)
+	s.wg.Go(s.tick)
 	return s, nil
 }
 
@@ -133,12 +133,6 @@ func (s *Session) Start(dst netip.AddrPort, pt uint8, mode Mode) {
 		s.marker = true // the first packet of a talkspurt
 	}
 	s.dst, s.pt, s.mode, s.sending = dst, pt, mode, true
-	s.stopTickerLocked()
-	if mode != Echo {
-		stop := make(chan struct{})
-		s.stopTicker = stop
-		s.wg.Go(func() { s.tick(stop) })
-	}
 }
 
 // Stop stops sending. Receiving and counting go on.
@@ -146,20 +140,11 @@ func (s *Session) Stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sending = false
-	s.stopTickerLocked()
-}
-
-func (s *Session) stopTickerLocked() {
-	if s.stopTicker != nil {
-		close(s.stopTicker)
-		s.stopTicker = nil
-	}
 }
 
 // Close stops the goroutines and closes the socket. It may be called more
 // than once.
 func (s *Session) Close() {
-	s.Stop()
 	s.closeOnce.Do(func() {
 		close(s.done)
 		_ = s.conn.Close() // unblocks the reader
@@ -175,7 +160,6 @@ type Stats struct {
 	Source   netip.AddrPort // where the last packet came from
 }
 
-// Stats returns the session's statistics so far.
 func (s *Session) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -187,19 +171,18 @@ func (s *Session) Stats() Stats {
 	return st
 }
 
-// tick is the ticker goroutine: one packet of silence or tone every 20 ms.
-func (s *Session) tick(stop chan struct{}) {
+// tick is the ticker goroutine: one packet of silence or tone every 20 ms
+// while the session sends them.
+func (s *Session) tick() {
 	ticker := time.NewTicker(packetInterval)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-stop:
-			return
 		case <-s.done:
 			return
 		case <-ticker.C:
 			s.mu.Lock()
-			if s.sending {
+			if s.sending && s.mode != Echo {
 				s.sendLocked(payload(s.mode, s.pt))
 			}
 			s.mu.Unlock()
@@ -231,7 +214,6 @@ func (s *Session) sendLocked(body []byte) {
 	}
 }
 
-// read is the reader goroutine.
 func (s *Session) read() {
 	buf := make([]byte, 2048)
 	for {

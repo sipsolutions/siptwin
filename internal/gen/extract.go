@@ -30,7 +30,7 @@ type Message struct {
 // dropped, and only Call-IDs that contain an INVITE are kept, which drops
 // OPTIONS pings and REGISTERs.
 func Extract(datagrams []capture.Datagram) []Message {
-	dups := sip.NewDupFilter() // the same rule as agents use at run time
+	dups := sip.NewDupFilter()
 	calls := map[string]bool{}
 	var all []Message
 	for _, d := range datagrams {

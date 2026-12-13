@@ -224,7 +224,6 @@ func (a *Agent) Close() {
 	a.wg.Wait()
 }
 
-// read is the reader goroutine.
 func (a *Agent) read() {
 	dups := sip.NewDupFilter()
 	buf := make([]byte, 65536) // a large INVITE must never be truncated

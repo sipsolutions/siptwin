@@ -61,12 +61,6 @@ func Generate(datagrams []capture.Datagram, opts Options) (string, error) {
 		steps:   steps,
 		skipped: skipped,
 		start:   steps[0].msg.Time,
-		flows:   map[*agentInfo]*flow{},
-		used:    map[*step]bool{},
-		authBy:  map[*agentInfo]bool{},
-	}
-	for _, a := range agents {
-		g.flows[a] = &flow{branches: map[string]*step{}}
 	}
 	code := g.generate()
 	return g.write(opts.Source, code), nil
@@ -78,9 +72,6 @@ type generator struct {
 	steps   []*step
 	skipped []int     // frames that do not go to or from the SUT
 	start   time.Time // time of the first step
-	flows   map[*agentInfo]*flow
-	used    map[*step]bool      // steps that later code refers to, so they need a global
-	authBy  map[*agentInfo]bool // agents that answer digest challenges with vars.password
 }
 
 // stepCode is the Lua for one step.
@@ -109,7 +100,7 @@ func (g *generator) generate() []stepCode {
 			c.call = g.expectCode(s, gap)
 		}
 		c.after = g.rtpAfter(s)
-		g.flows[s.agent].history = append(g.flows[s.agent].history, s)
+		s.agent.flow.history = append(s.agent.flow.history, s)
 	}
 	return codes
 }
@@ -173,7 +164,7 @@ func (g *generator) replyCode(s *step, req *step) string {
 		opts = append(opts, "body = "+luaQuote(literal(string(m.Body))))
 		opts = append(opts, "content_type = "+luaQuote(m.Get("Content-Type")))
 	}
-	g.used[req] = true
+	req.used = true
 	call := fmt.Sprintf("%s:reply(%s, %d", s.agent.name, req.name, code)
 	if len(opts) == 0 {
 		return call + ")"
@@ -208,7 +199,7 @@ func (g *generator) helperCode(s *step) (code string, ok bool) {
 		}
 		built = sip.NewAck(invite.msg.SIP, resp.msg.SIP, m.Branch())
 		args = append(args, resp.name)
-		g.used[resp] = true
+		resp.used = true
 	default:
 		return "", false
 	}
@@ -224,7 +215,7 @@ func (g *generator) helperCode(s *step) (code string, ok bool) {
 			return "", false
 		}
 	}
-	g.used[invite] = true
+	invite.used = true
 
 	var opts []string
 	if m.HasSDP() {
@@ -266,7 +257,7 @@ func (g *generator) authorizeCode(s *step, start []string) (code string, ok bool
 	if challenge == nil {
 		return "", false
 	}
-	g.used[s], g.used[challenge], g.authBy[s.agent] = true, true, true
+	s.used, challenge.used, s.agent.flow.authorizes = true, true, true
 	text := g.messageText(s, start, map[string]bool{sip.CanonicalName(header): true}, true)
 	a := s.agent.name
 	return fmt.Sprintf("%s:render %s\n%s:authorize(%s, %s, vars.password)\n%s:send(%s)",
@@ -276,7 +267,7 @@ func (g *generator) authorizeCode(s *step, start []string) (code string, ok bool
 // challenge returns the newest response with this status (401 or 407)
 // the agent received whose challenge header has this realm, or nil.
 func (g *generator) challenge(s *step, status int, header, realm string) *step {
-	for _, r := range g.flows[s.agent].received() {
+	for _, r := range s.agent.flow.received() {
 		if r.msg.SIP.StatusCode() != status {
 			continue
 		}
@@ -293,7 +284,7 @@ func (g *generator) challenge(s *step, status int, header, realm string) *step {
 // refers to: the same Call-ID and CSeq number.
 func (g *generator) sentInvite(s *step) *step {
 	n, _ := s.msg.SIP.CSeq()
-	for _, p := range slices.Backward(g.flows[s.agent].history) {
+	for _, p := range slices.Backward(s.agent.flow.history) {
 		m := p.msg.SIP
 		if pn, _ := m.CSeq(); p.sent && m.Method() == "INVITE" && m.CallID() == s.msg.SIP.CallID() && pn == n {
 			return p
@@ -306,7 +297,7 @@ func (g *generator) sentInvite(s *step) *step {
 // INVITE that the ACK of step s acknowledges.
 func (g *generator) finalResponse(s *step) *step {
 	n, _ := s.msg.SIP.CSeq()
-	for _, r := range g.flows[s.agent].received() {
+	for _, r := range s.agent.flow.received() {
 		m := r.msg.SIP
 		if rn, method := m.CSeq(); m.CallID() == s.msg.SIP.CallID() && rn == n && method == "INVITE" && m.StatusCode() >= 200 {
 			return r
@@ -385,7 +376,7 @@ func (g *generator) write(source string, codes []stepCode) string {
 		fmt.Fprintf(&b, "--\n-- Replay addresses (siptwin gen -v): %s\n", strings.Join(set, " "))
 	}
 	for _, a := range g.agents {
-		if g.authBy[a] {
+		if a.flow.authorizes {
 			fmt.Fprintf(&b, "--\n-- %s answers digest challenges: pass -v password=...\n", a.name)
 		}
 	}
@@ -414,7 +405,7 @@ func (g *generator) write(source string, codes []stepCode) string {
 		for _, line := range c.before {
 			b.WriteString(line + "\n")
 		}
-		if g.used[s] {
+		if s.used {
 			b.WriteString(s.name + " = ")
 		}
 		b.WriteString(c.call + "\n")

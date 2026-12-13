@@ -13,7 +13,6 @@ import (
 
 	"siptwin/internal/agent"
 	"siptwin/internal/rtp"
-	"siptwin/internal/sdp"
 	"siptwin/internal/sip"
 )
 
@@ -444,8 +443,13 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	if err != nil {
 		L.RaiseError("rtp:start: the SDP audio address %q (from c= and m=) is not ip:port", addr)
 	}
-	pt, ok := g711PayloadType(media)
-	if !ok {
+	var pt uint8
+	switch media.G711() {
+	case "0":
+		pt = rtp.PCMU
+	case "8":
+		pt = rtp.PCMA
+	default:
 		L.RaiseError("rtp:start: the SDP offers neither PCMU (0) nor PCMA (8)")
 	}
 	mode := rtp.Mode(lua.LVAsString(opts.RawGetString("send")))
@@ -458,20 +462,6 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	}
 	session.Start(dst, pt, mode)
 	return 0
-}
-
-// g711PayloadType returns the first of PCMU (0) and PCMA (8) listed on
-// the m= line.
-func g711PayloadType(m *sdp.Media) (uint8, bool) {
-	for _, f := range m.Formats() {
-		switch f {
-		case "0":
-			return rtp.PCMU, true
-		case "8":
-			return rtp.PCMA, true
-		}
-	}
-	return 0, false
 }
 
 // a.rtp:stop()

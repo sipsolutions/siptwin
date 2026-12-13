@@ -25,7 +25,6 @@ import (
 	"siptwin/internal/runner"
 )
 
-// Exit codes.
 const (
 	exitPass  = 0 // every file passed
 	exitFail  = 1 // a file failed, none had an error

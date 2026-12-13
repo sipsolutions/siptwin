@@ -89,7 +89,7 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 	for _, id := range env.CallIDs() {
 		r.oldCallIDs[id] = true
 	}
-	env.Close() // sockets and RTP streams, even when the file failed
+	env.Close()
 
 	res := Result{File: file, Failures: env.Failures, Duration: time.Since(start)}
 	switch {

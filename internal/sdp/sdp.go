@@ -219,6 +219,17 @@ func (m *Media) Formats() []string {
 	return nil
 }
 
+// G711 returns the first of PCMU ("0") and PCMA ("8") on the m= line, the
+// formats siptwin's RTP can send, or "" when neither is there.
+func (m *Media) G711() string {
+	for _, f := range m.Formats() {
+		if f == "0" || f == "8" {
+			return f
+		}
+	}
+	return ""
+}
+
 // staticNames are the static RTP payload types (RFC 3551) that SIP calls
 // use, named for formats that have no a=rtpmap.
 var staticNames = map[string]string{
@@ -334,7 +345,7 @@ func Answer(offer *SDP, ip string, port int) *SDP {
 	ans := Parse(fmt.Sprintf("v=0\no=siptwin 1 1 IN IP4 %s\ns=-\nc=IN IP4 %s\nt=0 0\n", ip, ip))
 	audioDone := false
 	for _, om := range offer.Media {
-		codec := firstG711(om.Formats())
+		codec := om.G711()
 		if audioDone || om.Kind() != "audio" || om.Port() == 0 || codec == "" {
 			ans.Media = append(ans.Media, declined(om))
 			continue
@@ -343,15 +354,6 @@ func Answer(offer *SDP, ip string, port int) *SDP {
 		ans.Media = append(ans.Media, answerAudio(offer, om, port, codec))
 	}
 	return ans
-}
-
-func firstG711(formats []string) string {
-	for _, f := range formats {
-		if f == "0" || f == "8" {
-			return f
-		}
-	}
-	return ""
 }
 
 func declined(om *Media) *Media {
@@ -395,14 +397,10 @@ func answerAudio(offer *SDP, om *Media, port int, codec string) *Media {
 
 // telephoneEvent returns the payload type of telephone-event, or "".
 func telephoneEvent(m *Media) string {
-	for _, l := range m.Lines {
-		rtpmap, ok := strings.CutPrefix(l.Value, "rtpmap:")
-		if l.Type != "a" || !ok {
-			continue
-		}
-		pt, encoding, _ := strings.Cut(rtpmap, " ")
-		if strings.HasPrefix(strings.ToLower(encoding), "telephone-event/") {
-			return pt
+	formats := m.Formats()
+	for i, codec := range m.Codecs() {
+		if strings.EqualFold(codec, "telephone-event") {
+			return formats[i]
 		}
 	}
 	return ""

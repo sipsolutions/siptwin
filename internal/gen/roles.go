@@ -64,6 +64,7 @@ type agentInfo struct {
 	name   string         // "alice" or "bob"
 	addr   netip.AddrPort // its address in the capture
 	remote netip.AddrPort // the SUT address it talked to
+	flow   *flow
 }
 
 // step is one message, seen from the agent that sends or receives it.
@@ -72,6 +73,7 @@ type step struct {
 	agent *agentInfo
 	sent  bool   // the agent sent it; otherwise the agent receives it
 	name  string // the Lua global that holds it, when later code refers to it
+	used  bool   // later code refers to it
 }
 
 // agentNames are given in order of first appearance; v1 handles one call
@@ -106,7 +108,7 @@ func buildSteps(msgs []Message, sut sutAddrs) (agents []*agentInfo, steps []*ste
 			if len(agents) == len(agentNames) {
 				return nil, nil, nil, fmt.Errorf("frame %d: a third endpoint (%s) talks to the SUT; siptwin gen handles one call with 1 or 2 legs", m.Frame, addr)
 			}
-			a = &agentInfo{name: agentNames[len(agents)], addr: addr, remote: sutAddr}
+			a = &agentInfo{name: agentNames[len(agents)], addr: addr, remote: sutAddr, flow: &flow{branches: map[string]*step{}}}
 			agents = append(agents, a)
 			byAddr[addr] = a
 		}

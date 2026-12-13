@@ -18,6 +18,7 @@ type flow struct {
 	history    []*step          // the agent's earlier steps, oldest first
 	audio      bool             // the agent's latest SDP has an audio stream with a port
 	rtpStarted bool             // the scenario has started the agent's RTP
+	authorizes bool             // the agent answers digest challenges with vars.password
 }
 
 // received returns the messages the agent received so far, newest first.
@@ -42,16 +43,16 @@ var constantHeaders = map[string]bool{
 }
 
 // ref returns a template expression that reads a value of step s, such as
-// {{bob_invite:header("To")}}, and marks s as needing a global name.
-func (g *generator) ref(s *step, expr string) string {
-	g.used[s] = true
+// {{bob_invite:header("To")}}, and marks s as used.
+func (s *step) ref(expr string) string {
+	s.used = true
 	return "{{" + s.name + expr + "}}"
 }
 
 // learnRequest records the values a new request of the agent makes up:
 // its Call-ID and its From tag.
 func (g *generator) learnRequest(s *step) {
-	f := g.flows[s.agent]
+	f := s.agent.flow
 	m := s.msg.SIP
 	if m.ToTag() != "" || f.callID != "" {
 		return
@@ -66,7 +67,7 @@ func (g *generator) learnRequest(s *step) {
 
 // learnResponse records the agent's To tag when it answers as a UAS.
 func (g *generator) learnResponse(s *step) {
-	f := g.flows[s.agent]
+	f := s.agent.flow
 	if f.tag == "" && s.msg.SIP.StatusCode() != 100 {
 		f.tag = s.msg.SIP.ToTag()
 	}
@@ -80,9 +81,9 @@ func (g *generator) requestURI(s *step) string {
 	m := s.msg.SIP
 	uri := m.RequestURI()
 	if m.ToTag() != "" && !g.agentWroteURIFirst(s, uri) {
-		for _, r := range g.flows[s.agent].received() {
+		for _, r := range s.agent.flow.received() {
 			if r.msg.SIP.ContactURI() == uri {
-				return g.ref(r, ":contact_uri()")
+				return r.ref(":contact_uri()")
 			}
 		}
 	}
@@ -93,7 +94,7 @@ func (g *generator) requestURI(s *step) string {
 // Request-URI of one of the agent's requests, before any Contact the
 // agent received.
 func (g *generator) agentWroteURIFirst(s *step, uri string) bool {
-	for _, p := range g.flows[s.agent].history { // oldest first
+	for _, p := range s.agent.flow.history {
 		m := p.msg.SIP
 		switch {
 		case p.sent && m.RequestURI() == uri:
@@ -111,7 +112,7 @@ func (g *generator) agentWroteURIFirst(s *step, uri string) bool {
 //  3. addresses of the agent and the SUT;
 //  4. anything else stays literal.
 func (g *generator) headerValue(s *step, h sip.Header) string {
-	f := g.flows[s.agent]
+	f := s.agent.flow
 	canon := sip.CanonicalName(h.Name)
 	switch canon {
 	case "call-id":
@@ -144,7 +145,7 @@ func (g *generator) headerValue(s *step, h sip.Header) string {
 // its request, so those headers of the agent's responses do not count.
 func (g *generator) agentWroteFirst(s *step, name, value string) bool {
 	canon := sip.CanonicalName(name)
-	for _, p := range g.flows[s.agent].history { // oldest first
+	for _, p := range s.agent.flow.history {
 		m := p.msg.SIP
 		if p.sent && !m.IsRequest() && replyMakes[canon] {
 			continue
@@ -173,7 +174,7 @@ func sourceNames(canon, name string) []string {
 // as by CANCEL or by the ACK of a non-2xx response, refers to the request
 // that first used it.
 func (g *generator) via(s *step, value string) string {
-	f := g.flows[s.agent]
+	f := s.agent.flow
 	text := g.addresses(s, "via", literal(value))
 	branch, _ := sip.HeaderParam(value, "branch")
 	if branch == "" || s.msg.SIP.StatusCode() != 0 {
@@ -181,7 +182,7 @@ func (g *generator) via(s *step, value string) string {
 	}
 	expr := "{{branch}}"
 	if first, ok := f.branches[branch]; ok {
-		expr = g.ref(first, ":branch()")
+		expr = first.ref(":branch()")
 	} else {
 		f.branches[branch] = s
 	}
@@ -191,7 +192,7 @@ func (g *generator) via(s *step, value string) string {
 // ownTag writes a From or To that carries the agent's own tag, such as
 // "{{bob_invite:header("To")}};tag={{tag}}" in a BYE sent by a UAS.
 func (g *generator) ownTag(s *step, canon, value string) (string, bool) {
-	f := g.flows[s.agent]
+	f := s.agent.flow
 	tag, ok := sip.HeaderParam(value, "tag")
 	if !ok || f.tag == "" || tag != f.tag {
 		return "", false
@@ -209,10 +210,10 @@ func (g *generator) ownTag(s *step, canon, value string) (string, bool) {
 // findHeader looks for a received header (one of names) whose first value
 // is value, newest message first.
 func (g *generator) findHeader(s *step, value string, names ...string) string {
-	for _, r := range g.flows[s.agent].received() {
+	for _, r := range s.agent.flow.received() {
 		for _, name := range names {
 			if r.msg.SIP.Get(name) == value {
-				return g.ref(r, `:header("`+name+`")`)
+				return r.ref(`:header("` + name + `")`)
 			}
 		}
 	}
@@ -226,10 +227,10 @@ func (g *generator) rack(s *step, value string) (string, bool) {
 	if len(fields) != 3 {
 		return "", false
 	}
-	for _, r := range g.flows[s.agent].received() {
+	for _, r := range s.agent.flow.received() {
 		m := r.msg.SIP
 		if n, _ := m.CSeq(); m.Get("RSeq") == fields[0] && strconv.Itoa(n) == fields[1] {
-			return g.ref(r, `:header("RSeq")`) + " " + g.ref(r, ".cseq") + " " + fields[2], true
+			return r.ref(`:header("RSeq")`) + " " + r.ref(".cseq") + " " + fields[2], true
 		}
 	}
 	return "", false
@@ -241,9 +242,9 @@ func (g *generator) rack(s *step, value string) (string, bool) {
 func (g *generator) routes(s *step) []string {
 	m := s.msg.SIP
 	routes := m.Values("Route")
-	for _, r := range g.flows[s.agent].received() {
+	for _, r := range s.agent.flow.received() {
 		if slices.Equal(r.msg.SIP.RouteSet(), routes) {
-			return []string{g.ref(r, ":route_set()")}
+			return []string{r.ref(":route_set()")}
 		}
 	}
 	var lines []string

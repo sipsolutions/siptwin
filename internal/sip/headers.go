@@ -188,7 +188,7 @@ func splitValues(v string) []string {
 	for i := 0; i < len(v); i++ {
 		switch c := v[i]; {
 		case c == '\\' && inQuotes:
-			i++ // skip the escaped character
+			i++
 		case c == '"':
 			inQuotes = !inQuotes
 		case c == '<' && !inQuotes:

@@ -412,6 +412,47 @@ log("not reached")
 	}
 }
 
+// TestEarlierCallIDsAreStray runs two files with one Runner. A request of
+// the first file's call that reaches the second file, as a late
+// retransmission from the SUT would, is stray there.
+func TestEarlierCallIDsAreStray(t *testing.T) {
+	const invite = `
+alice:send [[
+INVITE sip:bob@{{remote_ip}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: earlier-call
+CSeq: 1 INVITE
+]]
+`
+	dir := t.TempDir()
+	var files []string
+	for i, code := range []string{
+		setup + invite + `bob:expect("INVITE")`,
+		setup + invite + `bob:expect_none(200)`,
+	} {
+		file := filepath.Join(dir, fmt.Sprintf("file%d.lua", i+1))
+		if err := os.WriteFile(file, []byte(code), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file)
+	}
+
+	var log bytes.Buffer
+	r := New(Options{Log: &log, NewID: counterIDs()})
+	for _, file := range files {
+		res, err := r.Run(t.Context(), file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantStatus(t, res, log.String(), Pass)
+	}
+	if !strings.Contains(log.String(), "INVITE sip:bob@127.0.0.1 (stray: not part of this test)") {
+		t.Errorf("the second file must log the INVITE as stray:\n%s", log.String())
+	}
+}
+
 // runWithRegistrar runs registrar (a script) in the background, then
 // client; both get vars.reg, the registrar's address. It returns the
 // client's result and both logs.

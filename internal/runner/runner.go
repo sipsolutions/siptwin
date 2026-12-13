@@ -92,10 +92,10 @@ func (r *Runner) Run(ctx context.Context, file string) (Result, error) {
 	}
 	env.Open(ctx, L)
 	err := L.DoFile(file)
-	env.Close() // sockets and RTP streams, even when the file failed
 	for _, id := range env.CallIDs() {
 		r.oldCallIDs[id] = true
 	}
+	env.Close() // sockets and RTP streams, even when the file failed
 
 	res := Result{File: file, Failures: env.Failures, Duration: time.Since(start)}
 	switch {

@@ -346,3 +346,84 @@ func TestNewAck(t *testing.T) {
 		t.Errorf("ACK of 200:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestDigestResponse(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		challenge digestChallenge
+		password  string
+		cnonce    string
+		want      string
+	}{
+		{"RFC 2617 section 3.5", digestChallenge{realm: "testrealm@host.com", nonce: "dcd98b7102dd2f0e8b11d0f600bfb0c093", qop: true},
+			"Circle Of Life", "0a4f113b", "6629fae49393a05397450978507c4ef1"},
+		{"RFC 7616 section 3.9.1, MD5", digestChallenge{realm: "http-auth@example.org", nonce: "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v", qop: true},
+			"Circle of Life", "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ", "8ca523f5e9506fed4657c9700eebdbec"},
+	} {
+		if got := c.challenge.response("GET", "/dir/index.html", "Mufasa", c.password, c.cnonce); got != c.want {
+			t.Errorf("%s: response %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+func TestAuthorize(t *testing.T) {
+	invite := func() *Message {
+		m, _ := Parse([]byte(rfc3665Invite))
+		return m
+	}
+	challenge := func(status, headers string) *Message {
+		m, err := Parse([]byte(msg("SIP/2.0 " + status + "\nVia: SIP/2.0/UDP a;branch=z9hG4bK1\nCSeq: 1 INVITE\n" + headers + "Content-Length: 0\n\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	// A 407 with qop and opaque: Proxy-Authorization.
+	req := invite()
+	c407 := challenge("407 Proxy Authentication Required", `Proxy-Authenticate: Digest realm="biloxi.example.com", nonce="n1", opaque="o1", algorithm=MD5, qop="auth,auth-int"`+"\n")
+	if err := Authorize(req, c407, "alice", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	got := req.Get("Proxy-Authorization")
+	_, after, _ := strings.Cut(got, `cnonce="`)
+	cnonce, _, _ := strings.Cut(after, `"`)
+	parsed := digestChallenge{realm: "biloxi.example.com", nonce: "n1", qop: true}
+	want := fmt.Sprintf(`Digest username="alice", realm="biloxi.example.com", nonce="n1", uri="sip:bob@biloxi.example.com", response="%s", algorithm=MD5, opaque="o1", qop=auth, nc=00000001, cnonce="%s"`,
+		parsed.response("INVITE", "sip:bob@biloxi.example.com", "alice", "secret", cnonce), cnonce)
+	if got != want || len(cnonce) != 16 {
+		t.Errorf("Proxy-Authorization:\n got %s\nwant %s", got, want)
+	}
+
+	// A 401 without qop or algorithm: Authorization, which replaces the
+	// earlier one; the first supported challenge wins, after SHA-256 (RFC
+	// 8760) and AKA ones.
+	c401 := challenge("401 Unauthorized", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", algorithm=SHA-256\n"+
+		"WWW-Authenticate: Digest realm=\"r\", nonce=\"n2\", algorithm=AKAv1-MD5\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n3\"\n")
+	req.Set("Authorization", "old")
+	if err := Authorize(req, c401, "alice", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	plain := digestChallenge{realm: "r", nonce: "n3"}
+	want = fmt.Sprintf(`Digest username="alice", realm="r", nonce="n3", uri="sip:bob@biloxi.example.com", response="%s", algorithm=MD5`,
+		plain.response("INVITE", "sip:bob@biloxi.example.com", "alice", "secret", ""))
+	if got := req.Values("Authorization"); len(got) != 1 || got[0] != want {
+		t.Errorf("Authorization:\n got %q\nwant %s", got, want)
+	}
+
+	for _, c := range []struct {
+		challenge *Message
+		want      string
+	}{
+		{challenge("200 OK", ""), "authorize: 200 OK (INVITE) is not a 401 or 407 challenge"},
+		{challenge("401 Unauthorized", ""), "authorize: 401 Unauthorized (INVITE) has no WWW-Authenticate header"},
+		{challenge("401 Unauthorized", "WWW-Authenticate: Basic realm=\"r\"\n"), "authorize: no Digest challenge"},
+		{challenge("401 Unauthorized", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256\n"),
+			"authorize: no Digest challenge with algorithm MD5 and qop auth or none in WWW-Authenticate: Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256"},
+		{challenge("407 Proxy Authentication Required", "Proxy-Authenticate: Digest realm=\"r\", nonce=\"n\", qop=\"auth-int\"\n"), "authorize: no Digest challenge"},
+	} {
+		if err := Authorize(invite(), c.challenge, "alice", "secret"); err == nil || !strings.HasPrefix(err.Error(), c.want) {
+			t.Errorf("got %v, want %q", err, c.want)
+		}
+	}
+}

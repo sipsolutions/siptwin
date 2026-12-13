@@ -17,7 +17,7 @@ import (
 )
 
 // Writer writes datagrams to a pcap file, wrapped in synthetic Ethernet,
-// IPv4 and UDP headers. It is safe for concurrent use: agents' reader
+// IPv4 and UDP headers. It is safe for concurrent use: UAs' reader
 // goroutines, RTP streams and the script goroutine all write to it.
 type Writer struct {
 	mu  sync.Mutex
@@ -38,7 +38,7 @@ func Create(path string) (*Writer, error) {
 	return &Writer{f: f, w: w}, nil
 }
 
-// Tap writes one datagram. Its signature matches the Tap option of agents
+// Tap writes one datagram. Its signature matches the Tap option of UAs
 // and RTP sessions.
 func (w *Writer) Tap(at time.Time, src, dst netip.AddrPort, payload []byte) {
 	frame, err := udpFrame(src, dst, payload)

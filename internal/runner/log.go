@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
-	"siptwin/internal/agent"
 	"siptwin/internal/sdp"
+	"siptwin/internal/ua"
 )
 
-// logger writes the test log. Agents' reader goroutines log too, so every
+// logger writes the test log. UAs' reader goroutines log too, so every
 // write takes the mutex.
 type logger struct {
 	mu      sync.Mutex
@@ -37,9 +37,9 @@ func (l *logger) line(file, text string) {
 // event logs one message, with the codecs of its SDP body if it has one:
 //
 //	12:00:01.120 uac  alice -> 10.0.0.2:5060  INVITE sip:bob@10.0.0.2 + SDP (PCMU,PCMA,telephone-event)
-func (l *logger) event(file string, ev agent.Event) {
+func (l *logger) event(file string, ev ua.Event) {
 	arrow := "<-"
-	if ev.Kind == agent.Sent {
+	if ev.Kind == ua.Sent {
 		arrow = "->"
 	}
 	what := ev.Text
@@ -50,19 +50,19 @@ func (l *logger) event(file string, ev agent.Event) {
 		}
 	}
 	switch ev.Kind {
-	case agent.Skipped:
+	case ua.Skipped:
 		what += " (skipped)"
-	case agent.Stray:
+	case ua.Stray:
 		what += " (stray: not part of this test)"
-	case agent.AutoAnswered:
+	case ua.AutoAnswered:
 		what += " (answered 200 automatically)"
-	case agent.Retransmission:
+	case ua.Retransmission:
 		what = "WARN retransmission of " + what
-	case agent.Dropped:
+	case ua.Dropped:
 		what = "WARN datagram is not valid SIP: " + what
 	}
-	text := fmt.Sprintf("%s %s  %s %s %s  %s\n", clock(ev.Time), file, ev.Agent, arrow, ev.Peer, what)
-	if l.verbose && ev.Msg != nil && (ev.Kind == agent.Sent || ev.Kind == agent.Received) {
+	text := fmt.Sprintf("%s %s  %s %s %s  %s\n", clock(ev.Time), file, ev.UA, arrow, ev.Peer, what)
+	if l.verbose && ev.Msg != nil && (ev.Kind == ua.Sent || ev.Kind == ua.Received) {
 		text += indent(ev.Msg.String())
 	}
 	l.printf("%s", text)

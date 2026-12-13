@@ -11,43 +11,43 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/agent"
 	"siptwin/internal/rtp"
 	"siptwin/internal/sip"
+	"siptwin/internal/ua"
 )
 
-// agentObj is the Lua object returned by agent{}.
-type agentObj struct {
-	sip *agent.Agent
+// uaObj is the Lua object returned by ua{}.
+type uaObj struct {
+	sip *ua.UA
 	rtp *rtp.Session
 	reg registration // a:register state (register.go)
 }
 
-func (e *Env) openAgent(L *lua.LState) {
+func (e *Env) openUA(L *lua.LState) {
 	methods := map[string]lua.LGFunction{
-		"send":        e.agentSend,
-		"render":      e.agentRender,
-		"reply":       e.agentReply,
-		"cancel":      e.agentCancel,
-		"ack":         e.agentAck,
-		"expect":      e.agentExpect,
-		"expect_none": e.agentExpectNone,
-		"register":    e.agentRegister,
-		"new_call":    agentNewCall,
+		"send":        e.uaSend,
+		"render":      e.uaRender,
+		"reply":       e.uaReply,
+		"cancel":      e.uaCancel,
+		"ack":         e.uaAck,
+		"expect":      e.uaExpect,
+		"expect_none": e.uaExpectNone,
+		"register":    e.uaRegister,
+		"new_call":    uaNewCall,
 	}
-	mt := L.NewTypeMetatable("agent")
+	mt := L.NewTypeMetatable("ua")
 	mt.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
-		a := checkAgent(L, 1)
+		a := checkUA(L, 1)
 		key := L.CheckString(2)
 		if fn, ok := methods[key]; ok {
 			L.Push(L.NewFunction(fn))
 			return 1
 		}
-		L.Push(agentField(L, a, key))
+		L.Push(uaField(L, a, key))
 		return 1
 	}))
 	mt.RawSetString("__tostring", L.NewFunction(func(L *lua.LState) int {
-		L.Push(lua.LString("agent " + checkAgent(L, 1).sip.Name()))
+		L.Push(lua.LString("ua " + checkUA(L, 1).sip.Name()))
 		return 1
 	}))
 
@@ -63,8 +63,8 @@ func (e *Env) openAgent(L *lua.LState) {
 	}))
 }
 
-// agentField returns the read-only fields of an agent.
-func agentField(L *lua.LState, a *agentObj, key string) lua.LValue {
+// uaField returns the read-only fields of a UA.
+func uaField(L *lua.LState, a *uaObj, key string) lua.LValue {
 	local := a.sip.LocalAddr()
 	switch key {
 	case "name":
@@ -97,22 +97,22 @@ func agentField(L *lua.LState, a *agentObj, key string) lua.LValue {
 	return lua.LNil
 }
 
-func checkAgent(L *lua.LState, n int) *agentObj {
-	if a, ok := L.CheckUserData(n).Value.(*agentObj); ok {
+func checkUA(L *lua.LState, n int) *uaObj {
+	if a, ok := L.CheckUserData(n).Value.(*uaObj); ok {
 		return a
 	}
-	L.ArgError(n, "agent expected")
+	L.ArgError(n, "ua expected")
 	return nil
 }
 
-// agent{ name, bind?, remote?, rtp_port?, auto_options? }
-func (e *Env) newAgent(L *lua.LState) int {
+// ua{ name, bind?, remote?, rtp_port?, auto_options? }
+func (e *Env) newUA(L *lua.LState) int {
 	opts := L.CheckTable(1)
 	name := lua.LVAsString(opts.RawGetString("name"))
 	if name == "" {
-		L.ArgError(1, "agent{} needs a name")
+		L.ArgError(1, "ua{} needs a name")
 	}
-	a, err := agent.New(agent.Options{
+	a, err := ua.New(ua.Options{
 		Name:        name,
 		Bind:        lua.LVAsString(opts.RawGetString("bind")),
 		Remote:      lua.LVAsString(opts.RawGetString("remote")),
@@ -133,14 +133,14 @@ func (e *Env) newAgent(L *lua.LState) int {
 	})
 	if err != nil {
 		a.Close()
-		L.RaiseError("agent %s: %v", name, err)
+		L.RaiseError("UA %s: %v", name, err)
 	}
 
-	obj := &agentObj{sip: a, rtp: session}
-	e.agents = append(e.agents, obj)
+	obj := &uaObj{sip: a, rtp: session}
+	e.uaList = append(e.uaList, obj)
 	ud := L.NewUserData()
 	ud.Value = obj
-	L.SetMetatable(ud, L.GetTypeMetatable("agent"))
+	L.SetMetatable(ud, L.GetTypeMetatable("ua"))
 	L.Push(ud)
 	return 1
 }
@@ -160,8 +160,8 @@ func optSendOptions(L *lua.LState, n int) sendOptions {
 }
 
 // a:send(template_or_message [, vars [, opts]]) -> the sent message
-func (e *Env) agentSend(L *lua.LState) int {
-	a := checkAgent(L, 1)
+func (e *Env) uaSend(L *lua.LState) int {
+	a := checkUA(L, 1)
 	opts := optSendOptions(L, 4)
 	var datagram []byte
 	var m *sip.Message
@@ -194,9 +194,9 @@ func (e *Env) agentSend(L *lua.LState) int {
 	return 1
 }
 
-// destination picks where a send goes: opts.to, else the agent's rule
+// destination picks where a send goes: opts.to, else the UA's rule
 // (requests to the remote, responses to the request's source).
-func (e *Env) destination(L *lua.LState, a *agentObj, m *sip.Message, to string) netip.AddrPort {
+func (e *Env) destination(L *lua.LState, a *uaObj, m *sip.Message, to string) netip.AddrPort {
 	if to != "" {
 		dst, err := netip.ParseAddrPort(to)
 		if err != nil {
@@ -212,8 +212,8 @@ func (e *Env) destination(L *lua.LState, a *agentObj, m *sip.Message, to string)
 }
 
 // a:render(template [, vars [, opts]]) -> a message, not sent
-func (e *Env) agentRender(L *lua.LState) int {
-	a := checkAgent(L, 1)
+func (e *Env) uaRender(L *lua.LState) int {
+	a := checkUA(L, 1)
 	r := e.newRenderer(L, a, L.OptTable(3, nil))
 	tpl := L.CheckString(2)
 	var m *sip.Message
@@ -230,8 +230,8 @@ func (e *Env) agentRender(L *lua.LState) int {
 }
 
 // a:reply(req, code [, opts]) -> the sent response
-func (e *Env) agentReply(L *lua.LState) int {
-	a := checkAgent(L, 1)
+func (e *Env) uaReply(L *lua.LState) int {
+	a := checkUA(L, 1)
 	req := checkMessage(L, 2)
 	code := L.CheckInt(3)
 	opts := L.OptTable(4, L.NewTable())
@@ -255,15 +255,15 @@ func (e *Env) agentReply(L *lua.LState) int {
 }
 
 // a:cancel(invite [, opts]) -> the sent CANCEL
-func (e *Env) agentCancel(L *lua.LState) int {
-	a := checkAgent(L, 1)
+func (e *Env) uaCancel(L *lua.LState) int {
+	a := checkUA(L, 1)
 	invite := checkInvite(L, 2, "cancel")
 	return e.sendBuilt(L, a, sip.NewCancel(invite), L.OptTable(3, L.NewTable()))
 }
 
 // a:ack(invite, response [, opts]) -> the sent ACK
-func (e *Env) agentAck(L *lua.LState) int {
-	a := checkAgent(L, 1)
+func (e *Env) uaAck(L *lua.LState) int {
+	a := checkUA(L, 1)
 	invite := checkInvite(L, 2, "ack")
 	resp := checkMessage(L, 3).msg
 	n, method := resp.CSeq()
@@ -288,7 +288,7 @@ func checkInvite(L *lua.LState, n int, fn string) *sip.Message {
 
 // sendBuilt applies opts to a request built by siptwin and sends it, as
 // send does: to opts.to, else to the remote.
-func (e *Env) sendBuilt(L *lua.LState, a *agentObj, m *sip.Message, opts *lua.LTable) int {
+func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTable) int {
 	applyOptions(L, e.newRenderer(L, a, nil), m, opts)
 	dst := e.destination(L, a, m, lua.LVAsString(opts.RawGetString("to")))
 	if err := a.sip.Send(m.Bytes(), m, dst); err != nil {
@@ -356,8 +356,8 @@ func applyHeaders(L *lua.LState, r *renderer, m *sip.Message, v lua.LValue) {
 }
 
 // a:expect(spec) -> the received message
-func (e *Env) agentExpect(L *lua.LState) int {
-	a := checkAgent(L, 1)
+func (e *Env) uaExpect(L *lua.LState) int {
+	a := checkUA(L, 1)
 	spec := parseSpec(L, 2)
 	in, err := a.sip.Expect(e.ctx, spec)
 	if err != nil {
@@ -371,8 +371,8 @@ func (e *Env) agentExpect(L *lua.LState) int {
 }
 
 // a:expect_none(ms)
-func (e *Env) agentExpectNone(L *lua.LState) int {
-	a := checkAgent(L, 1)
+func (e *Env) uaExpectNone(L *lua.LState) int {
+	a := checkUA(L, 1)
 	ms := L.CheckNumber(2)
 	if err := a.sip.ExpectNone(e.ctx, time.Duration(float64(ms)*float64(time.Millisecond))); err != nil {
 		if e.ctx.Err() != nil {
@@ -384,8 +384,8 @@ func (e *Env) agentExpectNone(L *lua.LState) int {
 }
 
 // parseSpec reads "INVITE", 200 or {200, method=, skip=, timeout=}.
-func parseSpec(L *lua.LState, n int) agent.Spec {
-	spec := agent.Spec{Timeout: 5 * time.Second}
+func parseSpec(L *lua.LState, n int) ua.Spec {
+	spec := ua.Spec{Timeout: 5 * time.Second}
 	v := L.Get(n)
 	if t, ok := v.(*lua.LTable); ok {
 		v = t.RawGetInt(1)
@@ -412,8 +412,8 @@ func parseSpec(L *lua.LState, n int) agent.Spec {
 }
 
 // a:new_call()
-func agentNewCall(L *lua.LState) int {
-	checkAgent(L, 1).sip.NewCall()
+func uaNewCall(L *lua.LState) int {
+	checkUA(L, 1).sip.NewCall()
 	return 0
 }
 

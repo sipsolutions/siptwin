@@ -1,4 +1,4 @@
-package agent
+package ua
 
 import (
 	"context"
@@ -53,11 +53,11 @@ func (s Spec) skips(m *sip.Message) bool {
 // The returned error describes a test failure, except ctx.Err() when the
 // run is interrupted. When the failure is a message, Expect returns that
 // message along with the error.
-func (a *Agent) Expect(ctx context.Context, spec Spec) (Incoming, error) {
+func (u *UA) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 	timer := time.NewTimer(spec.Timeout)
 	defer timer.Stop()
 	for {
-		r, ok, err := a.next(ctx, timer.C)
+		r, ok, err := u.next(ctx, timer.C)
 		switch {
 		case err != nil:
 			return Incoming{}, err
@@ -67,15 +67,15 @@ func (a *Agent) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 		m := r.Msg
 		switch {
 		case spec.matches(m):
-			a.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: m})
+			u.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: m})
 			return r, nil
 		case spec.skips(m):
-			a.event(Event{Time: r.At, Kind: Skipped, Peer: r.Src, Msg: m})
+			u.event(Event{Time: r.At, Kind: Skipped, Peer: r.Src, Msg: m})
 			if code := m.StatusCode(); code > 100 && code < 200 && m.Requires("100rel") {
 				return r, fmt.Errorf("expect %s: skipped %s requires 100rel, so the SUT waits for a PRACK: expect it instead of skipping it", spec, m.Summary())
 			}
 		default:
-			a.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: m})
+			u.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: m})
 			return r, fmt.Errorf("expect %s: unexpected %s", spec, m.Summary())
 		}
 	}
@@ -86,38 +86,38 @@ func (a *Agent) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 //
 // The returned error describes a test failure, except ctx.Err() when the
 // run is interrupted.
-func (a *Agent) ExpectNone(ctx context.Context, d time.Duration) error {
+func (u *UA) ExpectNone(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
-	r, ok, err := a.next(ctx, timer.C)
+	r, ok, err := u.next(ctx, timer.C)
 	if err != nil || !ok {
 		return err
 	}
-	a.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: r.Msg})
+	u.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: r.Msg})
 	return fmt.Errorf("expect_none: unexpected %s within %d ms", r.Msg.Summary(), d.Milliseconds())
 }
 
 // next returns the next message of the test. Stray messages are logged
 // and dropped. ok is false when deadline fires first. A message already
 // in the inbox is returned even when deadline has fired.
-func (a *Agent) next(ctx context.Context, deadline <-chan time.Time) (r Incoming, ok bool, err error) {
+func (u *UA) next(ctx context.Context, deadline <-chan time.Time) (r Incoming, ok bool, err error) {
 	for {
 		select {
-		case r = <-a.inbox:
+		case r = <-u.inbox:
 		default:
 			select {
 			case <-ctx.Done():
 				return Incoming{}, false, ctx.Err()
 			case <-deadline:
 				return Incoming{}, false, nil
-			case r = <-a.inbox:
+			case r = <-u.inbox:
 			}
 		}
-		if a.isStray(r.Msg) {
-			a.event(Event{Time: r.At, Kind: Stray, Peer: r.Src, Msg: r.Msg})
+		if u.isStray(r.Msg) {
+			u.event(Event{Time: r.At, Kind: Stray, Peer: r.Src, Msg: r.Msg})
 			continue
 		}
-		a.remember(r)
+		u.remember(r)
 		return r, true, nil
 	}
 }
@@ -125,15 +125,15 @@ func (a *Agent) next(ctx context.Context, deadline <-chan time.Time) (r Incoming
 // isStray reports whether a message is not part of this test: late
 // traffic from an earlier test file or run, or from a call this test never
 // saw.
-func (a *Agent) isStray(m *sip.Message) bool {
+func (u *UA) isStray(m *sip.Message) bool {
 	callID := m.CallID()
 	switch {
-	case a.opts.OldCallIDs[callID]:
+	case u.opts.OldCallIDs[callID]:
 		return true
-	case a.known[callID]:
+	case u.known[callID]:
 		return false
 	case m.IsRequest() && m.Method() == "CANCEL":
-		// A CANCEL has the Call-ID of the INVITE it cancels, and this agent
+		// A CANCEL has the Call-ID of the INVITE it cancels, and this UA
 		// never saw that INVITE: a late CANCEL from an earlier run, sent by
 		// a SUT still holding that call.
 		return true
@@ -145,9 +145,9 @@ func (a *Agent) isStray(m *sip.Message) bool {
 
 // remember records what later sends need: the Call-ID, and where each
 // request came from so its responses go back there.
-func (a *Agent) remember(r Incoming) {
-	a.known[r.Msg.CallID()] = true
+func (u *UA) remember(r Incoming) {
+	u.known[r.Msg.CallID()] = true
 	if r.Msg.IsRequest() {
-		a.requestSrc[requestKey(r.Msg)] = r.Src
+		u.requestSrc[requestKey(r.Msg)] = r.Src
 	}
 }

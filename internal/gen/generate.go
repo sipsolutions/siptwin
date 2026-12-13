@@ -32,7 +32,7 @@ const minSleep = 50 * time.Millisecond
 // defaultTimeout is expect's default; longer waits get an explicit timeout.
 const defaultTimeout = 5 * time.Second
 
-// quietEnd is how long each agent checks, at the end of the scenario, that
+// quietEnd is how long each UA checks, at the end of the scenario, that
 // the SUT sends nothing more.
 const quietEnd = 500 * time.Millisecond
 
@@ -47,16 +47,16 @@ func Generate(datagrams []capture.Datagram, opts Options) (string, error) {
 	if len(msgs) == 0 {
 		return "", errors.New("the capture has no SIP call (no INVITE)")
 	}
-	agents, steps, skipped, err := buildSteps(msgs, sut)
+	uaList, steps, skipped, err := buildSteps(msgs, sut)
 	if err != nil {
 		return "", err
 	}
-	replay, err := parseReplay(opts.Replay, agents)
+	replay, err := parseReplay(opts.Replay, uaList)
 	if err != nil {
 		return "", err
 	}
 	g := &generator{
-		agents:  agents,
+		uaList:  uaList,
 		replay:  replay,
 		steps:   steps,
 		skipped: skipped,
@@ -67,7 +67,7 @@ func Generate(datagrams []capture.Datagram, opts Options) (string, error) {
 }
 
 type generator struct {
-	agents  []*agentInfo
+	uaList  []*uaInfo
 	replay  map[string]netip.AddrPort // default addresses set with -v, by name
 	steps   []*step
 	skipped []int     // frames that do not go to or from the SUT
@@ -100,12 +100,12 @@ func (g *generator) generate() []stepCode {
 			c.call = g.expectCode(s, gap)
 		}
 		c.after = g.rtpAfter(s)
-		s.agent.flow.history = append(s.agent.flow.history, s)
+		s.ua.flow.history = append(s.ua.flow.history, s)
 	}
 	return codes
 }
 
-// sendCode writes a message the agent sends: a template for a request, a
+// sendCode writes a message the UA sends: a template for a request, a
 // reply() for a response.
 func (g *generator) sendCode(s *step) string {
 	m := s.msg.SIP
@@ -118,14 +118,14 @@ func (g *generator) sendCode(s *step) string {
 		if code, ok := g.authorizeCode(s, lines); ok {
 			return code
 		}
-		return s.agent.name + ":send " + longString(g.messageText(s, lines, nil, true))
+		return s.ua.name + ":send " + longString(g.messageText(s, lines, nil, true))
 	}
 	g.learnResponse(s)
 	if req := g.answeredRequest(s); req != nil {
 		return g.replyCode(s, req)
 	}
 	// No request to answer in the capture: write the whole response.
-	return s.agent.name + ":send " + longString(g.messageText(s, []string{literal(m.StartLine)}, nil, true))
+	return s.ua.name + ":send " + longString(g.messageText(s, []string{literal(m.StartLine)}, nil, true))
 }
 
 // replyMakes are the headers reply() writes itself.
@@ -135,7 +135,7 @@ var replyMakes = map[string]bool{
 }
 
 // replyKeeps returns the headers a reply() must not write itself. reply()
-// copies Record-Route from the request; when the agent is a proxy, its
+// copies Record-Route from the request; when the UA is a proxy, its
 // responses carry its own Record-Route, which must then be written.
 func replyKeeps(resp, req *sip.Message) map[string]bool {
 	if slices.Equal(resp.Values("Record-Route"), req.Values("Record-Route")) {
@@ -165,7 +165,7 @@ func (g *generator) replyCode(s *step, req *step) string {
 		opts = append(opts, "content_type = "+luaQuote(m.Get("Content-Type")))
 	}
 	req.used = true
-	call := fmt.Sprintf("%s:reply(%s, %d", s.agent.name, req.name, code)
+	call := fmt.Sprintf("%s:reply(%s, %d", s.ua.name, req.name, code)
 	if len(opts) == 0 {
 		return call + ")"
 	}
@@ -227,7 +227,7 @@ func (g *generator) helperCode(s *step) (code string, ok bool) {
 	if m.HasSDP() {
 		opts = append(opts, "sdp = "+longString(g.sdpText(s)))
 	}
-	call := fmt.Sprintf("%s:%s(%s", s.agent.name, strings.ToLower(m.Method()), strings.Join(args, ", "))
+	call := fmt.Sprintf("%s:%s(%s", s.ua.name, strings.ToLower(m.Method()), strings.Join(args, ", "))
 	if len(opts) == 0 {
 		return call + ")", true
 	}
@@ -235,7 +235,7 @@ func (g *generator) helperCode(s *step) (code string, ok bool) {
 }
 
 // authorizeCode writes a request whose credentials answer a 401 or 407
-// the agent received: the template without them, then authorize(), which
+// the UA received: the template without them, then authorize(), which
 // computes them at run time from vars.password. ok is false when the
 // request has no credentials, is an ACK or a CANCEL (never challenged), or
 // when no received challenge has the credentials' realm: the credentials
@@ -257,17 +257,17 @@ func (g *generator) authorizeCode(s *step, start []string) (code string, ok bool
 	if challenge == nil {
 		return "", false
 	}
-	s.used, challenge.used, s.agent.flow.authorizes = true, true, true
+	s.used, challenge.used, s.ua.flow.authorizes = true, true, true
 	text := g.messageText(s, start, map[string]bool{sip.CanonicalName(header): true}, true)
-	a := s.agent.name
+	a := s.ua.name
 	return fmt.Sprintf("%s:render %s\n%s:authorize(%s, %s, vars.password)\n%s:send(%s)",
 		a, longString(text), s.name, challenge.name, luaQuote(creds["username"]), a, s.name), true
 }
 
 // challenge returns the newest response with this status (401 or 407)
-// the agent received whose challenge header has this realm, or nil.
+// the UA received whose challenge header has this realm, or nil.
 func (g *generator) challenge(s *step, status int, header, realm string) *step {
-	for _, r := range s.agent.flow.received() {
+	for _, r := range s.ua.flow.received() {
 		if r.msg.SIP.StatusCode() != status {
 			continue
 		}
@@ -280,11 +280,11 @@ func (g *generator) challenge(s *step, status int, header, realm string) *step {
 	return nil
 }
 
-// sentInvite returns the agent's INVITE that the CANCEL or ACK of step s
+// sentInvite returns the UA's INVITE that the CANCEL or ACK of step s
 // refers to: the same Call-ID and CSeq number.
 func (g *generator) sentInvite(s *step) *step {
 	n, _ := s.msg.SIP.CSeq()
-	for _, p := range slices.Backward(s.agent.flow.history) {
+	for _, p := range slices.Backward(s.ua.flow.history) {
 		m := p.msg.SIP
 		if pn, _ := m.CSeq(); p.sent && m.Method() == "INVITE" && m.CallID() == s.msg.SIP.CallID() && pn == n {
 			return p
@@ -293,11 +293,11 @@ func (g *generator) sentInvite(s *step) *step {
 	return nil
 }
 
-// finalResponse returns the last final response the agent received to the
+// finalResponse returns the last final response the UA received to the
 // INVITE that the ACK of step s acknowledges.
 func (g *generator) finalResponse(s *step) *step {
 	n, _ := s.msg.SIP.CSeq()
-	for _, r := range s.agent.flow.received() {
+	for _, r := range s.ua.flow.received() {
 		m := r.msg.SIP
 		if rn, method := m.CSeq(); m.CallID() == s.msg.SIP.CallID() && rn == n && method == "INVITE" && m.StatusCode() >= 200 {
 			return r
@@ -355,17 +355,17 @@ func (g *generator) expectCode(s *step, gap time.Duration) string {
 		spec = append(spec, fmt.Sprintf("timeout = %d", timeout.Milliseconds()))
 	}
 	if len(spec) == 1 {
-		return fmt.Sprintf("%s:expect(%s)", s.agent.name, spec[0])
+		return fmt.Sprintf("%s:expect(%s)", s.ua.name, spec[0])
 	}
-	return fmt.Sprintf("%s:expect { %s }", s.agent.name, strings.Join(spec, ", "))
+	return fmt.Sprintf("%s:expect { %s }", s.ua.name, strings.Join(spec, ", "))
 }
 
 // write assembles the scenario.
 func (g *generator) write(source string, codes []stepCode) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "-- generated by siptwin gen from %s\n--\n", source)
-	fmt.Fprintf(&b, "-- %-6s %-21s %-21s %s\n", "agent", "address in capture", "SUT in capture", "override with")
-	for _, a := range g.agents {
+	fmt.Fprintf(&b, "-- %-6s %-21s %-21s %s\n", "UA", "address in capture", "SUT in capture", "override with")
+	for _, a := range g.uaList {
 		fmt.Fprintf(&b, "-- %-6s %-21s %-21s -v %s=ip:port -v %s=ip:port\n", a.name, a.addr, a.remote, bindVar(a.name), sutVar(a.name))
 	}
 	if len(g.replay) > 0 {
@@ -375,7 +375,7 @@ func (g *generator) write(source string, codes []stepCode) string {
 		}
 		fmt.Fprintf(&b, "--\n-- Replay addresses (siptwin gen -v): %s\n", strings.Join(set, " "))
 	}
-	for _, a := range g.agents {
+	for _, a := range g.uaList {
 		if a.flow.authorizes {
 			fmt.Fprintf(&b, "--\n-- %s answers digest challenges: pass -v password=...\n", a.name)
 		}
@@ -387,16 +387,16 @@ func (g *generator) write(source string, codes []stepCode) string {
 		}
 		fmt.Fprintf(&b, "--\n-- Skipped frames that do not go to or from the SUT: %s\n", strings.Join(frames, ", "))
 	}
-	b.WriteString("--\n-- The SUT must send each leg to its agent's address.\n")
+	b.WriteString("--\n-- The SUT must send each leg to its UA's address.\n")
 	b.WriteString("-- Sleeps reproduce the capture, which must come from a single capture point.\n\n")
-	for _, a := range g.agents {
+	for _, a := range g.uaList {
 		bind, remote := g.defaults(a)
-		fmt.Fprintf(&b, "local %s = agent { name = %s, bind = vars.%s or %s,\n", a.name, luaQuote(a.name), bindVar(a.name), luaQuote(bind.String()))
-		indent := strings.Repeat(" ", len("local  = agent { ")+len(a.name)) // under "name ="
+		fmt.Fprintf(&b, "local %s = ua { name = %s, bind = vars.%s or %s,\n", a.name, luaQuote(a.name), bindVar(a.name), luaQuote(bind.String()))
+		indent := strings.Repeat(" ", len("local  = ua { ")+len(a.name)) // under "name ="
 		fmt.Fprintf(&b, "%sremote = vars.%s or vars.sut or %s }\n", indent, sutVar(a.name), luaQuote(remote.String()))
 	}
 	for i, s := range g.steps {
-		from, to := "sut", s.agent.name
+		from, to := "sut", s.ua.name
 		if s.sent {
 			from, to = to, from
 		}
@@ -414,15 +414,15 @@ func (g *generator) write(source string, codes []stepCode) string {
 		}
 	}
 	b.WriteString("\n-- nothing more from the SUT\n")
-	for _, a := range g.agents {
+	for _, a := range g.uaList {
 		fmt.Fprintf(&b, "%s:expect_none(%d)\n", a.name, quietEnd.Milliseconds())
 	}
 	return b.String()
 }
 
-// defaults returns the addresses agent a uses when siptwin run gets no -v:
+// defaults returns the addresses UA a uses when siptwin run gets no -v:
 // those set with siptwin gen -v, else the capture's.
-func (g *generator) defaults(a *agentInfo) (bind, remote netip.AddrPort) {
+func (g *generator) defaults(a *uaInfo) (bind, remote netip.AddrPort) {
 	bind, remote = a.addr, a.remote
 	if ap, ok := g.replay[bindVar(a.name)]; ok {
 		bind = ap

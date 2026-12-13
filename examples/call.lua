@@ -1,12 +1,12 @@
 -- Alice calls bob directly, with no SUT in between: siptwin's self-test.
 --
--- To put a SUT in between, keep both agents in this file: give alice
+-- To put a SUT in between, keep both UAs in this file: give alice
 -- remote = vars.sut, and bob a fixed bind such as ":5070" that the SUT
 -- routes the call to. Then run: siptwin run -v sut=10.0.0.2:5060 call.lua
 
-local bob   = agent { name = "bob",   bind = "127.0.0.1:0" }
-local alice = agent { name = "alice", bind = "127.0.0.1:0",
-                      remote = bob.local_ip .. ":" .. bob.local_port }
+local bob   = ua { name = "bob",   bind = "127.0.0.1:0" }
+local alice = ua { name = "alice", bind = "127.0.0.1:0",
+                   remote = bob.local_ip .. ":" .. bob.local_port }
 
 local invite = alice:send [[
 INVITE sip:bob@{{remote_ip}}:{{remote_port}} SIP/2.0

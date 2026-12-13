@@ -14,8 +14,8 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/agent"
 	"siptwin/internal/script"
+	"siptwin/internal/ua"
 )
 
 // Options configures a Runner.
@@ -81,7 +81,7 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 		OldCallIDs: r.oldCallIDs,
 		NewID:      r.opts.NewID,
 		Tap:        r.opts.Tap,
-		OnEvent:    func(ev agent.Event) { r.log.event(name, ev) },
+		OnEvent:    func(ev ua.Event) { r.log.event(name, ev) },
 		Log:        func(text string) { r.log.line(name, text) },
 	}
 	env.Open(ctx, L)

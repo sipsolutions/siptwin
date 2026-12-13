@@ -1,13 +1,13 @@
-// Package agent is one SIP endpoint played by siptwin: a UDP socket, a
+// Package ua is one SIP user-agent (UA) played by siptwin: a UDP socket, a
 // reader goroutine and an inbox of received messages.
 //
-// Two goroutines touch an Agent:
+// Two goroutines touch a UA:
 //   - the reader goroutine drops keepalives, unparseable datagrams and
 //     retransmissions, answers out-of-dialog OPTIONS, and queues the rest;
 //   - the script goroutine calls every exported method.
 //
 // Fields marked "script goroutine only" need no locking for that reason.
-package agent
+package ua
 
 import (
 	"bytes"
@@ -25,7 +25,7 @@ import (
 	"siptwin/internal/sip"
 )
 
-// Options configures an Agent.
+// Options configures a UA.
 type Options struct {
 	Name        string
 	Bind        string          // "ip:port", ":port", "ip", or "" for any free port
@@ -37,8 +37,8 @@ type Options struct {
 	OnEvent     func(Event) // called from both goroutines; may be nil
 }
 
-// Agent is one SIP endpoint.
-type Agent struct {
+// UA is one SIP endpoint.
+type UA struct {
 	opts       Options
 	conn       *net.UDPConn
 	local      netip.AddrPort // the address written in messages
@@ -63,28 +63,28 @@ type Incoming struct {
 	At  time.Time
 }
 
-// New opens the agent's socket and starts its reader goroutine.
-func New(opts Options) (*Agent, error) {
+// New opens the UA's socket and starts its reader goroutine.
+func New(opts Options) (*UA, error) {
 	if opts.NewID == nil {
 		opts.NewID = randomID
 	}
 	bind, err := parseBind(opts.Bind)
 	if err != nil {
-		return nil, fmt.Errorf("agent %s: bind %q: %w", opts.Name, opts.Bind, err)
+		return nil, fmt.Errorf("UA %s: bind %q: %w", opts.Name, opts.Bind, err)
 	}
 	var remote netip.AddrPort
 	if opts.Remote != "" {
 		remote, err = netip.ParseAddrPort(opts.Remote)
 		if err != nil || !remote.Addr().Is4() {
-			return nil, fmt.Errorf("agent %s: remote %q is not an IPv4 ip:port", opts.Name, opts.Remote)
+			return nil, fmt.Errorf("UA %s: remote %q is not an IPv4 ip:port", opts.Name, opts.Remote)
 		}
 	}
 	conn, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(bind))
 	if err != nil {
-		return nil, fmt.Errorf("agent %s: cannot bind %s: %w", opts.Name, bind, err)
+		return nil, fmt.Errorf("UA %s: cannot bind %s: %w", opts.Name, bind, err)
 	}
 	port := conn.LocalAddr().(*net.UDPAddr).AddrPort().Port()
-	a := &Agent{
+	u := &UA{
 		opts:       opts,
 		conn:       conn,
 		local:      netip.AddrPortFrom(localIP(bind.Addr(), remote), port),
@@ -95,9 +95,9 @@ func New(opts Options) (*Agent, error) {
 		known:      make(map[string]bool),
 		requestSrc: make(map[string]netip.AddrPort),
 	}
-	a.NewCall()
-	a.wg.Go(a.read)
-	return a, nil
+	u.NewCall()
+	u.wg.Go(u.read)
+	return u, nil
 }
 
 // parseBind accepts "ip:port", ":port", "ip" and "".
@@ -139,55 +139,55 @@ func randomID() string {
 	return hex.EncodeToString(b)
 }
 
-func (a *Agent) Name() string { return a.opts.Name }
+func (u *UA) Name() string { return u.opts.Name }
 
 // LocalAddr returns the address written in messages (local_ip, local_port).
-func (a *Agent) LocalAddr() netip.AddrPort { return a.local }
+func (u *UA) LocalAddr() netip.AddrPort { return u.local }
 
 // BindIP returns the IP the socket is bound to: 0.0.0.0 when bind names
 // no IP.
-func (a *Agent) BindIP() netip.Addr {
-	return a.conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+func (u *UA) BindIP() netip.Addr {
+	return u.conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
 }
 
 // Remote returns where requests are sent; it is invalid when unset.
-func (a *Agent) Remote() netip.AddrPort { return a.remote }
+func (u *UA) Remote() netip.AddrPort { return u.remote }
 
-func (a *Agent) CallID() string { return a.callID }
+func (u *UA) CallID() string { return u.callID }
 
-// Tag returns the agent's From tag as a UAC, or To tag as a UAS.
-func (a *Agent) Tag() string { return a.tag }
+// Tag returns the UA's From tag as a UAC, or To tag as a UAS.
+func (u *UA) Tag() string { return u.tag }
 
-func (a *Agent) NewBranch() string { return "z9hG4bK" + a.opts.NewID() }
+func (u *UA) NewBranch() string { return "z9hG4bK" + u.opts.NewID() }
 
 // NewID returns a new value for a Call-ID or a tag.
-func (a *Agent) NewID() string { return a.opts.NewID() }
+func (u *UA) NewID() string { return u.opts.NewID() }
 
 // NewCall starts a new call: a new Call-ID and a new tag.
-func (a *Agent) NewCall() {
-	a.callID = a.opts.NewID()
-	a.tag = a.opts.NewID()
-	a.known[a.callID] = true
+func (u *UA) NewCall() {
+	u.callID = u.opts.NewID()
+	u.tag = u.opts.NewID()
+	u.known[u.callID] = true
 }
 
-// KnownCallIDs returns the Call-IDs this agent used in the test.
-func (a *Agent) KnownCallIDs() []string {
-	return slices.Collect(maps.Keys(a.known))
+// KnownCallIDs returns the Call-IDs this UA used in the test.
+func (u *UA) KnownCallIDs() []string {
+	return slices.Collect(maps.Keys(u.known))
 }
 
 // Destination returns where a message goes: a response goes to the source
 // of the request it answers; anything else, including a raw datagram that
 // is not SIP (m is nil), goes to the remote.
-func (a *Agent) Destination(m *sip.Message) (netip.AddrPort, error) {
+func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 	if m != nil && !m.IsRequest() {
-		if src, ok := a.requestSrc[requestKey(m)]; ok {
+		if src, ok := u.requestSrc[requestKey(m)]; ok {
 			return src, nil
 		}
 	}
-	if !a.remote.IsValid() {
-		return netip.AddrPort{}, fmt.Errorf("agent %s has no remote (pass -v sut=host:port)", a.opts.Name)
+	if !u.remote.IsValid() {
+		return netip.AddrPort{}, fmt.Errorf("UA %s has no remote (pass -v sut=host:port)", u.opts.Name)
 	}
-	return a.remote, nil
+	return u.remote, nil
 }
 
 func requestKey(m *sip.Message) string {
@@ -198,91 +198,91 @@ func requestKey(m *sip.Message) string {
 // Send writes datagram to dst. m is the parsed datagram, used for logs and
 // to learn the Call-IDs of the test; it is nil when the datagram is not
 // valid SIP (a raw send).
-func (a *Agent) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) error {
-	if _, err := a.conn.WriteToUDPAddrPort(datagram, dst); err != nil {
-		return fmt.Errorf("agent %s: send to %s: %w", a.opts.Name, dst, err)
+func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) error {
+	if _, err := u.conn.WriteToUDPAddrPort(datagram, dst); err != nil {
+		return fmt.Errorf("UA %s: send to %s: %w", u.opts.Name, dst, err)
 	}
 	at := time.Now()
-	a.tap(at, a.local, dst, datagram)
+	u.tap(at, u.local, dst, datagram)
 	text := ""
 	if m != nil {
-		a.known[m.CallID()] = true
+		u.known[m.CallID()] = true
 	} else {
 		text, _, _ = strings.Cut(string(datagram), "\n")
 	}
-	a.event(Event{Time: at, Kind: Sent, Peer: dst, Msg: m, Text: strings.TrimSpace(text)})
+	u.event(Event{Time: at, Kind: Sent, Peer: dst, Msg: m, Text: strings.TrimSpace(text)})
 	return nil
 }
 
 // Close stops the reader goroutine and closes the socket. It may be called
 // more than once.
-func (a *Agent) Close() {
-	a.closeOnce.Do(func() {
-		close(a.done)
-		_ = a.conn.Close() // unblocks the reader
+func (u *UA) Close() {
+	u.closeOnce.Do(func() {
+		close(u.done)
+		_ = u.conn.Close() // unblocks the reader
 	})
-	a.wg.Wait()
+	u.wg.Wait()
 }
 
-func (a *Agent) read() {
+func (u *UA) read() {
 	dups := sip.NewDupFilter()
 	buf := make([]byte, 65536) // a large INVITE must never be truncated
 	for {
-		n, src, err := a.conn.ReadFromUDPAddrPort(buf)
+		n, src, err := u.conn.ReadFromUDPAddrPort(buf)
 		if err != nil {
 			return // the socket was closed
 		}
 		at := time.Now()
 		src = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
 		datagram := bytes.Clone(buf[:n])
-		a.tap(at, src, a.local, datagram)
+		u.tap(at, src, u.local, datagram)
 
 		if len(bytes.TrimSpace(datagram)) == 0 {
 			continue // CRLF keepalive
 		}
 		m, err := sip.Parse(datagram)
 		if err != nil {
-			a.event(Event{Time: at, Kind: Dropped, Peer: src, Text: err.Error()})
+			u.event(Event{Time: at, Kind: Dropped, Peer: src, Text: err.Error()})
 			continue
 		}
 		if dups.Seen(src.String(), datagram) {
-			a.event(Event{Time: at, Kind: Retransmission, Peer: src, Msg: m})
+			u.event(Event{Time: at, Kind: Retransmission, Peer: src, Msg: m})
 			continue
 		}
-		if a.opts.AutoOptions && m.Method() == "OPTIONS" && m.ToTag() == "" {
-			a.answerOptions(m, src)
+		if u.opts.AutoOptions && m.Method() == "OPTIONS" && m.ToTag() == "" {
+			u.answerOptions(m, src)
 			continue
 		}
 		select {
-		case a.inbox <- Incoming{Msg: m, Src: src, At: at}:
-		case <-a.done:
+		case u.inbox <- Incoming{Msg: m, Src: src, At: at}:
+		case <-u.done:
 			return
 		}
 	}
 }
 
-// answerOptions answers a keepalive OPTIONS so the SUT keeps the agent up.
-func (a *Agent) answerOptions(req *sip.Message, src netip.AddrPort) {
-	resp := sip.NewResponse(req, 200, "", a.optionsTag)
+// answerOptions answers a keepalive OPTIONS so the SUT keeps the UA up.
+func (u *UA) answerOptions(req *sip.Message, src netip.AddrPort) {
+	resp := sip.NewResponse(req, 200, "", u.optionsTag)
 	resp.Set("Content-Length", "0")
 	datagram := resp.Bytes()
-	if _, err := a.conn.WriteToUDPAddrPort(datagram, src); err != nil {
+	if _, err := u.conn.WriteToUDPAddrPort(datagram, src); err != nil {
 		return
 	}
 	at := time.Now()
-	a.tap(at, a.local, src, datagram)
-	a.event(Event{Time: at, Kind: AutoAnswered, Peer: src, Msg: req})
+	u.tap(at, u.local, src, datagram)
+	u.event(Event{Time: at, Kind: AutoAnswered, Peer: src, Msg: req})
 }
 
-func (a *Agent) tap(at time.Time, src, dst netip.AddrPort, datagram []byte) {
-	if a.opts.Tap != nil {
-		a.opts.Tap(at, src, dst, datagram)
+func (u *UA) tap(at time.Time, src, dst netip.AddrPort, datagram []byte) {
+	if u.opts.Tap != nil {
+		u.opts.Tap(at, src, dst, datagram)
 	}
 }
 
-func (a *Agent) event(e Event) {
-	if a.opts.OnEvent != nil {
-		e.Agent = a.opts.Name
-		a.opts.OnEvent(e)
+func (u *UA) event(e Event) {
+	if u.opts.OnEvent != nil {
+		e.UA = u.opts.Name
+		u.opts.OnEvent(e)
 	}
 }

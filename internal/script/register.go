@@ -7,11 +7,11 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/agent"
 	"siptwin/internal/sip"
+	"siptwin/internal/ua"
 )
 
-// registration is what an agent's REGISTERs share, so that a refresh or
+// registration is what a UA's REGISTERs share, so that a refresh or
 // an unregister (expires = 0) continues the registration (RFC 3261
 // section 10.2): the same Call-ID and From tag, and the next CSeq.
 type registration struct {
@@ -24,8 +24,8 @@ type registration struct {
 //
 // It sends a REGISTER and waits for the 200. When the registrar answers
 // with a 401 or 407, it sends the REGISTER again with digest credentials.
-func (e *Env) agentRegister(L *lua.LState) int {
-	a := checkAgent(L, 1)
+func (e *Env) uaRegister(L *lua.LState) int {
+	a := checkUA(L, 1)
 	opts := L.CheckTable(2)
 	user := lua.LVAsString(opts.RawGetString("user"))
 	if user == "" {
@@ -40,7 +40,7 @@ func (e *Env) agentRegister(L *lua.LState) int {
 	if v, ok := opts.RawGetString("expires").(lua.LNumber); ok {
 		expires = int(v)
 	}
-	spec := agent.Spec{Method: "REGISTER", Status: 200, Skip: []string{"100"}, Timeout: 5 * time.Second}
+	spec := ua.Spec{Method: "REGISTER", Status: 200, Skip: []string{"100"}, Timeout: 5 * time.Second}
 	if ms, ok := opts.RawGetString("timeout").(lua.LNumber); ok {
 		spec.Timeout = time.Duration(float64(ms) * float64(time.Millisecond))
 	}
@@ -95,9 +95,9 @@ func isChallenge(m *sip.Message) bool {
 	return method == "REGISTER" && (m.StatusCode() == 401 || m.StatusCode() == 407)
 }
 
-// registerRequest builds the agent's next REGISTER for user@domain, with
-// its Contact on the agent's address.
-func registerRequest(a *agentObj, user, domain string, expires int) *sip.Message {
+// registerRequest builds the UA's next REGISTER for user@domain, with
+// its Contact on the UA's address.
+func registerRequest(a *uaObj, user, domain string, expires int) *sip.Message {
 	local := a.sip.LocalAddr()
 	m := &sip.Message{StartLine: "REGISTER sip:" + domain + " SIP/2.0"}
 	m.Add("Via", fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", local, a.sip.NewBranch()))

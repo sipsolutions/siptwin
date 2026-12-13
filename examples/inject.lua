@@ -7,9 +7,9 @@
 local caller = vars.caller or "+33100000001"
 local callee = vars.callee or "+33200000002"
 
-local bob   = agent { name = "bob",   bind = "127.0.0.1:0" }
-local alice = agent { name = "alice", bind = "127.0.0.1:0",
-                      remote = bob.local_ip .. ":" .. bob.local_port }
+local bob   = ua { name = "bob",   bind = "127.0.0.1:0" }
+local alice = ua { name = "alice", bind = "127.0.0.1:0",
+                   remote = bob.local_ip .. ":" .. bob.local_port }
 
 -- render builds the message without sending it
 local m = alice:render([[

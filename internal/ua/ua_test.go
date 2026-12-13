@@ -1,4 +1,4 @@
-package agent
+package ua
 
 import (
 	"fmt"
@@ -17,7 +17,7 @@ func counter(prefix string) func() string {
 	return func() string { return fmt.Sprintf("%s%d", prefix, n.Add(1)) }
 }
 
-// events collects events from both agent goroutines.
+// events collects events from both UA goroutines.
 type events struct {
 	mu   sync.Mutex
 	list []Event
@@ -38,7 +38,7 @@ func (e *events) count(kind EventKind) int {
 }
 
 // pair starts bob, then alice with bob as her remote.
-func pair(t *testing.T, log *events) (alice, bob *Agent) {
+func pair(t *testing.T, log *events) (alice, bob *UA) {
 	t.Helper()
 	var err error
 	bob, err = New(Options{Name: "bob", Bind: "127.0.0.1:0", AutoOptions: true, NewID: counter("b"), OnEvent: log.add})
@@ -54,7 +54,7 @@ func pair(t *testing.T, log *events) (alice, bob *Agent) {
 	return alice, bob
 }
 
-func request(t *testing.T, a *Agent, method string, cseq int, extra string) *sip.Message {
+func request(t *testing.T, a *UA, method string, cseq int, extra string) *sip.Message {
 	t.Helper()
 	text := fmt.Sprintf("%s sip:bob@example.com SIP/2.0\r\nVia: SIP/2.0/UDP %s;branch=%s\r\nFrom: <sip:alice@x>;tag=%s\r\nTo: <sip:bob@x>%s\r\nCall-ID: %s\r\nCSeq: %d %s\r\nContent-Length: 0\r\n\r\n",
 		method, a.LocalAddr(), a.NewBranch(), a.Tag(), extra, a.CallID(), cseq, method)
@@ -65,7 +65,7 @@ func request(t *testing.T, a *Agent, method string, cseq int, extra string) *sip
 	return m
 }
 
-func send(t *testing.T, a *Agent, m *sip.Message) {
+func send(t *testing.T, a *UA, m *sip.Message) {
 	t.Helper()
 	dst, err := a.Destination(m)
 	if err != nil {
@@ -76,7 +76,7 @@ func send(t *testing.T, a *Agent, m *sip.Message) {
 	}
 }
 
-func expect(t *testing.T, a *Agent, spec Spec) *sip.Message {
+func expect(t *testing.T, a *UA, spec Spec) *sip.Message {
 	t.Helper()
 	if spec.Timeout == 0 {
 		spec.Timeout = 2 * time.Second
@@ -88,7 +88,7 @@ func expect(t *testing.T, a *Agent, spec Spec) *sip.Message {
 	return r.Msg
 }
 
-func reply(t *testing.T, a *Agent, req *sip.Message, code int) {
+func reply(t *testing.T, a *UA, req *sip.Message, code int) {
 	t.Helper()
 	resp := sip.NewResponse(req, code, "", a.Tag())
 	resp.Set("Content-Length", "0")

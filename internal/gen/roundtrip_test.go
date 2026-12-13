@@ -59,7 +59,7 @@ func legLadder(msgs []Message, test, sut string) []string {
 // SUT, and the SUT's own twin. It runs them against each other on
 // localhost and checks that the run's ladder is the capture's, leg by leg.
 // legs are listed in order of first appearance, so leg i is played by
-// agentNames[i] on both sides.
+// uaNames[i] on both sides.
 func playBothSides(t *testing.T, ladder []packet, legs []leg) {
 	t.Helper()
 	original := readLadder(t, ladder)
@@ -96,7 +96,7 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) {
 	testVars, twinVars := map[string]string{"password": "secret"}, map[string]string{"password": "secret"}
 	for i, l := range legs {
 		runAddr[l.test], runAddr[l.sut] = freeAddr(t), freeAddr(t)
-		name := agentNames[i]
+		name := uaNames[i]
 		testVars[bindVar(name)], testVars[sutVar(name)] = runAddr[l.test], runAddr[l.sut]
 		twinVars[bindVar(name)], twinVars[sutVar(name)] = runAddr[l.sut], runAddr[l.test]
 	}

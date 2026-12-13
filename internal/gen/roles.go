@@ -32,11 +32,11 @@ func parseSUT(list []string) (sutAddrs, error) {
 }
 
 // parseReplay checks the replay addresses given with siptwin gen -v against
-// the capture's agents. The names are those of siptwin run -v: an agent's
+// the capture's UAs. The names are those of siptwin run -v: a UA's
 // address ("a"), its SUT address ("sa"), or "sut" for every SUT address.
-func parseReplay(replay map[string]string, agents []*agentInfo) (map[string]netip.AddrPort, error) {
+func parseReplay(replay map[string]string, uaList []*uaInfo) (map[string]netip.AddrPort, error) {
 	names := []string{"sut"}
-	for _, a := range agents {
+	for _, a := range uaList {
 		names = append(names, bindVar(a.name), sutVar(a.name))
 	}
 	addrs := map[string]netip.AddrPort{}
@@ -59,40 +59,40 @@ func (s sutAddrs) has(ap netip.AddrPort) bool {
 	})
 }
 
-// agentInfo is an endpoint siptwin plays.
-type agentInfo struct {
+// uaInfo is an endpoint siptwin plays.
+type uaInfo struct {
 	name   string         // "alice" or "bob"
 	addr   netip.AddrPort // its address in the capture
 	remote netip.AddrPort // the SUT address it talked to
 	flow   *flow
 }
 
-// step is one message, seen from the agent that sends or receives it.
+// step is one message, seen from the UA that sends or receives it.
 type step struct {
-	msg   Message
-	agent *agentInfo
-	sent  bool   // the agent sent it; otherwise the agent receives it
-	name  string // the Lua global that holds it, when later code refers to it
-	used  bool   // later code refers to it
+	msg  Message
+	ua   *uaInfo
+	sent bool   // the UA sent it; otherwise the UA receives it
+	name string // the Lua global that holds it, when later code refers to it
+	used bool   // later code refers to it
 }
 
-// agentNames are given in order of first appearance; v1 handles one call
+// uaNames are given in order of first appearance; v1 handles one call
 // with 1 or 2 legs.
-var agentNames = []string{"alice", "bob"}
+var uaNames = []string{"alice", "bob"}
 
-// bindVar and sutVar name the vars that set an agent's addresses (siptwin
+// bindVar and sutVar name the vars that set a UA's addresses (siptwin
 // run -v and gen -v): its first letter, "a" for alice, and "s" plus that
-// letter, "sa" for the SUT address alice talks to. The agent names start
+// letter, "sa" for the SUT address alice talks to. The UA names start
 // with different letters.
-func bindVar(agent string) string { return agent[:1] }
-func sutVar(agent string) string  { return "s" + agent[:1] }
+func bindVar(name string) string { return name[:1] }
+func sutVar(name string) string  { return "s" + name[:1] }
 
-// buildSteps finds the agents (every endpoint that talks to the SUT) and
+// buildSteps finds the UAs (every endpoint that talks to the SUT) and
 // turns each message that crosses the SUT boundary into a step. Messages
 // inside the SUT (both ends are SUT addresses) or beyond it (neither end
 // is) are skipped: captures taken on a platform often show such hops.
-func buildSteps(msgs []Message, sut sutAddrs) (agents []*agentInfo, steps []*step, skipped []int, err error) {
-	byAddr := map[netip.AddrPort]*agentInfo{}
+func buildSteps(msgs []Message, sut sutAddrs) (uaList []*uaInfo, steps []*step, skipped []int, err error) {
+	byAddr := map[netip.AddrPort]*uaInfo{}
 	for _, m := range msgs {
 		fromSUT, toSUT := sut.has(m.Src), sut.has(m.Dst)
 		if fromSUT == toSUT {
@@ -105,33 +105,33 @@ func buildSteps(msgs []Message, sut sutAddrs) (agents []*agentInfo, steps []*ste
 		}
 		a := byAddr[addr]
 		if a == nil {
-			if len(agents) == len(agentNames) {
+			if len(uaList) == len(uaNames) {
 				return nil, nil, nil, fmt.Errorf("frame %d: a third endpoint (%s) talks to the SUT; siptwin gen handles one call with 1 or 2 legs", m.Frame, addr)
 			}
-			a = &agentInfo{name: agentNames[len(agents)], addr: addr, remote: sutAddr, flow: &flow{branches: map[string]*step{}}}
-			agents = append(agents, a)
+			a = &uaInfo{name: uaNames[len(uaList)], addr: addr, remote: sutAddr, flow: &flow{branches: map[string]*step{}}}
+			uaList = append(uaList, a)
 			byAddr[addr] = a
 		}
-		steps = append(steps, &step{msg: m, agent: a, sent: sent})
+		steps = append(steps, &step{msg: m, ua: a, sent: sent})
 	}
 	if len(steps) == 0 {
 		return nil, nil, nil, fmt.Errorf("no message goes to or from the SUT (check --sut)")
 	}
 	nameSteps(steps)
-	return agents, steps, skipped, nil
+	return uaList, steps, skipped, nil
 }
 
 // nameSteps gives every step a unique global name:
-// <agent>_<method or status>[_<CSeq method>][_<n>], such as bob_invite,
+// <UA>_<method or status>[_<CSeq method>][_<n>], such as bob_invite,
 // alice_200_invite and bob_invite_2.
 func nameSteps(steps []*step) {
 	seen := map[string]int{}
 	for _, s := range steps {
 		m := s.msg.SIP
-		base := s.agent.name + "_" + strings.ToLower(m.Method())
+		base := s.ua.name + "_" + strings.ToLower(m.Method())
 		if !m.IsRequest() {
 			_, method := m.CSeq()
-			base = s.agent.name + "_" + strconv.Itoa(m.StatusCode()) + "_" + strings.ToLower(method)
+			base = s.ua.name + "_" + strconv.Itoa(m.StatusCode()) + "_" + strings.ToLower(method)
 		}
 		seen[base]++
 		s.name = base

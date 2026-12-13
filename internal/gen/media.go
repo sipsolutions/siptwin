@@ -8,22 +8,22 @@ import (
 	"siptwin/internal/sip"
 )
 
-// rtpBefore returns the code to run before the agent sends step s: RTP
-// stops before a BYE or CANCEL the agent sends.
+// rtpBefore returns the code to run before the UA sends step s: RTP
+// stops before a BYE or CANCEL the UA sends.
 func (g *generator) rtpBefore(s *step) []string {
-	f := s.agent.flow
+	f := s.ua.flow
 	method := s.msg.SIP.Method()
 	if !f.rtpStarted || (method != "BYE" && method != "CANCEL") {
 		return nil
 	}
 	f.rtpStarted = false
-	return []string{s.agent.name + ".rtp:stop()"}
+	return []string{s.ua.name + ".rtp:stop()"}
 }
 
 // rtpAfter returns the code to run after step s: RTP starts when s
 // completes an offer/answer exchange, and stops when s ends the call.
 func (g *generator) rtpAfter(s *step) []string {
-	f := s.agent.flow
+	f := s.ua.flow
 	m := s.msg.SIP
 	var code []string
 	if m.HasSDP() {
@@ -36,7 +36,7 @@ func (g *generator) rtpAfter(s *step) []string {
 	}
 	if f.rtpStarted && endsMedia(s) {
 		f.rtpStarted = false
-		code = append(code, s.agent.name+".rtp:stop()")
+		code = append(code, s.ua.name+".rtp:stop()")
 	}
 	return code
 }
@@ -46,19 +46,19 @@ func (g *generator) rtpAfter(s *step) []string {
 func (g *generator) offerAnswered(s *step) *step {
 	m := s.msg.SIP
 	switch {
-	case s.sent && !m.IsRequest(): // the agent answers an offer in the SUT's request
+	case s.sent && !m.IsRequest(): // the UA answers an offer in the SUT's request
 		if req := g.answeredRequest(s); req != nil && req.msg.SIP.HasSDP() {
 			return req
 		}
-	case s.sent && m.Method() == "ACK": // the agent answers an offer in the SUT's 2xx
+	case s.sent && m.Method() == "ACK": // the UA answers an offer in the SUT's 2xx
 		if resp := g.finalResponse(s); resp != nil && resp.msg.SIP.HasSDP() {
 			return resp
 		}
-	case !s.sent && !m.IsRequest(): // the SUT answers the agent's offer
+	case !s.sent && !m.IsRequest(): // the SUT answers the UA's offer
 		if req := g.sentRequest(s); req != nil && req.msg.SIP.HasSDP() {
 			return s
 		}
-	case !s.sent && m.Method() == "ACK": // the SUT answers, in its ACK, the offer of the agent's 2xx
+	case !s.sent && m.Method() == "ACK": // the SUT answers, in its ACK, the offer of the UA's 2xx
 		return s
 	}
 	return nil
@@ -71,12 +71,12 @@ func (g *generator) rtpStart(s *step, target *step) string {
 	if media == nil || media.G711() == "" {
 		return fmt.Sprintf("-- warning: frame %d has no PCMU/PCMA audio stream, so RTP is not started", target.msg.Frame)
 	}
-	s.agent.flow.rtpStarted = true
+	s.ua.flow.rtpStarted = true
 	target.used = true
-	return fmt.Sprintf("%s.rtp:start { to = %s.sdp, send = \"silence\" }", s.agent.name, target.name)
+	return fmt.Sprintf("%s.rtp:start { to = %s.sdp, send = \"silence\" }", s.ua.name, target.name)
 }
 
-// endsMedia reports whether step s ends the agent's media: a BYE or
+// endsMedia reports whether step s ends the UA's media: a BYE or
 // CANCEL it receives, or a final failure response to INVITE either way.
 func endsMedia(s *step) bool {
 	m := s.msg.SIP
@@ -87,11 +87,11 @@ func endsMedia(s *step) bool {
 	return m.StatusCode() >= 300 && method == "INVITE"
 }
 
-// answeredRequest returns the received request that the agent's response
+// answeredRequest returns the received request that the UA's response
 // s answers: same Call-ID, CSeq and top Via branch.
 func (g *generator) answeredRequest(s *step) *step {
 	m := s.msg.SIP
-	for _, r := range s.agent.flow.received() {
+	for _, r := range s.ua.flow.received() {
 		req := r.msg.SIP
 		if req.IsRequest() && req.CallID() == m.CallID() && req.Get("CSeq") == m.Get("CSeq") && req.Branch() == m.Branch() {
 			return r
@@ -100,11 +100,11 @@ func (g *generator) answeredRequest(s *step) *step {
 	return nil
 }
 
-// sentRequest returns the agent's request that the received response s
+// sentRequest returns the UA's request that the received response s
 // answers.
 func (g *generator) sentRequest(s *step) *step {
 	m := s.msg.SIP
-	for _, p := range slices.Backward(s.agent.flow.history) {
+	for _, p := range slices.Backward(s.ua.flow.history) {
 		req := p.msg.SIP
 		if p.sent && req.IsRequest() && req.CallID() == m.CallID() && req.Get("CSeq") == m.Get("CSeq") {
 			return p

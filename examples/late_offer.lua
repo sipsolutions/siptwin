@@ -4,9 +4,9 @@
 -- Shows the sdp option of reply and ack, and a request sent by the
 -- answering side: bob has no remote, so his BYE goes to inv.src.
 
-local bob   = agent { name = "bob",   bind = "127.0.0.1:0" }
-local alice = agent { name = "alice", bind = "127.0.0.1:0",
-                      remote = bob.local_ip .. ":" .. bob.local_port }
+local bob   = ua { name = "bob",   bind = "127.0.0.1:0" }
+local alice = ua { name = "alice", bind = "127.0.0.1:0",
+                   remote = bob.local_ip .. ":" .. bob.local_port }
 
 local invite = alice:send [[
 INVITE sip:bob@{{remote_ip}}:{{remote_port}} SIP/2.0

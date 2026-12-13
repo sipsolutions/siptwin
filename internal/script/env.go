@@ -1,4 +1,4 @@
-// Package script is the Lua API of siptwin scenarios: agent{}, messages,
+// Package script is the Lua API of siptwin scenarios: ua{}, messages,
 // templates, sdp, rtp and the helpers sleep, log, check, the check_
 // helpers and fail.
 //
@@ -16,7 +16,7 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/agent"
+	"siptwin/internal/ua"
 )
 
 // Env is the state of one running test file.
@@ -25,14 +25,14 @@ type Env struct {
 	OldCallIDs map[string]bool // Call-IDs of earlier files; read-only
 	NewID      func() string   // makes Call-IDs, tags and branches; random when nil
 	Tap        func(at time.Time, src, dst netip.AddrPort, datagram []byte)
-	OnEvent    func(agent.Event)
+	OnEvent    func(ua.Event)
 	Log        func(text string) // receives log() output and check failures
 
 	Failures []Failure // test failures, in order
 
 	ctx       context.Context
 	stop      *lua.LUserData // raised to end the file after a failure
-	agents    []*agentObj
+	uaList    []*uaObj
 	templates map[string]*lua.LFunction // compiled {{ }} expressions
 }
 
@@ -48,7 +48,7 @@ func (e *Env) Open(ctx context.Context, L *lua.LState) {
 	e.stop = L.NewUserData()
 	e.templates = make(map[string]*lua.LFunction)
 
-	L.SetGlobal("agent", L.NewFunction(e.newAgent))
+	L.SetGlobal("ua", L.NewFunction(e.newUA))
 	L.SetGlobal("sleep", L.NewFunction(e.sleep))
 	L.SetGlobal("log", L.NewFunction(e.log))
 	L.SetGlobal("check", L.NewFunction(e.check))
@@ -67,7 +67,7 @@ func (e *Env) Open(ctx context.Context, L *lua.LState) {
 
 	openMessage(L)
 	openSDP(L)
-	e.openAgent(L)
+	e.openUA(L)
 }
 
 // IsStop reports whether a Lua error is the one raised after a failure.
@@ -78,17 +78,17 @@ func (e *Env) IsStop(err error) bool {
 
 // Close closes every socket and RTP stream of the file.
 func (e *Env) Close() {
-	for _, a := range e.agents {
+	for _, a := range e.uaList {
 		a.rtp.Close()
 		a.sip.Close()
 	}
-	e.agents = nil
+	e.uaList = nil
 }
 
-// CallIDs returns the Call-IDs the file's agents used.
+// CallIDs returns the Call-IDs the file's UAs used.
 func (e *Env) CallIDs() []string {
 	var ids []string
-	for _, a := range e.agents {
+	for _, a := range e.uaList {
 		ids = append(ids, a.sip.KnownCallIDs()...)
 	}
 	return ids

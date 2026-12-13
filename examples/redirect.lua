@@ -2,12 +2,12 @@
 -- calls the 302's Contact: same Call-ID and From tag, next CSeq.
 --
 -- Shows ack() of a 3xx, values in the vars table of send, and the to
--- option, which sends somewhere else than the agent's remote.
+-- option, which sends somewhere else than the UA's remote.
 
-local bob   = agent { name = "bob",   bind = "127.0.0.1:0" }
-local carol = agent { name = "carol", bind = "127.0.0.1:0" }
-local alice = agent { name = "alice", bind = "127.0.0.1:0",
-                      remote = bob.local_ip .. ":" .. bob.local_port }
+local bob   = ua { name = "bob",   bind = "127.0.0.1:0" }
+local carol = ua { name = "carol", bind = "127.0.0.1:0" }
+local alice = ua { name = "alice", bind = "127.0.0.1:0",
+                   remote = bob.local_ip .. ":" .. bob.local_port }
 
 -- sent twice: {{target}} and {{cseq}} come from the vars table of send
 local invite_tpl = [[

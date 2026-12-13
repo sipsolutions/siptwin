@@ -1,4 +1,4 @@
-package agent
+package ua
 
 import (
 	"net/netip"
@@ -11,7 +11,7 @@ import (
 type EventKind int
 
 const (
-	Sent           EventKind = iota // the agent sent a message
+	Sent           EventKind = iota // the UA sent a message
 	Received                        // Expect returned the message, or failed on it
 	Skipped                         // Expect let the message through (Spec.Skip)
 	Stray                           // the message is not part of this test
@@ -22,10 +22,10 @@ const (
 
 // Event is one line of the test log.
 type Event struct {
-	Time  time.Time
-	Agent string
-	Kind  EventKind
-	Peer  netip.AddrPort // where the message went or came from
-	Msg   *sip.Message   // nil for Dropped and for raw sends that are not valid SIP
-	Text  string         // the reason for Dropped; the first line of a raw send
+	Time time.Time
+	UA   string
+	Kind EventKind
+	Peer netip.AddrPort // where the message went or came from
+	Msg  *sip.Message   // nil for Dropped and for raw sends that are not valid SIP
+	Text string         // the reason for Dropped; the first line of a raw send
 }

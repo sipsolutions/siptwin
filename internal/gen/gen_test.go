@@ -134,7 +134,7 @@ func TestCancelAckHelpers(t *testing.T) {
 }
 
 // TestCredentialsWithoutChallenge checks that credentials answering no
-// challenge the agent received are replayed as captured.
+// challenge the UA received are replayed as captured.
 func TestCredentialsWithoutChallenge(t *testing.T) {
 	ladder := slices.Clone(auth)
 	for i, p := range ladder {
@@ -159,9 +159,9 @@ func TestReplayAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`local alice = agent { name = "alice", bind = vars.a or "172.30.0.1:5061",`,
-		`remote = vars.sa or vars.sut or "172.30.0.10:5060" }`, // sut applies to every agent
-		`local bob = agent { name = "bob", bind = vars.b or "172.30.0.1:5081",`,
+		`local alice = ua { name = "alice", bind = vars.a or "172.30.0.1:5061",`,
+		`remote = vars.sa or vars.sut or "172.30.0.10:5060" }`, // sut applies to every UA
+		`local bob = ua { name = "bob", bind = vars.b or "172.30.0.1:5081",`,
 		`remote = vars.sb or vars.sut or "172.30.0.10:5080" }`, // sb wins over sut
 		"-- alice  10.0.0.1:5060         10.0.0.2:5060         -v a=ip:port -v sa=ip:port\n",
 		"-- Replay addresses (siptwin gen -v): a=172.30.0.1:5061 b=172.30.0.1:5081 sb=172.30.0.10:5080 sut=172.30.0.10:5060\n",

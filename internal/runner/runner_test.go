@@ -40,9 +40,9 @@ func wantStatus(t *testing.T, res Result, log string, want Status) {
 
 // setup is the start of most test scripts: alice sends to bob.
 const setup = `
-local bob   = agent { name = "bob",   bind = "127.0.0.1:0" }
-local alice = agent { name = "alice", bind = "127.0.0.1:0",
-                      remote = bob.local_ip .. ":" .. bob.local_port }
+local bob   = ua { name = "bob",   bind = "127.0.0.1:0" }
+local alice = ua { name = "alice", bind = "127.0.0.1:0",
+                   remote = bob.local_ip .. ":" .. bob.local_port }
 `
 
 // TestExamples runs every scenario in examples/: each must pass, and some
@@ -502,7 +502,7 @@ func runWithRegistrar(t *testing.T, registrar, client string) (Result, string) {
 }
 
 func TestRegister(t *testing.T) {
-	const registrar = `local registrar = agent { name = "registrar", bind = vars.reg }
+	const registrar = `local registrar = ua { name = "registrar", bind = vars.reg }
 `
 	challenge := `registrar:reply(first, 401, { headers = { ["WWW-Authenticate"] = 'Digest realm="lab", nonce="n1", qop="auth"' } })
 `
@@ -525,26 +525,26 @@ local unreg = registrar:expect("REGISTER")
 check(unreg.cseq == 3 and unreg.call_id == first.call_id, "the unregister continues the registration")
 check_header(unreg, "Expires", "0")
 registrar:reply(unreg, 200)
-`, `local bob = agent { name = "bob", remote = vars.reg }
+`, `local bob = ua { name = "bob", remote = vars.reg }
 local ok = bob:register { user = "1001", password = "secret" }
 check(ok:param("Contact", "expires") == "3600", "the binding is not kept")
 bob:register { user = "1001", password = "secret", expires = 0 }
 `, Pass, ""},
 		{"no challenge", registrar + `registrar:reply(registrar:expect("REGISTER"), 200)
-`, `local bob = agent { name = "bob", remote = vars.reg }
+`, `local bob = ua { name = "bob", remote = vars.reg }
 bob:register { user = "1001", domain = "lab.example" }
 `, Pass, ""},
 		{"forbidden", registrar + `registrar:reply(registrar:expect("REGISTER"), 403)
-`, `local bob = agent { name = "bob", remote = vars.reg }
+`, `local bob = ua { name = "bob", remote = vars.reg }
 bob:register { user = "1001" }
 `, Fail, "register: expect 200 (REGISTER): unexpected 403 Forbidden (REGISTER)"},
 		{"no password", registrar + `local first = registrar:expect("REGISTER")
-` + challenge, `local bob = agent { name = "bob", remote = vars.reg }
+` + challenge, `local bob = ua { name = "bob", remote = vars.reg }
 bob:register { user = "1001" }
 `, Error, "register: 401 Unauthorized (REGISTER) asks for credentials, and register{} has no password"},
 		{"refused", registrar + `local first = registrar:expect("REGISTER")
 ` + challenge + `first = registrar:expect("REGISTER")
-` + challenge, `local bob = agent { name = "bob", remote = vars.reg }
+` + challenge, `local bob = ua { name = "bob", remote = vars.reg }
 bob:register { user = "1001", password = "wrong" }
 `, Fail, "register: 401 Unauthorized (REGISTER) refused the credentials of 1001"},
 	} {

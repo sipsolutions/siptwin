@@ -3,7 +3,7 @@
 -- Expires: 0.
 --
 -- Shows non-INVITE transactions, digest auth (render, authorize, send),
--- header checks and parameters, and auto_options: an agent answers
+-- header checks and parameters, and auto_options: a UA answers
 -- out-of-dialog OPTIONS on its own (turn it off with auto_options = false
 -- to expect them in the script).
 --
@@ -11,9 +11,9 @@
 -- does the REGISTER, the challenge and the 200 in one call. It cannot be
 -- used here, because the registrar runs in the same script.
 
-local registrar = agent { name = "registrar", bind = "127.0.0.1:0" }
-local alice     = agent { name = "alice",     bind = "127.0.0.1:0",
-                          remote = registrar.local_ip .. ":" .. registrar.local_port }
+local registrar = ua { name = "registrar", bind = "127.0.0.1:0" }
+local alice     = ua { name = "alice",     bind = "127.0.0.1:0",
+                       remote = registrar.local_ip .. ":" .. registrar.local_port }
 
 local register_tpl = [[
 REGISTER sip:{{remote_ip}} SIP/2.0
@@ -52,7 +52,7 @@ registrar:reply(reg, 200, { headers = { Contact = reg:header("Contact") .. ";exp
 local ok = alice:expect { 200, method = "REGISTER" }
 check(ok:param("Contact", "expires") == "60", "the binding is not kept for 60 s")
 
--- the registrar pings alice's Contact; alice's agent answers by itself
+-- the registrar pings alice's Contact; alice's UA answers by itself
 registrar:send([[
 OPTIONS {{reg:contact_uri()}} SIP/2.0
 Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}

@@ -8,20 +8,20 @@ import (
 	"siptwin/internal/sip"
 )
 
-// flow is what one agent generated and saw so far. The values it generated
+// flow is what one UA generated and saw so far. The values it generated
 // become built-ins ({{call_id}}, {{tag}}, {{branch}}); the values it saw
 // become references to the message that carried them.
 type flow struct {
-	callID     string           // the Call-ID the agent made up
-	tag        string           // the agent's own From tag (UAC) or To tag (UAS)
-	branches   map[string]*step // a branch -> the agent's request that first used it
-	history    []*step          // the agent's earlier steps, oldest first
-	audio      bool             // the agent's latest SDP has an audio stream with a port
-	rtpStarted bool             // the scenario has started the agent's RTP
-	authorizes bool             // the agent answers digest challenges with vars.password
+	callID     string           // the Call-ID the UA made up
+	tag        string           // the UA's own From tag (UAC) or To tag (UAS)
+	branches   map[string]*step // a branch -> the UA's request that first used it
+	history    []*step          // the UA's earlier steps, oldest first
+	audio      bool             // the UA's latest SDP has an audio stream with a port
+	rtpStarted bool             // the scenario has started the UA's RTP
+	authorizes bool             // the UA answers digest challenges with vars.password
 }
 
-// received returns the messages the agent received so far, newest first.
+// received returns the messages the UA received so far, newest first.
 func (f *flow) received() []*step {
 	var out []*step
 	for _, s := range slices.Backward(f.history) {
@@ -49,10 +49,10 @@ func (s *step) ref(expr string) string {
 	return "{{" + s.name + expr + "}}"
 }
 
-// learnRequest records the values a new request of the agent makes up:
+// learnRequest records the values a new request of the UA makes up:
 // its Call-ID and its From tag.
 func (g *generator) learnRequest(s *step) {
-	f := s.agent.flow
+	f := s.ua.flow
 	m := s.msg.SIP
 	if m.ToTag() != "" || f.callID != "" {
 		return
@@ -65,23 +65,23 @@ func (g *generator) learnRequest(s *step) {
 	f.callID, f.tag = m.CallID(), m.FromTag()
 }
 
-// learnResponse records the agent's To tag when it answers as a UAS.
+// learnResponse records the UA's To tag when it answers as a UAS.
 func (g *generator) learnResponse(s *step) {
-	f := s.agent.flow
+	f := s.ua.flow
 	if f.tag == "" && s.msg.SIP.StatusCode() != 100 {
 		f.tag = s.msg.SIP.ToTag()
 	}
 }
 
 // requestURI writes the Request-URI. In a dialog it is the Contact of the
-// message that set the dialog up, unless the URI is the agent's own: the
+// message that set the dialog up, unless the URI is the UA's own: the
 // ACK of a non-2xx response reuses the INVITE's Request-URI, even when the
 // SUT's Contact happens to be the same.
 func (g *generator) requestURI(s *step) string {
 	m := s.msg.SIP
 	uri := m.RequestURI()
-	if m.ToTag() != "" && !g.agentWroteURIFirst(s, uri) {
-		for _, r := range s.agent.flow.received() {
+	if m.ToTag() != "" && !g.uaWroteURIFirst(s, uri) {
+		for _, r := range s.ua.flow.received() {
 			if r.msg.SIP.ContactURI() == uri {
 				return r.ref(":contact_uri()")
 			}
@@ -90,11 +90,11 @@ func (g *generator) requestURI(s *step) string {
 	return g.addresses(s, "request-uri", literal(uri))
 }
 
-// agentWroteURIFirst reports whether uri first appeared as the
-// Request-URI of one of the agent's requests, before any Contact the
-// agent received.
-func (g *generator) agentWroteURIFirst(s *step, uri string) bool {
-	for _, p := range s.agent.flow.history {
+// uaWroteURIFirst reports whether uri first appeared as the
+// Request-URI of one of the UA's requests, before any Contact the
+// UA received.
+func (g *generator) uaWroteURIFirst(s *step, uri string) bool {
+	for _, p := range s.ua.flow.history {
 		m := p.msg.SIP
 		switch {
 		case p.sent && m.RequestURI() == uri:
@@ -107,12 +107,12 @@ func (g *generator) agentWroteURIFirst(s *step, uri string) bool {
 }
 
 // headerValue writes one header value. The rules, first match wins:
-//  1. values the agent generated: its Call-ID, branch and tag;
-//  2. values taken from a message the agent received, newest first;
-//  3. addresses of the agent and the SUT;
+//  1. values the UA generated: its Call-ID, branch and tag;
+//  2. values taken from a message the UA received, newest first;
+//  3. addresses of the UA and the SUT;
 //  4. anything else stays literal.
 func (g *generator) headerValue(s *step, h sip.Header) string {
-	f := s.agent.flow
+	f := s.ua.flow
 	canon := sip.CanonicalName(h.Name)
 	switch canon {
 	case "call-id":
@@ -130,7 +130,7 @@ func (g *generator) headerValue(s *step, h sip.Header) string {
 			return v
 		}
 	}
-	if !constantHeaders[canon] && !g.agentWroteFirst(s, h.Name, h.Value) {
+	if !constantHeaders[canon] && !g.uaWroteFirst(s, h.Name, h.Value) {
 		if v := g.findHeader(s, h.Value, sourceNames(canon, h.Name)...); v != "" {
 			return v
 		}
@@ -138,14 +138,14 @@ func (g *generator) headerValue(s *step, h sip.Header) string {
 	return g.addresses(s, canon, literal(h.Value))
 }
 
-// agentWroteFirst reports whether this header value first appeared in a
-// message the agent wrote, such as the To of its INVITE repeated in its
-// CANCEL: the value is then the agent's own, even if the SUT echoed it
+// uaWroteFirst reports whether this header value first appeared in a
+// message the UA wrote, such as the To of its INVITE repeated in its
+// CANCEL: the value is then the UA's own, even if the SUT echoed it
 // back since. A response only copies Via, From, To, Call-ID and CSeq from
-// its request, so those headers of the agent's responses do not count.
-func (g *generator) agentWroteFirst(s *step, name, value string) bool {
+// its request, so those headers of the UA's responses do not count.
+func (g *generator) uaWroteFirst(s *step, name, value string) bool {
 	canon := sip.CanonicalName(name)
-	for _, p := range s.agent.flow.history {
+	for _, p := range s.ua.flow.history {
 		m := p.msg.SIP
 		if p.sent && !m.IsRequest() && replyMakes[canon] {
 			continue
@@ -174,7 +174,7 @@ func sourceNames(canon, name string) []string {
 // as by CANCEL or by the ACK of a non-2xx response, refers to the request
 // that first used it.
 func (g *generator) via(s *step, value string) string {
-	f := s.agent.flow
+	f := s.ua.flow
 	text := g.addresses(s, "via", literal(value))
 	branch, _ := sip.HeaderParam(value, "branch")
 	if branch == "" || s.msg.SIP.StatusCode() != 0 {
@@ -189,10 +189,10 @@ func (g *generator) via(s *step, value string) string {
 	return strings.Replace(text, "branch="+branch, "branch="+expr, 1)
 }
 
-// ownTag writes a From or To that carries the agent's own tag, such as
+// ownTag writes a From or To that carries the UA's own tag, such as
 // "{{bob_invite:header("To")}};tag={{tag}}" in a BYE sent by a UAS.
 func (g *generator) ownTag(s *step, canon, value string) (string, bool) {
-	f := s.agent.flow
+	f := s.ua.flow
 	tag, ok := sip.HeaderParam(value, "tag")
 	if !ok || f.tag == "" || tag != f.tag {
 		return "", false
@@ -210,7 +210,7 @@ func (g *generator) ownTag(s *step, canon, value string) (string, bool) {
 // findHeader looks for a received header (one of names) whose first value
 // is value, newest message first.
 func (g *generator) findHeader(s *step, value string, names ...string) string {
-	for _, r := range s.agent.flow.received() {
+	for _, r := range s.ua.flow.received() {
 		for _, name := range names {
 			if r.msg.SIP.Get(name) == value {
 				return r.ref(`:header("` + name + `")`)
@@ -227,7 +227,7 @@ func (g *generator) rack(s *step, value string) (string, bool) {
 	if len(fields) != 3 {
 		return "", false
 	}
-	for _, r := range s.agent.flow.received() {
+	for _, r := range s.ua.flow.received() {
 		m := r.msg.SIP
 		if n, _ := m.CSeq(); m.Get("RSeq") == fields[0] && strconv.Itoa(n) == fields[1] {
 			return r.ref(`:header("RSeq")`) + " " + r.ref(".cseq") + " " + fields[2], true
@@ -242,7 +242,7 @@ func (g *generator) rack(s *step, value string) (string, bool) {
 func (g *generator) routes(s *step) []string {
 	m := s.msg.SIP
 	routes := m.Values("Route")
-	for _, r := range s.agent.flow.received() {
+	for _, r := range s.ua.flow.received() {
 		if slices.Equal(r.msg.SIP.RouteSet(), routes) {
 			return []string{r.ref(":route_set()")}
 		}
@@ -256,11 +256,11 @@ func (g *generator) routes(s *step) []string {
 	return lines
 }
 
-// addresses replaces the agent's and the SUT's addresses with built-ins:
-// ip:port first, then bare IPs. When the agent and the SUT share an IP
+// addresses replaces the UA's and the SUT's addresses with built-ins:
+// ip:port first, then bare IPs. When the UA and the SUT share an IP
 // (a capture taken on one host), a bare IP is mapped by field.
 func (g *generator) addresses(s *step, field, text string) string {
-	local, remote := s.agent.addr, s.agent.remote
+	local, remote := s.ua.addr, s.ua.remote
 	text = replaceToken(text, local.String(), "{{local_ip}}:{{local_port}}")
 	text = replaceToken(text, remote.String(), "{{remote_ip}}:{{remote_port}}")
 	localIP, remoteIP := local.Addr().String(), remote.Addr().String()
@@ -308,8 +308,8 @@ func literal(s string) string {
 	return strings.ReplaceAll(s, "{{", `{{"{{"}}`)
 }
 
-// sdpText writes an SDP the agent sent. It describes where the agent
-// receives media, which at run time is the agent's RTP socket: every c=
+// sdpText writes an SDP the UA sent. It describes where the UA
+// receives media, which at run time is the UA's RTP socket: every c=
 // becomes {{local_ip}} and the audio port becomes {{rtp_port}}, even when
 // the capture shows a separate media server. Other addresses become
 // built-ins as in headers.

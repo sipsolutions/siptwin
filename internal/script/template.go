@@ -15,7 +15,7 @@ import (
 //
 // A name in an expression is looked up, in order, in:
 //  1. the vars table passed to send/render;
-//  2. the agent's built-in values (local_ip, branch, ...);
+//  2. the UA's built-in values (local_ip, branch, ...);
 //  3. the script's globals.
 //
 // Local variables are not visible: pass them in the vars table. (gopher-lua's
@@ -24,14 +24,14 @@ import (
 type renderer struct {
 	L      *lua.LState
 	env    *Env
-	agent  *agentObj
+	ua     *uaObj
 	vars   *lua.LTable // may be nil
 	branch string      // made on first use: one render uses one branch
 	scope  *lua.LTable // the environment of the expressions
 }
 
-func (e *Env) newRenderer(L *lua.LState, a *agentObj, vars *lua.LTable) *renderer {
-	r := &renderer{L: L, env: e, agent: a, vars: vars}
+func (e *Env) newRenderer(L *lua.LState, a *uaObj, vars *lua.LTable) *renderer {
+	r := &renderer{L: L, env: e, ua: a, vars: vars}
 	r.scope = L.NewTable()
 	meta := L.NewTable()
 	meta.RawSetString("__index", L.NewFunction(r.lookup))
@@ -56,12 +56,12 @@ func (r *renderer) lookup(L *lua.LState) int {
 		L.Push(v)
 		return 1
 	}
-	L.RaiseError("'%s' is nil (templates see the vars table, agent values and globals: pass locals as send(tpl, {%s = %s}))", key, key, key)
+	L.RaiseError("'%s' is nil (templates see the vars table, UA values and globals: pass locals as send(tpl, {%s = %s}))", key, key, key)
 	return 0
 }
 
 func (r *renderer) builtin(key string) lua.LValue {
-	a := r.agent.sip
+	a := r.ua.sip
 	switch key {
 	case "branch":
 		if r.branch == "" {
@@ -70,10 +70,10 @@ func (r *renderer) builtin(key string) lua.LValue {
 		return lua.LString(r.branch)
 	case "remote_ip", "remote_port":
 		if !a.Remote().IsValid() {
-			r.L.RaiseError("agent %s has no remote (pass -v sut=host:port)", a.Name())
+			r.L.RaiseError("UA %s has no remote (pass -v sut=host:port)", a.Name())
 		}
 	}
-	return agentField(r.L, r.agent, key)
+	return uaField(r.L, r.ua, key)
 }
 
 // expand replaces every {{ expression }} with its value. The first "}}"

@@ -2,7 +2,7 @@
 // plays every endpoint except the SUT.
 //
 // The pipeline is: extract the SIP messages (extract.go), decide who is an
-// agent (roles.go), then write each message as Lua, where values that come
+// UA (roles.go), then write each message as Lua, where values that come
 // from earlier messages become references (dataflow.go, media.go,
 // generate.go).
 package gen

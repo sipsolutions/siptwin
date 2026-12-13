@@ -108,3 +108,7 @@ Reason: Q.850;cause=31
 
 -- #17 +1.531s sut -> bob  ACK sip:0100000001@10.0.0.4
 bob:expect("ACK")
+
+-- nothing more from the SUT
+alice:expect_none(500)
+bob:expect_none(500)

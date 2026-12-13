@@ -96,3 +96,7 @@ bob_487_invite = bob:expect { 487, method = "INVITE" }
 
 -- #17 +1.531s bob -> sut  ACK sip:0100000001@10.0.0.4
 bob:ack(bob_invite, bob_487_invite)
+
+-- nothing more from the SUT
+alice:expect_none(500)
+bob:expect_none(500)

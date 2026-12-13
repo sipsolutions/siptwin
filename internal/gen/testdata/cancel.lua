@@ -44,3 +44,6 @@ alice_487_invite = alice:expect { 487, method = "INVITE" }
 
 -- #6 +1.054s alice -> sut  ACK sip:+33123456@10.0.0.2:5060
 alice:ack(alice_invite, alice_487_invite)
+
+-- nothing more from the SUT
+alice:expect_none(500)

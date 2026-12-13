@@ -32,6 +32,10 @@ const minSleep = 50 * time.Millisecond
 // defaultTimeout is expect's default; longer waits get an explicit timeout.
 const defaultTimeout = 5 * time.Second
 
+// quietEnd is how long each agent checks, at the end of the scenario, that
+// the SUT sends nothing more.
+const quietEnd = 500 * time.Millisecond
+
 // Generate writes the scenario that plays every endpoint of the capture
 // except the SUT.
 func Generate(datagrams []capture.Datagram, opts Options) (string, error) {
@@ -361,6 +365,10 @@ func (g *generator) write(source string, codes []stepCode) string {
 		for _, line := range c.after {
 			b.WriteString(line + "\n")
 		}
+	}
+	b.WriteString("\n-- nothing more from the SUT\n")
+	for _, a := range g.agents {
+		fmt.Fprintf(&b, "%s:expect_none(%d)\n", a.name, quietEnd.Milliseconds())
 	}
 	return b.String()
 }

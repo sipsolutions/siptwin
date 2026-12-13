@@ -102,3 +102,7 @@ alice.rtp:stop()
 
 -- #14 +5.120s alice -> sut  200 OK (BYE)
 alice:reply(alice_bye, 200)
+
+-- nothing more from the SUT
+alice:expect_none(500)
+bob:expect_none(500)

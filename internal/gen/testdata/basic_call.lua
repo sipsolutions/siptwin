@@ -60,3 +60,6 @@ CSeq: 2 BYE
 
 -- #10 +2.130s sut -> alice  200 OK (BYE)
 alice:expect { 200, method = "BYE" }
+
+-- nothing more from the SUT
+alice:expect_none(500)

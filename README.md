@@ -102,7 +102,7 @@ You don't need to get line endings or Content-Length right: siptwin fixes them w
 
 ### Where messages go
 
-A request goes to the UA's `remote`. A response goes back to the address its request came from. Use the option `to = "ip:port"` to send elsewhere.
+A request goes to the UA's `remote`. A response goes back to the address its request came from. Use the option `to = "ip:port"` (or `"ip"` for port 5060) to send elsewhere.
 
 
 ### Checks
@@ -139,7 +139,7 @@ All times are in milliseconds.
 
 | Call | What it does |
 |---|---|
-| `ua{ name, bind, remote, rtp_port, auto_options }` | Creates a SIP user-agent. Only `name` is required. `bind` is `"ip:port"`, `":port"` or `"ip"`; without it, the user-agent takes a free port. `remote` is the `"ip:port"` requests go to. The UA answers OPTIONS pings by itself unless `auto_options = false`. |
+| `ua{ name, bind, remote, rtp_port, auto_options }` | Creates a SIP user-agent. Only `name` is required. `bind` is `"ip:port"`, `":port"` or `"ip"`; without it, the user-agent takes a free port. `remote` is the `"ip:port"` requests go to, or `"ip"` for port 5060. The UA answers OPTIONS pings by itself unless `auto_options = false`. |
 | `a.name`, `a.local_ip`, `a.local_port`, `a.remote_ip`, `a.remote_port`, `a.rtp_port`, `a.call_id`, `a.tag` | The UA's values, also usable in templates. |
 | `a:new_call()` | Starts a new call: a new Call-ID and tag. |
 

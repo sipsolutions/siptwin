@@ -280,4 +280,12 @@ func TestAddresses(t *testing.T) {
 	if _, err := New(Options{Name: "c", Remote: "example.com:5060"}); err == nil {
 		t.Error("a non-IP remote must be refused")
 	}
+	d, err := New(Options{Name: "d", Bind: "127.0.0.1", Remote: "127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if got := d.Remote().String(); got != "127.0.0.1:5060" {
+		t.Errorf("remote %s, want port 5060 by default", got)
+	}
 }

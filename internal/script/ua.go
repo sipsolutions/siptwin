@@ -198,7 +198,7 @@ func (e *Env) uaSend(L *lua.LState) int {
 // (requests to the remote, responses to the request's source).
 func (e *Env) destination(L *lua.LState, a *uaObj, m *sip.Message, to string) netip.AddrPort {
 	if to != "" {
-		dst, err := netip.ParseAddrPort(to)
+		dst, err := ua.ParseAddrPort(to)
 		if err != nil {
 			L.RaiseError("to = %q is not ip:port", to)
 		}

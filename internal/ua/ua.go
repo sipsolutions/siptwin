@@ -29,7 +29,7 @@ import (
 type Options struct {
 	Name        string
 	Bind        string          // "ip:port", ":port", "ip", or "" for any free port
-	Remote      string          // "ip:port" requests are sent to; may be empty
+	Remote      string          // "ip:port" or "ip" (port 5060) requests are sent to; may be empty
 	AutoOptions bool            // answer out-of-dialog OPTIONS with 200 OK
 	OldCallIDs  map[string]bool // Call-IDs of earlier test files; read-only
 	NewID       func() string   // makes Call-IDs, tags and branches; random when nil
@@ -74,7 +74,7 @@ func New(opts Options) (*UA, error) {
 	}
 	var remote netip.AddrPort
 	if opts.Remote != "" {
-		remote, err = netip.ParseAddrPort(opts.Remote)
+		remote, err = ParseAddrPort(opts.Remote)
 		if err != nil || !remote.Addr().Is4() {
 			return nil, fmt.Errorf("UA %s: remote %q is not an IPv4 ip:port", opts.Name, opts.Remote)
 		}
@@ -115,6 +115,14 @@ func parseBind(s string) (netip.AddrPort, error) {
 		err = fmt.Errorf("only IPv4 is supported")
 	}
 	return ap, err
+}
+
+// ParseAddrPort is netip.ParseAddrPort with port 5060 when s has none.
+func ParseAddrPort(s string) (netip.AddrPort, error) {
+	if !strings.Contains(s, ":") {
+		s += ":5060"
+	}
+	return netip.ParseAddrPort(s)
 }
 
 // localIP picks the IP written in messages: the bind IP when one is given,

@@ -19,8 +19,8 @@ type Options struct {
 	SUT []string // the SUT's addresses in the capture: "ip:port", or "ip" for any port
 	// Replay sets the addresses the scenario uses by default, instead of
 	// the capture's: "a" (alice), "sa" (the SUT address alice talks to), or
-	// "sut" for every SUT address, to "ip:port". These are the names siptwin
-	// run -v overrides.
+	// "sut" for every SUT address, to "ip:port" or "ip" (port 5060). These
+	// are the names siptwin run -v overrides.
 	Replay map[string]string
 	Source string // the capture's file name, for the header comment
 }

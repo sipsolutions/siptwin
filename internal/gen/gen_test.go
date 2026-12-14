@@ -153,7 +153,7 @@ func TestReplayAddresses(t *testing.T) {
 	datagrams := readLadder(t, twoLegs)
 	got, err := Generate(datagrams, Options{SUT: []string{"10.0.0.2"}, Replay: map[string]string{
 		"a": "172.30.0.1:5061", "b": "172.30.0.1:5081",
-		"sut": "172.30.0.10:5060", "sb": "172.30.0.10:5080",
+		"sut": "172.30.0.10", "sb": "172.30.0.10:5080",
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestReplayAddresses(t *testing.T) {
 		want   string
 	}{
 		{map[string]string{"alice": "172.30.0.1:5061"}, "-v alice: no such name in this capture (names: sut, a, sa, b, sb)"},
-		{map[string]string{"a": "172.30.0.1"}, "-v a=172.30.0.1: want an IPv4 ip:port"},
+		{map[string]string{"a": "example.com:5061"}, "-v a=example.com:5061: want an IPv4 ip:port or ip"},
 	} {
 		if _, err := Generate(datagrams, Options{SUT: []string{"10.0.0.2"}, Replay: c.replay}); err == nil || err.Error() != c.want {
 			t.Errorf("replay %v: got %v, want %q", c.replay, err, c.want)

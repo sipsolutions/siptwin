@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"siptwin/internal/ua"
 )
 
 // sutAddrs are the SUT's addresses. A zero port matches any port.
@@ -44,9 +46,9 @@ func parseReplay(replay map[string]string, uaList []*uaInfo) (map[string]netip.A
 		if !slices.Contains(names, name) {
 			return nil, fmt.Errorf("-v %s: no such name in this capture (names: %s)", name, strings.Join(names, ", "))
 		}
-		ap, err := netip.ParseAddrPort(replay[name])
+		ap, err := ua.ParseAddrPort(replay[name])
 		if err != nil || !ap.Addr().Is4() {
-			return nil, fmt.Errorf("-v %s=%s: want an IPv4 ip:port", name, replay[name])
+			return nil, fmt.Errorf("-v %s=%s: want an IPv4 ip:port or ip", name, replay[name])
 		}
 		addrs[name] = ap
 	}

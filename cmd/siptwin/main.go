@@ -107,6 +107,7 @@ func parseFlags(fs *pflag.FlagSet, args []string, stderr io.Writer) (code int, o
 func runCommand(args []string, stdout, stderr io.Writer) int {
 	fs := pflag.NewFlagSet("siptwin run", pflag.ContinueOnError)
 	vars := fs.StringArrayP("var", "v", nil, "set vars.key in scenarios (key=value); repeatable")
+	varsPath := fs.String("vars", "", "read vars from a file of key=value lines; -v overrides them")
 	pcapPath := fs.String("pcap", "", "write all SIP and RTP traffic to this pcap file")
 	verbose := fs.Bool("verbose", false, "log full messages, not only their first line")
 	if code, ok := parseFlags(fs, args, stderr); !ok {
@@ -117,7 +118,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "siptwin run: no scenario file")
 		return exitError
 	}
-	varMap, err := parseVars(*vars)
+	varMap, err := loadVars(*varsPath, *vars)
 	if err != nil {
 		fmt.Fprintln(stderr, "siptwin run:", err)
 		return exitError
@@ -168,13 +169,36 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	return exitPass
 }
 
+// loadVars reads the key=value lines of the vars file at path, if any,
+// then the -v values, which win. Blank lines and lines that start with #
+// are skipped.
+func loadVars(path string, list []string) (map[string]string, error) {
+	if path != "" {
+		data, err := os.ReadFile(path) // #nosec G304 -- the path is the user's --vars argument
+		if err != nil {
+			return nil, err
+		}
+		var lines []string
+		for line := range strings.Lines(string(data)) {
+			line = strings.TrimSpace(line)
+			if line != "" && !strings.HasPrefix(line, "#") {
+				lines = append(lines, line)
+			}
+		}
+		list = append(lines, list...)
+	}
+	return parseVars(list)
+}
+
 // parseVars turns ["sut=10.0.0.2:5060"] into {"sut": "10.0.0.2:5060"}.
+// Spaces around the key and the value are dropped.
 func parseVars(list []string) (map[string]string, error) {
 	vars := map[string]string{}
 	for _, kv := range list {
 		key, value, ok := strings.Cut(kv, "=")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
 		if !ok || key == "" {
-			return nil, fmt.Errorf("-v %q: want key=value", kv)
+			return nil, fmt.Errorf("var %q: want key=value", kv)
 		}
 		vars[key] = value
 	}
@@ -183,8 +207,13 @@ func parseVars(list []string) (map[string]string, error) {
 
 func genCommand(args []string, stdout, stderr io.Writer) int {
 	fs := pflag.NewFlagSet("siptwin gen", pflag.ContinueOnError)
-	sut := fs.StringSlice("sut", nil, "the SUT's addresses in the capture: ip:port, or ip for any port; comma-separated (required)")
-	vars := fs.StringArrayP("var", "v", nil, "replay address used by default instead of the capture's (a=ip:port for alice, sa=ip:port for the SUT address alice talks to, b and sb for bob, or sut=ip:port for every SUT address); repeatable")
+	sut := fs.StringSlice("sut", nil, "SUT addresses in the capture (required); comma-separated:\n"+
+		"ip[:port]; ip alone matches all its ports")
+	vars := fs.StringArrayP("var", "v", nil, "default address instead of the capture's; repeatable:\n"+
+		"a=ip[:port]    alice's bind (b for bob)\n"+
+		"sa=ip[:port]   the SUT address alice talks to (sb for bob)\n"+
+		"sut=ip[:port]  every SUT address\n"+
+		"port 5060 when omitted")
 	out := fs.StringP("out", "o", "", "output file (default: standard output)")
 	if code, ok := parseFlags(fs, args, stderr); !ok {
 		return code

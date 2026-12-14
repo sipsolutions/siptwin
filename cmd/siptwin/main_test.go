@@ -37,6 +37,19 @@ func TestRunExitCodes(t *testing.T) {
 	if code, _, _ = runCLI("run", "-v", "novalue", pass); code != exitError {
 		t.Errorf("a bad -v must be a usage error, got %d", code)
 	}
+
+	// A vars file sets vars, and -v wins over it.
+	varsFile := filepath.Join(dir, "dev1.vars")
+	os.WriteFile(varsFile, []byte("# dev1\n\nsut = 10.0.0.2:5060\r\nx=1\n"), 0o644)
+	if code, out, _ = runCLI("run", "--vars", varsFile, pass); code != exitPass {
+		t.Errorf("--vars: code %d\n%s", code, out)
+	}
+	if code, out, _ = runCLI("run", "--vars", varsFile, "-v", "sut=1.2.3.4:5060", pass); code != exitFail {
+		t.Errorf("-v must win over --vars: code %d\n%s", code, out)
+	}
+	if code, _, _ = runCLI("run", "--vars", filepath.Join(dir, "missing.vars"), pass); code != exitError {
+		t.Errorf("a missing vars file must be an error, got %d", code)
+	}
 	if code, _, _ = runCLI("run"); code != exitError {
 		t.Errorf("no file: got %d", code)
 	}

@@ -20,6 +20,7 @@ make examples   # runs examples/*.lua
 ```
 siptwin run [flags] file.lua...
   -v, --var key=value   set vars.key in the scenarios (repeatable)
+      --vars path       read vars from a file of key=value lines; -v wins over it
       --pcap path       record all SIP and RTP traffic to a pcap file
       --verbose         log full messages, not only their first line
 ```
@@ -40,6 +41,16 @@ $ siptwin run -v sut=10.0.0.2:5060 uac.lua
 ...
 PASS  uac (6.31s)
 1 passed, 0 failed, 0 error(s)
+```
+
+A vars file keeps the values of one setup together. Blank lines and lines that start with `#` are skipped:
+
+```
+$ cat dev1.vars
+# dev1 lab
+sut = 10.0.0.2:5060
+password = secret
+$ siptwin run --vars dev1.vars uac.lua
 ```
 
 
@@ -102,7 +113,7 @@ You don't need to get line endings or Content-Length right: siptwin fixes them w
 
 ### Where messages go
 
-A request goes to the UA's `remote`. A response goes back to the address its request came from. Use the option `to = "ip:port"` (or `"ip"` for port 5060) to send elsewhere.
+A request goes to the UA's `remote`. A response goes back to the address its request came from. Use the option `to = "ip[:port]"` (port 5060 when omitted) to send elsewhere.
 
 
 ### Checks
@@ -139,7 +150,7 @@ All times are in milliseconds.
 
 | Call | What it does |
 |---|---|
-| `ua{ name, bind, remote, rtp_port, auto_options }` | Creates a SIP user-agent. Only `name` is required. `bind` is `"ip:port"`, `":port"` or `"ip"`; without it, the user-agent takes a free port. `remote` is the `"ip:port"` requests go to, or `"ip"` for port 5060. The UA answers OPTIONS pings by itself unless `auto_options = false`. |
+| `ua{ name, bind, remote, rtp_port, auto_options }` | Creates a SIP user-agent. Only `name` is required. `bind` is `"ip:port"`, `":port"` or `"ip"`; without it, the user-agent takes a free port. `remote` is the `"ip[:port]"` requests go to (port 5060 when omitted). The UA answers OPTIONS pings by itself unless `auto_options = false`. |
 | `a.name`, `a.local_ip`, `a.local_port`, `a.remote_ip`, `a.remote_port`, `a.rtp_port`, `a.call_id`, `a.tag` | The UA's values, also usable in templates. |
 | `a:new_call()` | Starts a new call: a new Call-ID and tag. |
 
@@ -196,7 +207,7 @@ The `headers` option is a table `{Name = value}`, or text with one header per li
 
 | Call | What it does |
 |---|---|
-| `sleep(ms)`, `log(...)`, `vars` | Waits; writes to the log; holds the `-v` values. |
+| `sleep(ms)`, `log(...)`, `vars` | Waits; writes to the log; holds the `--vars` and `-v` values. |
 | `check(cond, msg)`, `fail(msg)` | Records a failure: `check` goes on, `fail` stops the file. |
 | `check_header(m, name [, text])` | The header is present (and one of its values contains `text`). |
 | `check_header_match(m, name, pattern)` | One of the header's values matches the Lua pattern. |
@@ -212,7 +223,7 @@ siptwin gen --sut 10.0.0.2 -o call.lua call.pcap
 siptwin run -v sut=192.0.2.2:5060 -v a=192.0.2.9:5061 call.lua
 ```
 
-`--sut` gives the SUT's addresses in the capture, separated by commas: `ip:port`, or `ip` for any port. Every other endpoint that talks to the SUT becomes a UA: `alice`, then `bob`.
+`--sut` gives the SUT's addresses in the capture, separated by commas: `ip[:port]`; an `ip` alone matches all its ports, such as 5060 and 5080. Every other endpoint that talks to the SUT becomes a UA: `alice`, then `bob`.
 
 The generated scenario:
 

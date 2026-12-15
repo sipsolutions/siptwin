@@ -1,9 +1,6 @@
 package sip
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // maxForwards is the Max-Forwards of the requests a UA starts (RFC 3261
 // section 8.1.1.6).
@@ -47,7 +44,7 @@ func NewAck(invite, resp *Message, newBranch string) *Message {
 		if contact := resp.ContactURI(); contact != "" {
 			uri = contact
 		}
-		via = withBranch(via, newBranch)
+		via = WithHeaderParam(via, "branch", newBranch)
 	}
 	m := &Message{StartLine: "ACK " + uri + " SIP/2.0"}
 	m.Add("Via", via)
@@ -111,13 +108,4 @@ func copyHeaders(dst, src *Message, canon string) {
 			dst.Headers = append(dst.Headers, h)
 		}
 	}
-}
-
-// withBranch returns a Via value with its branch parameter set to branch.
-func withBranch(via, branch string) string {
-	old, ok := HeaderParam(via, "branch")
-	if !ok {
-		return via + ";branch=" + branch
-	}
-	return strings.Replace(via, "branch="+old, "branch="+branch, 1)
 }

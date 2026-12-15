@@ -186,7 +186,7 @@ func (g *generator) via(s *step, value string) string {
 	} else {
 		f.branches[branch] = s
 	}
-	return strings.Replace(text, "branch="+branch, "branch="+expr, 1)
+	return sip.WithHeaderParam(text, "branch", expr)
 }
 
 // ownTag writes a From or To that carries the UA's own tag, such as
@@ -198,13 +198,13 @@ func (g *generator) ownTag(s *step, canon, value string) (string, bool) {
 		return "", false
 	}
 	base, found := strings.CutSuffix(value, ";tag="+tag)
-	if !found { // unusual spacing around the tag: replace the value in place
-		return strings.Replace(g.addresses(s, canon, literal(value)), tag, "{{tag}}", 1), true
+	if found {
+		if v := g.findHeader(s, base, "To", "From"); v != "" {
+			return v + ";tag={{tag}}", true
+		}
 	}
-	if v := g.findHeader(s, base, "To", "From"); v != "" {
-		return v + ";tag={{tag}}", true
-	}
-	return g.addresses(s, canon, literal(base)) + ";tag={{tag}}", true
+	text := g.addresses(s, canon, literal(value))
+	return sip.WithHeaderParam(text, "tag", "{{tag}}"), true
 }
 
 // findHeader looks for a received header (one of names) whose first value

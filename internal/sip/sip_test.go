@@ -190,6 +190,26 @@ func TestParams(t *testing.T) {
 	}
 }
 
+func TestWithHeaderParam(t *testing.T) {
+	via := "SIP/2.0/UDP first, SIP/2.0/UDP second;branch=old"
+	if _, ok := HeaderParam(via, "branch"); ok {
+		t.Error("the first Via has no branch")
+	}
+	if got := WithHeaderParam(via, "branch", "new"); got != "SIP/2.0/UDP first;branch=new, SIP/2.0/UDP second;branch=old" {
+		t.Errorf("Via = %q", got)
+	}
+
+	for _, tc := range []struct{ header, want string }{
+		{`"Bob;tag=old" <sip:bob@x;tag=old>;TAG=old;x=old`, `"Bob;tag=old" <sip:bob@x;tag=old>;TAG=new;x=old`},
+		{"sip:bob@x;tagged=old", "sip:bob@x;tagged=old;tag=new"},
+		{"sip:bob@x;tag;foo", "sip:bob@x;tag=new;foo"},
+	} {
+		if got := WithHeaderParam(tc.header, "tag", "new"); got != tc.want {
+			t.Errorf("WithHeaderParam(%q) = %q, want %q", tc.header, got, tc.want)
+		}
+	}
+}
+
 func TestSplitValues(t *testing.T) {
 	got := splitValues(`"a, <b>" <sip:a@x;p=1,2>, <sip:b@y> , sip:c@z`)
 	want := []string{`"a, <b>" <sip:a@x;p=1,2>`, "<sip:b@y>", "sip:c@z"}
@@ -344,6 +364,19 @@ func TestNewAck(t *testing.T) {
 		`Proxy-Authorization: Digest username="alice", realm="atlanta.example.com"` + "\r\n\r\n"
 	if got != want {
 		t.Errorf("ACK of 200:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestAckBranch(t *testing.T) {
+	inv, _ := Parse([]byte(routedInvite))
+	inv.Set("Via", `SIP/2.0/UDP host;note="x;branch=other";Branch = old ;rport`)
+	ack := NewAck(inv, NewResponse(inv, 200, "", "bob"), "new")
+	want := `SIP/2.0/UDP host;note="x;branch=other";Branch = new ;rport`
+	if got := ack.Get("Via"); got != want {
+		t.Errorf("Via = %q, want %q", got, want)
+	}
+	if got := ack.Branch(); got != "new" {
+		t.Errorf("branch = %q, want new", got)
 	}
 }
 

@@ -184,7 +184,20 @@ func (m *Message) Requires(option string) bool {
 // and outside <...>.
 func splitValues(v string) []string {
 	var out []string
-	inQuotes, inAngle, start := false, false, 0
+	for {
+		end := firstValueEnd(v)
+		if value := strings.TrimSpace(v[:end]); value != "" {
+			out = append(out, value)
+		}
+		if end == len(v) {
+			return out
+		}
+		v = v[end+1:]
+	}
+}
+
+func firstValueEnd(v string) int {
+	inQuotes, inAngle := false, false
 	for i := 0; i < len(v); i++ {
 		switch c := v[i]; {
 		case c == '\\' && inQuotes:
@@ -196,18 +209,10 @@ func splitValues(v string) []string {
 		case c == '>' && !inQuotes:
 			inAngle = false
 		case c == ',' && !inQuotes && !inAngle:
-			out = appendTrimmed(out, v[start:i])
-			start = i + 1
+			return i
 		}
 	}
-	return appendTrimmed(out, v[start:])
-}
-
-func appendTrimmed(out []string, s string) []string {
-	if s = strings.TrimSpace(s); s != "" {
-		out = append(out, s)
-	}
-	return out
+	return len(v)
 }
 
 // splitAddr splits a header value into its URI part and its header
@@ -254,8 +259,52 @@ func AddrURI(v string) string {
 // HeaderParam returns a header parameter, such as the tag of To or the
 // branch of Via. ok is false when the parameter is absent.
 func HeaderParam(v, name string) (value string, ok bool) {
+	start, end, ok := headerParamBounds(v, name)
+	if !ok {
+		return "", false
+	}
+	_, value, _ = strings.Cut(v[start:end], "=")
+	return strings.TrimSpace(value), true
+}
+
+// WithHeaderParam sets a parameter on the first header value, preserving
+// the original spelling, spacing and other parameters.
+func WithHeaderParam(v, name, value string) string {
+	start, end, ok := headerParamBounds(v, name)
+	if !ok {
+		return v[:end] + ";" + name + "=" + value + v[end:]
+	}
+	_, old, hasValue := strings.Cut(v[start:end], "=")
+	if !hasValue {
+		return v[:end] + "=" + value + v[end:]
+	}
+	start = end - len(strings.TrimLeft(old, " \t"))
+	end = start + len(strings.Trim(old, " \t"))
+	return v[:start] + value + v[end:]
+}
+
+// headerParamBounds locates the entire name=value pair in the first
+// header value. When absent, end is where a new parameter goes.
+func headerParamBounds(v, name string) (start, end int, ok bool) {
+	if strings.Contains(v, ",") {
+		v = strings.TrimRight(v[:firstValueEnd(v)], " \t")
+	}
 	_, params := splitAddr(v)
-	return paramValue(params, name)
+	params = strings.TrimLeft(params, " \t")
+	for strings.HasPrefix(params, ";") {
+		params = params[1:]
+		n := indexOutsideQuotes(params, ';')
+		if n < 0 {
+			n = len(params)
+		}
+		key, _, _ := strings.Cut(params[:n], "=")
+		if strings.EqualFold(strings.TrimSpace(key), name) {
+			start = len(v) - len(params)
+			return start, start + n, true
+		}
+		params = params[n:]
+	}
+	return 0, len(v), false
 }
 
 // URIParam returns a parameter of the URI inside a header value, such as

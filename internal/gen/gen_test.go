@@ -98,6 +98,24 @@ func TestGolden(t *testing.T) {
 	}
 }
 
+func TestHeaderParameters(t *testing.T) {
+	invite := basicCall[0]
+	invite.text = strings.Replace(invite.text, ";tag=alice-tag", ";tag=alice;foo=1", 1)
+	invite.text = strings.Replace(invite.text, ";branch=", ";Branch = ", 1)
+	got, err := Generate(readLadder(t, []packet{invite}), Options{SUT: []string{sut}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`From: "Alice" <sip:alice@{{local_ip}}>;tag={{tag}};foo=1`,
+		"Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};Branch = {{branch}};rport",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}
+
 // TestCancelAckHelpers checks when a CANCEL or an ACK is written with its
 // helper: with extra headers in the headers option, and as a template when
 // the helper would not build what the capture shows.

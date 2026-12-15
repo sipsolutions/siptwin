@@ -10,7 +10,7 @@ import (
 
 // rtpBefore returns the code to run before the UA sends step s: RTP
 // stops before a BYE or CANCEL the UA sends.
-func (g *generator) rtpBefore(s *step) []string {
+func rtpBefore(s *step) []string {
 	f := s.ua.flow
 	method := s.msg.SIP.Method()
 	if !f.rtpStarted || (method != "BYE" && method != "CANCEL") {
@@ -22,7 +22,7 @@ func (g *generator) rtpBefore(s *step) []string {
 
 // rtpAfter returns the code to run after step s: RTP starts when s
 // completes an offer/answer exchange, and stops when s ends the call.
-func (g *generator) rtpAfter(s *step) []string {
+func rtpAfter(s *step) []string {
 	f := s.ua.flow
 	m := s.msg.SIP
 	var code []string
@@ -30,8 +30,8 @@ func (g *generator) rtpAfter(s *step) []string {
 		if s.sent {
 			f.audio = audioOf(m) != nil
 		}
-		if target := g.offerAnswered(s); target != nil && f.audio {
-			code = append(code, g.rtpStart(s, target))
+		if target := offerAnswered(s); target != nil && f.audio {
+			code = append(code, rtpStart(s, target))
 		}
 	}
 	if f.rtpStarted && endsMedia(s) {
@@ -43,19 +43,19 @@ func (g *generator) rtpAfter(s *step) []string {
 
 // offerAnswered returns the step that holds the SUT's SDP when step s
 // completes an offer/answer exchange, or nil.
-func (g *generator) offerAnswered(s *step) *step {
+func offerAnswered(s *step) *step {
 	m := s.msg.SIP
 	switch {
 	case s.sent && !m.IsRequest(): // the UA answers an offer in the SUT's request
-		if req := g.answeredRequest(s); req != nil && req.msg.SIP.HasSDP() {
+		if req := answeredRequest(s); req != nil && req.msg.SIP.HasSDP() {
 			return req
 		}
 	case s.sent && m.Method() == "ACK": // the UA answers an offer in the SUT's 2xx
-		if resp := g.finalResponse(s); resp != nil && resp.msg.SIP.HasSDP() {
+		if resp := finalResponse(s); resp != nil && resp.msg.SIP.HasSDP() {
 			return resp
 		}
 	case !s.sent && !m.IsRequest(): // the SUT answers the UA's offer
-		if req := g.sentRequest(s); req != nil && req.msg.SIP.HasSDP() {
+		if req := sentRequest(s); req != nil && req.msg.SIP.HasSDP() {
 			return s
 		}
 	case !s.sent && m.Method() == "ACK": // the SUT answers, in its ACK, the offer of the UA's 2xx
@@ -66,7 +66,7 @@ func (g *generator) offerAnswered(s *step) *step {
 
 // rtpStart writes the rtp:start call, or a warning when the SUT's SDP has
 // no PCMU/PCMA audio stream.
-func (g *generator) rtpStart(s *step, target *step) string {
+func rtpStart(s *step, target *step) string {
 	media := audioOf(target.msg.SIP)
 	if media == nil || media.G711() == "" {
 		return fmt.Sprintf("-- warning: frame %d has no PCMU/PCMA audio stream, so RTP is not started", target.msg.Frame)
@@ -89,7 +89,7 @@ func endsMedia(s *step) bool {
 
 // answeredRequest returns the received request that the UA's response
 // s answers: same Call-ID, CSeq and top Via branch.
-func (g *generator) answeredRequest(s *step) *step {
+func answeredRequest(s *step) *step {
 	m := s.msg.SIP
 	for _, r := range s.ua.flow.received() {
 		req := r.msg.SIP
@@ -102,7 +102,7 @@ func (g *generator) answeredRequest(s *step) *step {
 
 // sentRequest returns the UA's request that the received response s
 // answers.
-func (g *generator) sentRequest(s *step) *step {
+func sentRequest(s *step) *step {
 	m := s.msg.SIP
 	for _, p := range slices.Backward(s.ua.flow.history) {
 		req := p.msg.SIP

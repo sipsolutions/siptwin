@@ -51,7 +51,7 @@ func (s *step) ref(expr string) string {
 
 // learnRequest records the values a new request of the UA makes up:
 // its Call-ID and its From tag.
-func (g *generator) learnRequest(s *step) {
+func learnRequest(s *step) {
 	f := s.ua.flow
 	m := s.msg.SIP
 	if m.ToTag() != "" || f.callID != "" {
@@ -66,7 +66,7 @@ func (g *generator) learnRequest(s *step) {
 }
 
 // learnResponse records the UA's To tag when it answers as a UAS.
-func (g *generator) learnResponse(s *step) {
+func learnResponse(s *step) {
 	f := s.ua.flow
 	if f.tag == "" && s.msg.SIP.StatusCode() != 100 {
 		f.tag = s.msg.SIP.ToTag()
@@ -77,23 +77,23 @@ func (g *generator) learnResponse(s *step) {
 // message that set the dialog up, unless the URI is the UA's own: the
 // ACK of a non-2xx response reuses the INVITE's Request-URI, even when the
 // SUT's Contact happens to be the same.
-func (g *generator) requestURI(s *step) string {
+func requestURI(s *step) string {
 	m := s.msg.SIP
 	uri := m.RequestURI()
-	if m.ToTag() != "" && !g.uaWroteURIFirst(s, uri) {
+	if m.ToTag() != "" && !uaWroteURIFirst(s, uri) {
 		for _, r := range s.ua.flow.received() {
 			if r.msg.SIP.ContactURI() == uri {
 				return r.ref(":contact_uri()")
 			}
 		}
 	}
-	return g.addresses(s, "request-uri", literal(uri))
+	return addresses(s, "request-uri", literal(uri))
 }
 
 // uaWroteURIFirst reports whether uri first appeared as the
 // Request-URI of one of the UA's requests, before any Contact the
 // UA received.
-func (g *generator) uaWroteURIFirst(s *step, uri string) bool {
+func uaWroteURIFirst(s *step, uri string) bool {
 	for _, p := range s.ua.flow.history {
 		m := p.msg.SIP
 		switch {
@@ -111,7 +111,7 @@ func (g *generator) uaWroteURIFirst(s *step, uri string) bool {
 //  2. values taken from a message the UA received, newest first;
 //  3. addresses of the UA and the SUT;
 //  4. anything else stays literal.
-func (g *generator) headerValue(s *step, h sip.Header) string {
+func headerValue(s *step, h sip.Header) string {
 	f := s.ua.flow
 	canon := sip.CanonicalName(h.Name)
 	switch canon {
@@ -120,22 +120,22 @@ func (g *generator) headerValue(s *step, h sip.Header) string {
 			return "{{call_id}}"
 		}
 	case "via":
-		return g.via(s, h.Value)
+		return via(s, h.Value)
 	case "from", "to":
-		if v, ok := g.ownTag(s, canon, h.Value); ok {
+		if v, ok := ownTag(s, canon, h.Value); ok {
 			return v
 		}
 	case "rack":
-		if v, ok := g.rack(s, h.Value); ok {
+		if v, ok := rack(s, h.Value); ok {
 			return v
 		}
 	}
-	if !constantHeaders[canon] && !g.uaWroteFirst(s, h.Name, h.Value) {
-		if v := g.findHeader(s, h.Value, sourceNames(canon, h.Name)...); v != "" {
+	if !constantHeaders[canon] && !uaWroteFirst(s, h.Name, h.Value) {
+		if v := findHeader(s, h.Value, sourceNames(canon, h.Name)...); v != "" {
 			return v
 		}
 	}
-	return g.addresses(s, canon, literal(h.Value))
+	return addresses(s, canon, literal(h.Value))
 }
 
 // uaWroteFirst reports whether this header value first appeared in a
@@ -143,7 +143,7 @@ func (g *generator) headerValue(s *step, h sip.Header) string {
 // CANCEL: the value is then the UA's own, even if the SUT echoed it
 // back since. A response only copies Via, From, To, Call-ID and CSeq from
 // its request, so those headers of the UA's responses do not count.
-func (g *generator) uaWroteFirst(s *step, name, value string) bool {
+func uaWroteFirst(s *step, name, value string) bool {
 	canon := sip.CanonicalName(name)
 	for _, p := range s.ua.flow.history {
 		m := p.msg.SIP
@@ -173,9 +173,9 @@ func sourceNames(canon, name string) []string {
 // via writes a Via. A new branch becomes {{branch}}; a branch used again,
 // as by CANCEL or by the ACK of a non-2xx response, refers to the request
 // that first used it.
-func (g *generator) via(s *step, value string) string {
+func via(s *step, value string) string {
 	f := s.ua.flow
-	text := g.addresses(s, "via", literal(value))
+	text := addresses(s, "via", literal(value))
 	branch, _ := sip.HeaderParam(value, "branch")
 	if branch == "" || s.msg.SIP.StatusCode() != 0 {
 		return text
@@ -191,7 +191,7 @@ func (g *generator) via(s *step, value string) string {
 
 // ownTag writes a From or To that carries the UA's own tag, such as
 // "{{bob_invite:header("To")}};tag={{tag}}" in a BYE sent by a UAS.
-func (g *generator) ownTag(s *step, canon, value string) (string, bool) {
+func ownTag(s *step, canon, value string) (string, bool) {
 	f := s.ua.flow
 	tag, ok := sip.HeaderParam(value, "tag")
 	if !ok || f.tag == "" || tag != f.tag {
@@ -199,17 +199,17 @@ func (g *generator) ownTag(s *step, canon, value string) (string, bool) {
 	}
 	base, found := strings.CutSuffix(value, ";tag="+tag)
 	if found {
-		if v := g.findHeader(s, base, "To", "From"); v != "" {
+		if v := findHeader(s, base, "To", "From"); v != "" {
 			return v + ";tag={{tag}}", true
 		}
 	}
-	text := g.addresses(s, canon, literal(value))
+	text := addresses(s, canon, literal(value))
 	return sip.WithHeaderParam(text, "tag", "{{tag}}"), true
 }
 
 // findHeader looks for a received header (one of names) whose first value
 // is value, newest message first.
-func (g *generator) findHeader(s *step, value string, names ...string) string {
+func findHeader(s *step, value string, names ...string) string {
 	for _, r := range s.ua.flow.received() {
 		for _, name := range names {
 			if r.msg.SIP.Get(name) == value {
@@ -222,7 +222,7 @@ func (g *generator) findHeader(s *step, value string, names ...string) string {
 
 // rack writes RAck ("RSeq CSeq method") from the reliable response it
 // acknowledges.
-func (g *generator) rack(s *step, value string) (string, bool) {
+func rack(s *step, value string) (string, bool) {
 	fields := strings.Fields(value)
 	if len(fields) != 3 {
 		return "", false
@@ -236,10 +236,10 @@ func (g *generator) rack(s *step, value string) (string, bool) {
 	return "", false
 }
 
-// routes writes the Route headers of a request: one {{m:route_set()}}
+// routeLines writes the Route headers of a request: one {{m:route_set()}}
 // line when they are the route set of a received message, else the
 // lines themselves.
-func (g *generator) routes(s *step) []string {
+func routeLines(s *step) []string {
 	m := s.msg.SIP
 	routes := m.Values("Route")
 	for _, r := range s.ua.flow.received() {
@@ -250,7 +250,7 @@ func (g *generator) routes(s *step) []string {
 	var lines []string
 	for _, h := range m.Headers {
 		if sip.CanonicalName(h.Name) == "route" {
-			lines = append(lines, h.Name+": "+g.addresses(s, "route", literal(h.Value)))
+			lines = append(lines, h.Name+": "+addresses(s, "route", literal(h.Value)))
 		}
 	}
 	return lines
@@ -259,7 +259,7 @@ func (g *generator) routes(s *step) []string {
 // addresses replaces the UA's and the SUT's addresses with built-ins:
 // ip:port first, then bare IPs. When the UA and the SUT share an IP
 // (a capture taken on one host), a bare IP is mapped by field.
-func (g *generator) addresses(s *step, field, text string) string {
+func addresses(s *step, field, text string) string {
 	local, remote := s.ua.addr, s.ua.remote
 	text = replaceToken(text, local.String(), "{{local_ip}}:{{local_port}}")
 	text = replaceToken(text, remote.String(), "{{remote_ip}}:{{remote_port}}")
@@ -313,7 +313,7 @@ func literal(s string) string {
 // becomes {{local_ip}} and the audio port becomes {{rtp_port}}, even when
 // the capture shows a separate media server. Other addresses become
 // built-ins as in headers.
-func (g *generator) sdpText(s *step) string {
+func sdpText(s *step) string {
 	var lines []string
 	for line := range strings.SplitSeq(strings.ReplaceAll(string(s.msg.SIP.Body), "\r\n", "\n"), "\n") {
 		if line == "" {
@@ -328,7 +328,7 @@ func (g *generator) sdpText(s *step) string {
 			fields[1] = "{{rtp_port}}"
 			line = strings.Join(fields, " ")
 		}
-		lines = append(lines, g.addresses(s, "sdp", line))
+		lines = append(lines, addresses(s, "sdp", line))
 	}
 	return strings.Join(lines, "\n") + "\n"
 }

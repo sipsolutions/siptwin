@@ -94,12 +94,12 @@ func (g *generator) generate() []stepCode {
 			if gap > minSleep {
 				c.before = append(c.before, fmt.Sprintf("sleep(%d)", gap.Milliseconds()))
 			}
-			c.before = append(c.before, g.rtpBefore(s)...)
-			c.call = g.sendCode(s)
+			c.before = append(c.before, rtpBefore(s)...)
+			c.call = sendCode(s)
 		} else {
-			c.call = g.expectCode(s, gap)
+			c.call = expectCode(s, gap)
 		}
-		c.after = g.rtpAfter(s)
+		c.after = rtpAfter(s)
 		s.ua.flow.history = append(s.ua.flow.history, s)
 	}
 	return codes
@@ -107,25 +107,25 @@ func (g *generator) generate() []stepCode {
 
 // sendCode writes a message the UA sends: a template for a request, a
 // reply() for a response.
-func (g *generator) sendCode(s *step) string {
+func sendCode(s *step) string {
 	m := s.msg.SIP
 	if m.IsRequest() {
-		g.learnRequest(s)
-		if code, ok := g.helperCode(s); ok {
+		learnRequest(s)
+		if code, ok := helperCode(s); ok {
 			return code
 		}
-		lines := []string{m.Method() + " " + g.requestURI(s) + " SIP/2.0"}
-		if code, ok := g.authorizeCode(s, lines); ok {
+		lines := []string{m.Method() + " " + requestURI(s) + " SIP/2.0"}
+		if code, ok := authorizeCode(s, lines); ok {
 			return code
 		}
-		return s.ua.name + ":send " + longString(g.messageText(s, lines, nil, true))
+		return s.ua.name + ":send " + longString(messageText(s, lines, nil, true))
 	}
-	g.learnResponse(s)
-	if req := g.answeredRequest(s); req != nil {
-		return g.replyCode(s, req)
+	learnResponse(s)
+	if req := answeredRequest(s); req != nil {
+		return replyCode(s, req)
 	}
 	// No request to answer in the capture: write the whole response.
-	return s.ua.name + ":send " + longString(g.messageText(s, []string{literal(m.StartLine)}, nil, true))
+	return s.ua.name + ":send " + longString(messageText(s, []string{literal(m.StartLine)}, nil, true))
 }
 
 // replyMakes lists the headers reply() can supply itself.
@@ -135,7 +135,7 @@ var replyMakes = map[string]bool{
 }
 
 // replyCode writes reply(req, code, {reason, headers, remove, sdp, body}).
-func (g *generator) replyCode(s *step, req *step) string {
+func replyCode(s *step, req *step) string {
 	m := s.msg.SIP
 	code := m.StatusCode()
 	var opts []string
@@ -150,7 +150,7 @@ func (g *generator) replyCode(s *step, req *step) string {
 	captured := m.Values("Record-Route")
 	skip := maps.Clone(replyMakes)
 	skip["record-route"] = slices.Equal(captured, copied)
-	if headers := g.messageText(s, nil, skip, false); headers != "" {
+	if headers := messageText(s, nil, skip, false); headers != "" {
 		opts = append(opts, "headers = "+longString(headers))
 	}
 	if len(copied) > 0 && len(captured) == 0 {
@@ -158,7 +158,7 @@ func (g *generator) replyCode(s *step, req *step) string {
 	}
 	switch {
 	case m.HasSDP():
-		opts = append(opts, "sdp = "+longString(g.sdpText(s)))
+		opts = append(opts, "sdp = "+longString(sdpText(s)))
 	case len(m.Body) > 0:
 		opts = append(opts, "body = "+luaQuote(literal(string(m.Body))))
 		opts = append(opts, "content_type = "+luaQuote(m.Get("Content-Type")))
@@ -177,9 +177,9 @@ func (g *generator) replyCode(s *step, req *step) string {
 // Other headers go in the headers option, and an ACK's SDP in the sdp
 // option. ok is false otherwise: the message is then written as a
 // template, so an unusual CANCEL or ACK is still replayed as captured.
-func (g *generator) helperCode(s *step) (code string, ok bool) {
+func helperCode(s *step) (code string, ok bool) {
 	m := s.msg.SIP
-	invite := g.sentInvite(s)
+	invite := sentInvite(s)
 	if invite == nil {
 		return "", false
 	}
@@ -192,7 +192,7 @@ func (g *generator) helperCode(s *step) (code string, ok bool) {
 		}
 		built = sip.NewCancel(invite.msg.SIP)
 	case "ACK":
-		resp := g.finalResponse(s)
+		resp := finalResponse(s)
 		if resp == nil || (len(m.Body) > 0 && !m.HasSDP()) {
 			return "", false
 		}
@@ -220,11 +220,11 @@ func (g *generator) helperCode(s *step) (code string, ok bool) {
 	if m.HasSDP() {
 		makes["content-type"] = true // the sdp option sets it
 	}
-	if headers := g.messageText(s, nil, makes, false); headers != "" {
+	if headers := messageText(s, nil, makes, false); headers != "" {
 		opts = append(opts, "headers = "+longString(headers))
 	}
 	if m.HasSDP() {
-		opts = append(opts, "sdp = "+longString(g.sdpText(s)))
+		opts = append(opts, "sdp = "+longString(sdpText(s)))
 	}
 	call := fmt.Sprintf("%s:%s(%s", s.ua.name, strings.ToLower(m.Method()), strings.Join(args, ", "))
 	if len(opts) == 0 {
@@ -239,7 +239,7 @@ func (g *generator) helperCode(s *step) (code string, ok bool) {
 // request has no credentials, is an ACK or a CANCEL (never challenged), or
 // when no received challenge has the credentials' realm: the credentials
 // are then written as captured.
-func (g *generator) authorizeCode(s *step, start []string) (code string, ok bool) {
+func authorizeCode(s *step, start []string) (code string, ok bool) {
 	m := s.msg.SIP
 	if m.Method() == "ACK" || m.Method() == "CANCEL" {
 		return "", false
@@ -252,20 +252,20 @@ func (g *generator) authorizeCode(s *step, start []string) (code string, ok bool
 		return "", false
 	}
 	_, creds := sip.DigestParams(m.Get(header))
-	challenge := g.challenge(s, status, challengeHeader, creds["realm"])
+	challenge := findChallenge(s, status, challengeHeader, creds["realm"])
 	if challenge == nil {
 		return "", false
 	}
 	s.used, challenge.used, s.ua.flow.authorizes = true, true, true
-	text := g.messageText(s, start, map[string]bool{sip.CanonicalName(header): true}, true)
+	text := messageText(s, start, map[string]bool{sip.CanonicalName(header): true}, true)
 	a := s.ua.name
 	return fmt.Sprintf("%s:render %s\n%s:authorize(%s, %s, vars.password)\n%s:send(%s)",
 		a, longString(text), s.name, challenge.name, luaQuote(creds["username"]), a, s.name), true
 }
 
-// challenge returns the newest response with this status (401 or 407)
+// findChallenge returns the newest response with this status (401 or 407)
 // the UA received whose challenge header has this realm, or nil.
-func (g *generator) challenge(s *step, status int, header, realm string) *step {
+func findChallenge(s *step, status int, header, realm string) *step {
 	for _, r := range s.ua.flow.received() {
 		if r.msg.SIP.StatusCode() != status {
 			continue
@@ -281,7 +281,7 @@ func (g *generator) challenge(s *step, status int, header, realm string) *step {
 
 // sentInvite returns the UA's INVITE that the CANCEL or ACK of step s
 // refers to: the same Call-ID and CSeq number.
-func (g *generator) sentInvite(s *step) *step {
+func sentInvite(s *step) *step {
 	n, _ := s.msg.SIP.CSeq()
 	for _, p := range slices.Backward(s.ua.flow.history) {
 		m := p.msg.SIP
@@ -294,7 +294,7 @@ func (g *generator) sentInvite(s *step) *step {
 
 // finalResponse returns the last final response the UA received to the
 // INVITE that the ACK of step s acknowledges.
-func (g *generator) finalResponse(s *step) *step {
+func finalResponse(s *step) *step {
 	n, _ := s.msg.SIP.CSeq()
 	for _, r := range s.ua.flow.received() {
 		m := r.msg.SIP
@@ -308,7 +308,7 @@ func (g *generator) finalResponse(s *step) *step {
 // messageText writes the lines after start (the start line, if any): every
 // header except Content-Length and the skipped ones, then the body when
 // withBody is true. It returns "" when there is nothing to write.
-func (g *generator) messageText(s *step, start []string, skip map[string]bool, withBody bool) string {
+func messageText(s *step, start []string, skip map[string]bool, withBody bool) string {
 	m := s.msg.SIP
 	lines := start
 	routesDone := false
@@ -318,11 +318,11 @@ func (g *generator) messageText(s *step, start []string, skip map[string]bool, w
 		case canon == "content-length" || skip[canon]:
 		case canon == "route":
 			if !routesDone {
-				lines = append(lines, g.routes(s)...)
+				lines = append(lines, routeLines(s)...)
 				routesDone = true
 			}
 		default:
-			lines = append(lines, h.Name+": "+g.headerValue(s, h))
+			lines = append(lines, h.Name+": "+headerValue(s, h))
 		}
 	}
 	if len(lines) == 0 {
@@ -333,7 +333,7 @@ func (g *generator) messageText(s *step, start []string, skip map[string]bool, w
 		return text
 	}
 	if m.HasSDP() {
-		return text + "\n" + g.sdpText(s)
+		return text + "\n" + sdpText(s)
 	}
 	// Other bodies keep their exact bytes: a quoted Lua string, with no
 	// line break after it.
@@ -341,7 +341,7 @@ func (g *generator) messageText(s *step, start []string, skip map[string]bool, w
 }
 
 // expectCode writes expect("METHOD") or expect { status, method = ... }.
-func (g *generator) expectCode(s *step, gap time.Duration) string {
+func expectCode(s *step, gap time.Duration) string {
 	m := s.msg.SIP
 	var spec []string
 	if m.IsRequest() {

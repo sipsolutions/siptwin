@@ -73,6 +73,25 @@ func TestExamples(t *testing.T) {
 	}
 }
 
+// TestBranchExample runs examples/branch.lua with the answers that
+// TestExamples leaves out.
+func TestBranchExample(t *testing.T) {
+	for answer, want := range map[string]string{
+		"early": "183 Session Progress (INVITE)",
+		"busy":  "bob is busy",
+	} {
+		t.Run(answer, func(t *testing.T) {
+			t.Parallel()
+			var log bytes.Buffer
+			res := New(Options{Vars: map[string]string{"answer": answer}, Log: &log}).Run(t.Context(), "../../examples/branch.lua")
+			wantStatus(t, res, log.String(), Pass)
+			if !strings.Contains(log.String(), want) {
+				t.Errorf("log has no %q:\n%s", want, log.String())
+			}
+		})
+	}
+}
+
 func TestTemplateFormatting(t *testing.T) {
 	res, log := runLua(t, setup+`
 empty = ""
@@ -431,6 +450,35 @@ log("not reached")
 	}
 }
 
+func TestExpectAlternatives(t *testing.T) {
+	res, log := runLua(t, setup+`
+alice:send [[
+MESSAGE sip:bob@{{remote_ip}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: {{call_id}}
+CSeq: 1 MESSAGE
+]]
+local m = bob:expect { "BYE", "MESSAGE" }
+bob:reply(m, 202)
+local r = alice:expect { "BYE", 200, 202, method = "MESSAGE" }
+check(r.status == 202, "got " .. r.status)
+`)
+	wantStatus(t, res, log, Pass)
+
+	for code, want := range map[string]string{
+		`bob:expect {}`:            "expect a method",
+		`bob:expect { 200, true }`: "expect a method",
+	} {
+		res, log := runLua(t, setup+code)
+		wantStatus(t, res, log, Error)
+		if !strings.Contains(res.Err, want) {
+			t.Errorf("%s: error %q, want %q", code, res.Err, want)
+		}
+	}
+}
+
 // TestEarlierCallIDsAreStray runs two files with one Runner. A request of
 // the first file's call that reaches the second file, as a late
 // retransmission from the SUT would, is stray there.
@@ -537,7 +585,7 @@ bob:register { user = "1001", domain = "lab.example" }
 		{"forbidden", registrar + `registrar:reply(registrar:expect("REGISTER"), 403)
 `, `local bob = ua { name = "bob", remote = vars.reg }
 bob:register { user = "1001" }
-`, Fail, "register: expect 200 (REGISTER): unexpected 403 Forbidden (REGISTER)"},
+`, Fail, "register: expect 200 or 401 or 407 (REGISTER): unexpected 403 Forbidden (REGISTER)"},
 		{"no password", registrar + `local first = registrar:expect("REGISTER")
 ` + challenge, `local bob = ua { name = "bob", remote = vars.reg }
 bob:register { user = "1001" }

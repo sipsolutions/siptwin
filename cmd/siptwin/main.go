@@ -1,9 +1,3 @@
-// Command siptwin runs SIP test scenarios written in Lua, and generates
-// scenarios from captures.
-//
-//	siptwin run [flags] file.lua...
-//	siptwin gen [flags] capture.pcap
-//	siptwin -v
 package main
 
 import (

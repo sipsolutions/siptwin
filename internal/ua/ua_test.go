@@ -100,19 +100,19 @@ func TestCall(t *testing.T) {
 	alice, bob := pair(t, &log)
 
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
-	inv := expect(t, bob, Spec{Method: "INVITE"})
+	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
 	reply(t, bob, inv, 180)
 	reply(t, bob, inv, 200)
-	ok := expect(t, alice, Spec{Status: 200, Method: "INVITE", Skip: []string{"180"}})
+	ok := expect(t, alice, Spec{Want: []string{"200"}, Method: "INVITE", Skip: []string{"180"}})
 	if ok.ToTag() != bob.Tag() {
 		t.Errorf("To tag %q, want bob's tag %q", ok.ToTag(), bob.Tag())
 	}
 	send(t, alice, request(t, alice, "ACK", 1, ";tag="+ok.ToTag()))
-	expect(t, bob, Spec{Method: "ACK"})
+	expect(t, bob, Spec{Want: []string{"ACK"}})
 	send(t, alice, request(t, alice, "BYE", 2, ";tag="+ok.ToTag()))
-	bye := expect(t, bob, Spec{Method: "BYE"})
+	bye := expect(t, bob, Spec{Want: []string{"BYE"}})
 	reply(t, bob, bye, 200)
-	expect(t, alice, Spec{Status: 200, Method: "BYE"})
+	expect(t, alice, Spec{Want: []string{"200"}, Method: "BYE"})
 
 	if got := log.count(Skipped); got != 1 {
 		t.Errorf("%d skipped events, want 1 (the 180)", got)
@@ -124,16 +124,40 @@ func TestUnexpectedAndTimeout(t *testing.T) {
 	alice, bob := pair(t, &log)
 
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
-	r, err := bob.Expect(t.Context(), Spec{Method: "BYE", Timeout: time.Second})
+	r, err := bob.Expect(t.Context(), Spec{Want: []string{"BYE"}, Timeout: time.Second})
 	if err == nil || !strings.Contains(err.Error(), "unexpected INVITE") {
 		t.Errorf("want an unexpected-message error, got %v", err)
 	}
 	if r.Msg == nil || r.Msg.Method() != "INVITE" {
 		t.Errorf("Expect must return the unexpected message with its error, got %v", r.Msg)
 	}
-	_, err = bob.Expect(t.Context(), Spec{Method: "BYE", Timeout: 50 * time.Millisecond})
+	_, err = bob.Expect(t.Context(), Spec{Want: []string{"BYE"}, Timeout: 50 * time.Millisecond})
 	if err == nil || err.Error() != "expect BYE: timeout after 50 ms" {
 		t.Errorf("want a timeout error, got %v", err)
+	}
+}
+
+func TestAlternatives(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
+	reply(t, bob, inv, 183)
+	reply(t, bob, inv, 486)
+	spec := Spec{Want: []string{"200", "183", "486"}, Method: "INVITE"}
+	for _, want := range []int{183, 486} {
+		if got := expect(t, alice, spec).StatusCode(); got != want {
+			t.Errorf("got %d, want %d: the first message that matches any alternative", got, want)
+		}
+	}
+
+	send(t, alice, request(t, alice, "BYE", 2, ";tag="+bob.Tag()))
+	bye := expect(t, bob, Spec{Want: []string{"BYE", "200"}, Method: "INVITE"})
+	reply(t, bob, bye, 200)
+	_, err := alice.Expect(t.Context(), Spec{Want: []string{"BYE", "200"}, Method: "INVITE", Timeout: time.Second})
+	if err == nil || err.Error() != "expect BYE or 200 (INVITE): unexpected 200 OK (BYE)" {
+		t.Errorf("want an unexpected-message error, got %v", err)
 	}
 }
 
@@ -186,8 +210,8 @@ func TestStrayAndRetransmission(t *testing.T) {
 	inv := request(t, alice, "INVITE", 1, "")
 	send(t, alice, inv)
 	send(t, alice, inv)
-	expect(t, bob, Spec{Method: "INVITE"})
-	if _, err := bob.Expect(t.Context(), Spec{Method: "INVITE", Timeout: 100 * time.Millisecond}); err == nil {
+	expect(t, bob, Spec{Want: []string{"INVITE"}})
+	if _, err := bob.Expect(t.Context(), Spec{Want: []string{"INVITE"}, Timeout: 100 * time.Millisecond}); err == nil {
 		t.Error("the retransmitted INVITE must not reach Expect")
 	}
 	if log.count(Stray) != 1 || log.count(Retransmission) != 1 {
@@ -206,8 +230,8 @@ func TestLateCancelIsStray(t *testing.T) {
 	// This test's own CANCEL, after its INVITE, is part of the test.
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	send(t, alice, request(t, alice, "CANCEL", 1, ""))
-	expect(t, bob, Spec{Method: "INVITE"})
-	expect(t, bob, Spec{Method: "CANCEL"})
+	expect(t, bob, Spec{Want: []string{"INVITE"}})
+	expect(t, bob, Spec{Want: []string{"CANCEL"}})
 	if log.count(Stray) != 1 {
 		t.Errorf("stray %d, want 1 (the late CANCEL)", log.count(Stray))
 	}
@@ -229,7 +253,7 @@ func TestOldCallIDsAreStray(t *testing.T) {
 	inv := request(t, alice, "INVITE", 1, "")
 	inv.Set("Call-ID", "old")
 	send(t, alice, inv)
-	if _, err := bob.Expect(t.Context(), Spec{Method: "INVITE", Timeout: 100 * time.Millisecond}); err == nil {
+	if _, err := bob.Expect(t.Context(), Spec{Want: []string{"INVITE"}, Timeout: 100 * time.Millisecond}); err == nil {
 		t.Error("an INVITE from an earlier test file must be stray")
 	}
 }
@@ -238,7 +262,7 @@ func TestAutoOptions(t *testing.T) {
 	var log events
 	alice, _ := pair(t, &log)
 	send(t, alice, request(t, alice, "OPTIONS", 1, ""))
-	expect(t, alice, Spec{Status: 200, Method: "OPTIONS"})
+	expect(t, alice, Spec{Want: []string{"200"}, Method: "OPTIONS"})
 	if log.count(AutoAnswered) != 1 {
 		t.Error("bob must answer OPTIONS by himself")
 	}
@@ -248,13 +272,13 @@ func TestSkipping100relFails(t *testing.T) {
 	var log events
 	alice, bob := pair(t, &log)
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
-	inv := expect(t, bob, Spec{Method: "INVITE"})
+	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
 	resp := sip.NewResponse(inv, 183, "", bob.Tag())
 	resp.Set("Require", "100rel")
 	resp.Set("RSeq", "1")
 	resp.Set("Content-Length", "0")
 	send(t, bob, resp)
-	_, err := alice.Expect(t.Context(), Spec{Status: 200, Skip: []string{"183"}, Timeout: time.Second})
+	_, err := alice.Expect(t.Context(), Spec{Want: []string{"200"}, Skip: []string{"183"}, Timeout: time.Second})
 	if err == nil || !strings.Contains(err.Error(), "100rel") {
 		t.Errorf("want a 100rel error, got %v", err)
 	}

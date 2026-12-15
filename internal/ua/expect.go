@@ -5,46 +5,52 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"siptwin/internal/sip"
 )
 
-// Spec says which message a test waits for.
+// Spec says which messages a test waits for.
 type Spec struct {
-	Method  string        // a request method; for a response, the CSeq method it answers ("" for any)
-	Status  int           // a response status, or 0 to wait for a request
+	Want    []string      // statuses ("200") or methods ("BYE") to wait for, any of them
+	Method  string        // the CSeq method a response must answer ("" for any)
 	Skip    []string      // statuses ("180") or methods ("OPTIONS") to let through while waiting
 	Timeout time.Duration // how long to wait
 }
 
+// String returns the alternatives in the script's order, such as
+// "200 or 486 (INVITE)".
 func (s Spec) String() string {
-	switch {
-	case s.Status == 0:
-		return s.Method
-	case s.Method == "":
-		return strconv.Itoa(s.Status)
-	default:
-		return fmt.Sprintf("%d (%s)", s.Status, s.Method)
+	text := strings.Join(s.Want, " or ")
+	if s.Method != "" {
+		text += " (" + s.Method + ")"
 	}
+	return text
 }
 
 func (s Spec) matches(m *sip.Message) bool {
-	if s.Status == 0 {
-		return m.IsRequest() && m.Method() == s.Method
+	if !slices.Contains(s.Want, key(m)) {
+		return false
 	}
 	_, method := m.CSeq()
-	return m.StatusCode() == s.Status && (s.Method == "" || method == s.Method)
+	return m.IsRequest() || s.Method == "" || method == s.Method
 }
 
 func (s Spec) skips(m *sip.Message) bool {
-	if m.IsRequest() {
-		return slices.Contains(s.Skip, m.Method())
-	}
-	return slices.Contains(s.Skip, strconv.Itoa(m.StatusCode()))
+	return slices.Contains(s.Skip, key(m))
 }
 
-// Expect waits for the message spec describes and returns it.
+// key is how Want and Skip name a message: its method for a request, its
+// status for a response.
+func key(m *sip.Message) string {
+	if m.IsRequest() {
+		return m.Method()
+	}
+	return strconv.Itoa(m.StatusCode())
+}
+
+// Expect waits for one of the messages spec describes and returns it.
 //
 // Messages that don't belong to the test (stray) are logged and ignored.
 // Messages listed in spec.Skip are logged and let through. Anything else

@@ -95,7 +95,7 @@ alice:ack(invite, ok)
 bob:expect("ACK")
 ```
 
-[examples/](examples) has complete calls that run on 127.0.0.1: a basic call with RTP echo, CANCEL, a 302 redirect, a late offer, hold, header and SDP injection, and REGISTER.
+[examples/](examples) has complete calls that run on 127.0.0.1: a basic call with RTP echo, CANCEL, a 302 redirect, a late offer, hold, header and SDP injection, branching on the answer, and REGISTER.
 
 
 ### Templates
@@ -118,7 +118,7 @@ A request goes to the UA's `remote`. A response goes back to the address its req
 
 ### Checks
 
-`expect` waits for one message, and any other message fails the test. Late messages that are not part of the test, such as those of an earlier file, are logged as stray and ignored.
+`expect` waits for one of the messages you list, and any other message fails the test. Late messages that are not part of the test, such as those of an earlier file, are logged as stray and ignored.
 
 `check(cond, msg)` and the `check_` helpers record a failure and go on; `fail(msg)` stops the file. The `check_` helpers show the value they found:
 
@@ -126,6 +126,21 @@ A request goes to the UA's `remote`. A response goes back to the address its req
 local inv = bob:expect("INVITE")
 check_header(inv, "Reason", "cause=16")
 -- FAIL  t  t.lua:2: INVITE sip:bob@10.0.0.3: Reason "Q.850;cause=17" does not contain "cause=16"
+```
+
+
+### Branch on the answer
+
+List the messages that may come: `expect` returns the first one that does, and the script follows its status. [examples/branch.lua](examples/branch.lua) handles ringing, early media and busy:
+
+```lua
+local resp
+repeat
+  resp = alice:expect { 180, 183, 200, 486, method = "INVITE", skip = { 100 } }
+  if resp.status == 183 then
+    alice.rtp:start { to = resp.sdp }
+  end
+until resp.status >= 200
 ```
 
 
@@ -174,6 +189,7 @@ The `headers` option is a table `{Name = value}`, or text with one header per li
 |---|---|
 | `a:expect("BYE")`, `a:expect(200)` | Waits for this request or response, and returns it. |
 | `a:expect{ 200, method = "INVITE", skip = {100, 180}, timeout = 10000 }` | The same, with options: the method the response answers, the messages to let through, and the timeout (5000 by default). |
+| `a:expect{ 200, 486, "BYE", method = "INVITE" }` | Waits for any of the messages listed, and returns the first that comes. `method` applies to the responses. |
 | `a:expect_none(ms)` | Fails if a message arrives within `ms`. |
 
 

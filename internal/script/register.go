@@ -40,7 +40,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 	if v, ok := opts.RawGetString("expires").(lua.LNumber); ok {
 		expires = int(v)
 	}
-	spec := ua.Spec{Method: "REGISTER", Status: 200, Skip: []string{"100"}, Timeout: 5 * time.Second}
+	spec := ua.Spec{Want: []string{"200", "401", "407"}, Method: "REGISTER", Skip: []string{"100"}, Timeout: 5 * time.Second}
 	if ms, ok := opts.RawGetString("timeout").(lua.LNumber); ok {
 		spec.Timeout = time.Duration(float64(ms) * float64(time.Millisecond))
 	}
@@ -66,33 +66,28 @@ func (e *Env) uaRegister(L *lua.LState) int {
 		}
 	}
 
+	expect := func() ua.Incoming {
+		in, err := a.sip.Expect(e.ctx, spec)
+		if err != nil {
+			if e.ctx.Err() != nil {
+				interrupted(L)
+			}
+			e.failNow(L, "register: "+err.Error())
+		}
+		return in
+	}
+
 	send(nil)
-	in, err := a.sip.Expect(e.ctx, spec)
-	if err != nil && isChallenge(in.Msg) {
+	in := expect()
+	if in.Msg.StatusCode() != 200 {
 		send(in.Msg)
-		in, err = a.sip.Expect(e.ctx, spec)
-		if err != nil && isChallenge(in.Msg) {
+		in = expect()
+		if in.Msg.StatusCode() != 200 {
 			e.failNow(L, fmt.Sprintf("register: %s refused the credentials of %s", in.Msg.Summary(), user))
 		}
 	}
-	if err != nil {
-		if e.ctx.Err() != nil {
-			interrupted(L)
-		}
-		e.failNow(L, "register: "+err.Error())
-	}
 	L.Push(newMessage(L, in.Msg, in.Src))
 	return 1
-}
-
-// isChallenge reports whether m is a 401 or 407 to a REGISTER. m is nil
-// when Expect failed without a message.
-func isChallenge(m *sip.Message) bool {
-	if m == nil {
-		return false
-	}
-	_, method := m.CSeq()
-	return method == "REGISTER" && (m.StatusCode() == 401 || m.StatusCode() == 407)
 }
 
 // registerRequest builds the UA's next REGISTER for user@domain, with

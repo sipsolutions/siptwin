@@ -383,30 +383,33 @@ func (e *Env) uaExpectNone(L *lua.LState) int {
 	return 0
 }
 
-// parseSpec reads "INVITE", 200 or {200, method=, skip=, timeout=}.
+const specUsage = `expect a method ("INVITE"), a status (200) or a table ({200, 486, method = "INVITE"})`
+
+// parseSpec reads "INVITE", 200 or {200, 486, method=, skip=, timeout=}.
 func parseSpec(L *lua.LState, n int) ua.Spec {
 	spec := ua.Spec{Timeout: 5 * time.Second}
-	v := L.Get(n)
-	if t, ok := v.(*lua.LTable); ok {
-		v = t.RawGetInt(1)
-		spec.Method = lua.LVAsString(t.RawGetString("method"))
-		if ms, ok := t.RawGetString("timeout").(lua.LNumber); ok {
-			spec.Timeout = time.Duration(float64(ms) * float64(time.Millisecond))
-		}
-		if skip, ok := t.RawGetString("skip").(*lua.LTable); ok {
-			skip.ForEach(func(_, s lua.LValue) { spec.Skip = append(spec.Skip, s.String()) })
+	t, ok := L.Get(n).(*lua.LTable)
+	if !ok {
+		t = L.NewTable()
+		t.Append(L.Get(n))
+	}
+	spec.Method = lua.LVAsString(t.RawGetString("method"))
+	if ms, ok := t.RawGetString("timeout").(lua.LNumber); ok {
+		spec.Timeout = time.Duration(float64(ms) * float64(time.Millisecond))
+	}
+	if skip, ok := t.RawGetString("skip").(*lua.LTable); ok {
+		skip.ForEach(func(_, s lua.LValue) { spec.Skip = append(spec.Skip, s.String()) })
+	}
+	for i := 1; i <= t.Len(); i++ {
+		switch v := t.RawGetInt(i).(type) {
+		case lua.LNumber, lua.LString:
+			spec.Want = append(spec.Want, v.String())
+		default:
+			L.ArgError(n, specUsage)
 		}
 	}
-	switch v := v.(type) {
-	case lua.LNumber:
-		spec.Status = int(v)
-	case lua.LString:
-		if spec.Method != "" {
-			L.ArgError(n, "method= only applies to responses")
-		}
-		spec.Method = string(v)
-	default:
-		L.ArgError(n, `expect a method ("INVITE"), a status (200) or a table ({200, method = "INVITE"})`)
+	if len(spec.Want) == 0 {
+		L.ArgError(n, specUsage)
 	}
 	return spec
 }

@@ -57,10 +57,10 @@ func legLadder(msgs []Message, test, sut string) []string {
 
 // playBothSides generates two scenarios from one capture: the test of the
 // SUT, and the SUT's own twin. It runs them against each other on
-// localhost and checks that the run's ladder is the capture's, leg by leg.
+// localhost, checks the ladder leg by leg and returns the replayed messages.
 // legs are listed in order of first appearance, so leg i is played by
 // uaNames[i] on both sides.
-func playBothSides(t *testing.T, ladder []packet, legs []leg) {
+func playBothSides(t *testing.T, ladder []packet, legs []leg) []Message {
 	t.Helper()
 	original := readLadder(t, ladder)
 
@@ -127,13 +127,15 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	captured, replayed := Extract(original), Extract(ran)
 	for i, l := range legs {
-		want := legLadder(Extract(original), l.test, l.sut)
-		got := legLadder(Extract(ran), runAddr[l.test], runAddr[l.sut])
+		want := legLadder(captured, l.test, l.sut)
+		got := legLadder(replayed, runAddr[l.test], runAddr[l.sut])
 		if len(want) == 0 || !slices.Equal(got, want) {
 			t.Errorf("leg %d: the run differs from the capture:\n got %q\nwant %q", i+1, got, want)
 		}
 	}
+	return replayed
 }
 
 func TestRoundTrip(t *testing.T) {
@@ -141,6 +143,34 @@ func TestRoundTrip(t *testing.T) {
 		t.Skip("plays a 2-second call")
 	}
 	playBothSides(t, basicCall, []leg{{test: alice, sut: sut}})
+}
+
+func TestRoundTripRecordRoute(t *testing.T) {
+	if testing.Short() {
+		t.Skip("plays a 1-second call")
+	}
+	// The 180 omits the INVITE's routes and the 487 echoes them.
+	// Both differ from the default behavior of reply().
+	ladder := slices.Clone(cancel)
+	const routes = "Record-Route: <sip:first;lr>\nRecord-Route: <sip:second;lr>\n"
+	for i, p := range ladder {
+		if strings.HasPrefix(p.text, "INVITE ") || strings.HasPrefix(p.text, "SIP/2.0 487 ") {
+			ladder[i].text = strings.Replace(p.text, "From:", routes+"From:", 1)
+		}
+	}
+	for _, m := range playBothSides(t, ladder, []leg{{test: alice, sut: sut}}) {
+		switch m.SIP.StatusCode() {
+		case 180:
+			if got := m.SIP.Values("Record-Route"); len(got) != 0 {
+				t.Errorf("180 has unexpected Record-Route %v", got)
+			}
+		case 487:
+			want := []string{"<sip:first;lr>", "<sip:second;lr>"}
+			if got := m.SIP.Values("Record-Route"); !slices.Equal(got, want) {
+				t.Errorf("487 Record-Route = %v, want %v", got, want)
+			}
+		}
+	}
 }
 
 // TestRoundTripAuth plays a call that the SUT challenges with a 407: the

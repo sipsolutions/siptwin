@@ -128,25 +128,13 @@ func (g *generator) sendCode(s *step) string {
 	return s.ua.name + ":send " + longString(g.messageText(s, []string{literal(m.StartLine)}, nil, true))
 }
 
-// replyMakes are the headers reply() writes itself.
+// replyMakes lists the headers reply() can supply itself.
 var replyMakes = map[string]bool{
 	"via": true, "from": true, "to": true, "call-id": true, "cseq": true,
 	"record-route": true, "content-length": true, "content-type": true,
 }
 
-// replyKeeps returns the headers a reply() must not write itself. reply()
-// copies Record-Route from the request; when the UA is a proxy, its
-// responses carry its own Record-Route, which must then be written.
-func replyKeeps(resp, req *sip.Message) map[string]bool {
-	if slices.Equal(resp.Values("Record-Route"), req.Values("Record-Route")) {
-		return replyMakes
-	}
-	keeps := maps.Clone(replyMakes)
-	delete(keeps, "record-route")
-	return keeps
-}
-
-// replyCode writes reply(req, code, {reason, headers, sdp, body}).
+// replyCode writes reply(req, code, {reason, headers, remove, sdp, body}).
 func (g *generator) replyCode(s *step, req *step) string {
 	m := s.msg.SIP
 	code := m.StatusCode()
@@ -154,8 +142,19 @@ func (g *generator) replyCode(s *step, req *step) string {
 	if m.Reason() != sip.ReasonPhrase(code) {
 		opts = append(opts, "reason = "+luaQuote(m.Reason()))
 	}
-	if headers := g.messageText(s, nil, replyKeeps(m, req.msg.SIP), false); headers != "" {
+
+	// reply() copies Record-Route only for dialog-forming responses.
+	// Override the copied routes when the capture changes or omits them.
+	built := sip.NewResponse(req.msg.SIP, code, "", "")
+	copied := built.Values("Record-Route")
+	captured := m.Values("Record-Route")
+	skip := maps.Clone(replyMakes)
+	skip["record-route"] = slices.Equal(captured, copied)
+	if headers := g.messageText(s, nil, skip, false); headers != "" {
 		opts = append(opts, "headers = "+longString(headers))
+	}
+	if len(copied) > 0 && len(captured) == 0 {
+		opts = append(opts, `remove = { "Record-Route" }`)
 	}
 	switch {
 	case m.HasSDP():

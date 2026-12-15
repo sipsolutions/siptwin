@@ -51,7 +51,7 @@ func (e *Env) openUA(L *lua.LState) {
 		return 1
 	}))
 
-	rtpMethods := map[string]lua.LGFunction{"start": e.rtpStart, "stop": rtpStop, "stats": rtpStats}
+	rtpMethods := map[string]lua.LGFunction{"start": e.rtpStart, "stop": rtpStop, "stats": rtpStats, "dtmf": e.rtpDTMF}
 	rtpMT := L.NewTypeMetatable("rtp")
 	rtpMT.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
 		checkRTP(L, 1)
@@ -458,6 +458,10 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	default:
 		L.RaiseError("rtp:start: the SDP offers neither PCMU (0) nor PCMA (8)")
 	}
+	var eventPT uint8
+	if n, err := strconv.ParseUint(media.TelephoneEvent(), 10, 7); err == nil {
+		eventPT = uint8(n)
+	}
 	mode := rtp.Mode(lua.LVAsString(opts.RawGetString("send")))
 	switch mode {
 	case "":
@@ -466,7 +470,32 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	default:
 		L.ArgError(2, `send must be "silence", "tone" or "echo"`)
 	}
-	session.Start(dst, pt, mode)
+	session.Start(dst, pt, eventPT, mode)
+	return 0
+}
+
+// a.rtp:dtmf(digits [, { duration = 100, pause = 100 }]) sends the digits
+// as RFC 4733 telephone-events, and returns once the last is sent.
+func (e *Env) rtpDTMF(L *lua.LState) int {
+	session := checkRTP(L, 1)
+	digits := L.CheckString(2)
+	opts := L.OptTable(3, L.NewTable())
+	duration, pause := 100*time.Millisecond, 100*time.Millisecond
+	if ms, ok := opts.RawGetString("duration").(lua.LNumber); ok {
+		duration = time.Duration(float64(ms) * float64(time.Millisecond))
+	}
+	if ms, ok := opts.RawGetString("pause").(lua.LNumber); ok {
+		pause = time.Duration(float64(ms) * float64(time.Millisecond))
+	}
+	done, err := session.DTMF(digits, duration, pause)
+	if err != nil {
+		L.RaiseError("rtp:dtmf: %v", err)
+	}
+	select {
+	case <-done:
+	case <-e.ctx.Done():
+		interrupted(L)
+	}
 	return 0
 }
 

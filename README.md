@@ -215,11 +215,12 @@ The `headers` option is a table `{Name = value}`, or text with one header per li
 | Call | What it does |
 |---|---|
 | `sdp.parse(text)` | Reads an SDP. |
-| `sdp.answer(offer, {ip, port})` | Answers an offer with PCMU or PCMA (and telephone-event), and declines the other streams. |
+| `sdp.answer(offer, {ip, port})` | Answers an offer with PCMA, or PCMU when PCMA is not offered (and telephone-event), and declines the other streams. |
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
 | `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | The same for one media section. |
-| `a.rtp:start{ to = sdp, send = "silence" }` | Sends RTP to the audio address of `sdp`: `"silence"` (the default), `"tone"` or `"echo"`. |
+| `a.rtp:start{ to = sdp, send = "silence" }` | Sends RTP to the audio address of `sdp`, in PCMA, or PCMU when the SDP has no PCMA: `"silence"` (the default), `"tone"` or `"echo"`. |
 | `a.rtp:stop()`, `a.rtp:stats()` | Stops sending; returns `{sent, received, lost, src}`. |
+| `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 telephone-events in place of the audio, and returns once the last digit is sent. Each digit lasts `duration` (100 by default, 20 to 8000), and `pause` (100 by default, at least 40) separates two digits. The stream must be started with `"silence"` or `"tone"` on an SDP that has telephone-event. |
 
 
 ### Helpers

@@ -52,7 +52,7 @@ check(inv:header("User-Agent") == nil, "User-Agent was not removed")
 check(inv.body:find("a=ptime:30", 1, true), "no a=ptime:30 in the offer")
 
 -- request values go into the 183: a table of headers, and an SDP
--- attribute; sdp.answer picks PCMA, the first G.711 codec offered
+-- attribute; sdp.answer picks PCMA, siptwin's default codec
 local early = sdp.answer(inv.sdp, { ip = bob.local_ip, port = bob.rtp_port })
 early:add("a=x-caller:" .. inv.from_user)
 bob:reply(inv, 183, {

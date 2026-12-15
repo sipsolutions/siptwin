@@ -219,15 +219,18 @@ func (m *Media) Formats() []string {
 	return nil
 }
 
-// G711 returns the first of PCMU ("0") and PCMA ("8") on the m= line, the
-// formats siptwin's RTP can send, or "" when neither is there.
+// G711 returns the format siptwin's RTP sends on this m= line: PCMA ("8")
+// when it is there, else PCMU ("0"), else "".
 func (m *Media) G711() string {
-	for _, f := range m.Formats() {
-		if f == "0" || f == "8" {
-			return f
-		}
+	formats := m.Formats()
+	switch {
+	case slices.Contains(formats, "8"):
+		return "8"
+	case slices.Contains(formats, "0"):
+		return "0"
+	default:
+		return ""
 	}
-	return ""
 }
 
 // staticNames are the static RTP payload types (RFC 3551) that SIP calls
@@ -337,8 +340,8 @@ func (s *SDP) Direction(m *Media) string {
 // Answer builds an answer to offer (RFC 3264) for siptwin's RTP:
 //
 //   - a new o= line, and c= set to ip;
-//   - the first audio stream gets port and the first of PCMU (0) or PCMA (8)
-//     offered, plus telephone-event when it is offered;
+//   - the first audio stream gets port and PCMA (8), or PCMU (0) when PCMA
+//     is not offered, plus telephone-event when it is offered;
 //   - every other stream is declined with port 0;
 //   - the direction is mirrored: sendonly becomes recvonly and the reverse.
 func Answer(offer *SDP, ip string, port int) *SDP {
@@ -366,7 +369,7 @@ func declined(om *Media) *Media {
 
 func answerAudio(offer *SDP, om *Media, port int, codec string) *Media {
 	formats := []string{codec}
-	event := telephoneEvent(om)
+	event := om.TelephoneEvent()
 	if event != "" {
 		formats = append(formats, event)
 	}
@@ -395,8 +398,9 @@ func answerAudio(offer *SDP, om *Media, port int, codec string) *Media {
 	return m
 }
 
-// telephoneEvent returns the payload type of telephone-event, or "".
-func telephoneEvent(m *Media) string {
+// TelephoneEvent returns the payload type of telephone-event (RFC 4733
+// DTMF), or "".
+func (m *Media) TelephoneEvent() string {
 	formats := m.Formats()
 	for i, codec := range m.Codecs() {
 		if strings.EqualFold(codec, "telephone-event") {

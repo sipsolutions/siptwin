@@ -50,7 +50,7 @@ local alice = ua { name = "alice", bind = "127.0.0.1:0",
 func TestExamples(t *testing.T) {
 	wantLog := map[string][]string{
 		"call": {"alice -> ", "INVITE sip:bob@127.0.0.1", "180 Ringing (INVITE) (skipped)",
-			"+ SDP (PCMU,PCMA)\n", "200 OK (INVITE) + SDP (PCMU)\n"},
+			"+ SDP (PCMU,PCMA)\n", "200 OK (INVITE) + SDP (PCMA)\n"},
 		"register": {"(answered 200 automatically)"},
 	}
 	files, _ := filepath.Glob("../../examples/*.lua")
@@ -679,6 +679,41 @@ bob:register { user = "1001", password = "wrong" }
 				t.Errorf("the registrar failed:\n%s", log)
 			}
 		})
+	}
+}
+
+// TestDTMF checks a.rtp:dtmf: it returns once the last digit is sent, and
+// refuses an SDP without telephone-event.
+func TestDTMF(t *testing.T) {
+	const offer = setup + `
+local function offer(formats, rtpmap)
+  return sdp.parse("v=0\no=- 1 1 IN IP4 127.0.0.1\ns=-\nc=IN IP4 127.0.0.1\nt=0 0\n" ..
+                   "m=audio " .. bob.rtp_port .. " RTP/AVP " .. formats .. "\n" .. rtpmap)
+end
+`
+	res, log := runLua(t, offer+`
+alice.rtp:start { to = offer("0 101", "a=rtpmap:101 telephone-event/8000\n") }
+alice.rtp:dtmf("12", { duration = 40, pause = 200 })
+alice.rtp:stop()
+sleep(50)
+check(bob.rtp:stats().received >= 8, "bob got " .. bob.rtp:stats().received .. " packets")
+`)
+	wantStatus(t, res, log, Pass)
+	if res.Duration < 280*time.Millisecond {
+		t.Errorf("took %v: dtmf returns once the digits are sent (2 x 40 ms, a 200 ms pause)", res.Duration)
+	}
+
+	for code, want := range map[string]string{
+		`alice.rtp:start { to = offer("0", "") }
+alice.rtp:dtmf("1")`: "rtp:dtmf: the SDP has no telephone-event",
+		`alice.rtp:start { to = offer("0 101", "a=rtpmap:101 telephone-event/8000\n") }
+alice.rtp:dtmf("1x")`: `rtp:dtmf: 'x' is not a DTMF digit`,
+	} {
+		res, log := runLua(t, offer+code)
+		wantStatus(t, res, log, Error)
+		if !strings.Contains(res.Err, want) {
+			t.Errorf("error %q, want %q", res.Err, want)
+		}
 	}
 }
 

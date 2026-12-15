@@ -1,9 +1,10 @@
 // Package rtp is siptwin's "level 1" media: one UDP socket that sends a
 // 20 ms G.711 packet every 20 ms (silence, a 1 kHz tone, or an echo of
-// what it receives) and counts the packets it receives.
+// what it receives), sends DTMF as RFC 4733 telephone-events (dtmf.go),
+// and counts the packets it receives.
 //
 // Two goroutines run for the session's lifetime: a reader, and a ticker
-// that sends silence or tone while the session sends them. A mutex guards
+// that sends silence, tone or DTMF while the session sends them. A mutex guards
 // the sending state and the statistics.
 package rtp
 
@@ -56,6 +57,7 @@ type Session struct {
 	mu        sync.Mutex // guards the fields below
 	dst       netip.AddrPort
 	pt        uint8
+	eventPT   uint8 // the payload type of telephone-event; 0 when there is none
 	mode      Mode
 	sending   bool
 	ssrc      uint32
@@ -65,6 +67,9 @@ type Session struct {
 	sent      uint64
 	lastSrc   netip.AddrPort
 	streams   map[uint32]*stream // receive statistics per SSRC
+	dtmf      []dtmfStep         // what the next ticks send while digits are queued
+	dtmfDone  chan struct{}      // closed when the last step of dtmf is sent
+	eventTS   uint32             // the timestamp of the telephone-event being sent
 }
 
 // New opens the session's socket and starts its reader.
@@ -124,15 +129,17 @@ func listen(ip netip.Addr, port int) (*net.UDPConn, error) {
 
 func (s *Session) Port() int { return int(s.local.Port()) }
 
-// Start sends to dst with payload type pt (PCMU or PCMA). On a running
-// session it only changes the destination, payload type and mode.
-func (s *Session) Start(dst netip.AddrPort, pt uint8, mode Mode) {
+// Start sends to dst with payload type pt (PCMU or PCMA). eventPT is the
+// payload type of telephone-event, for DTMF, or 0 when the SDP has none.
+// On a running session it only changes the destination, payload types
+// and mode.
+func (s *Session) Start(dst netip.AddrPort, pt, eventPT uint8, mode Mode) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.sending {
 		s.marker = true // the first packet of a talkspurt
 	}
-	s.dst, s.pt, s.mode, s.sending = dst, pt, mode, true
+	s.dst, s.pt, s.eventPT, s.mode, s.sending = dst, pt, eventPT, mode, true
 }
 
 // Stop stops sending. Receiving and counting go on.
@@ -171,8 +178,7 @@ func (s *Session) Stats() Stats {
 	return st
 }
 
-// tick is the ticker goroutine: one packet of silence or tone every 20 ms
-// while the session sends them.
+// tick is the ticker goroutine: every 20 ms, it sends what is due.
 func (s *Session) tick() {
 	ticker := time.NewTicker(packetInterval)
 	defer ticker.Stop()
@@ -182,32 +188,46 @@ func (s *Session) tick() {
 			return
 		case <-ticker.C:
 			s.mu.Lock()
-			if s.sending && s.mode != Echo {
-				s.sendLocked(payload(s.mode, s.pt))
-			}
+			s.tickLocked()
 			s.mu.Unlock()
 		}
 	}
 }
 
+// tickLocked sends what is due every 20 ms: the next DTMF step while
+// digits are queued, else silence or tone while the session sends them.
+func (s *Session) tickLocked() {
+	if len(s.dtmf) > 0 {
+		s.sendDTMFStepLocked()
+	} else if s.sending && s.mode != Echo {
+		s.sendAudioLocked(payload(s.mode, s.pt))
+	}
+}
+
+// sendAudioLocked sends an audio payload: 20 ms of silence or tone, or
+// an echoed payload. The timestamp then moves on by its samples.
+func (s *Session) sendAudioLocked(body []byte) {
+	s.sendLocked(s.pt, s.marker, s.timestamp, body)
+	s.timestamp += uint32(len(body)) // #nosec G115 -- one datagram; G.711 has one byte per sample
+	s.marker = false
+}
+
 // sendLocked sends one packet under our own header.
-func (s *Session) sendLocked(body []byte) {
+func (s *Session) sendLocked(pt uint8, marker bool, timestamp uint32, body []byte) {
 	packet := make([]byte, 12+len(body))
 	packet[0] = 2 << 6 // version 2
-	packet[1] = s.pt
-	if s.marker {
+	packet[1] = pt
+	if marker {
 		packet[1] |= 0x80
 	}
 	binary.BigEndian.PutUint16(packet[2:], s.seq)
-	binary.BigEndian.PutUint32(packet[4:], s.timestamp)
+	binary.BigEndian.PutUint32(packet[4:], timestamp)
 	binary.BigEndian.PutUint32(packet[8:], s.ssrc)
 	copy(packet[12:], body)
 	if _, err := s.conn.WriteToUDPAddrPort(packet, s.dst); err != nil {
 		return
 	}
 	s.seq++
-	s.timestamp += uint32(len(body)) // #nosec G115 -- one datagram; G.711 has one byte per sample
-	s.marker = false
 	s.sent++
 	if s.tap != nil {
 		s.tap(time.Now(), s.local, s.dst, packet)
@@ -239,7 +259,7 @@ func (s *Session) read() {
 		}
 		in.update(seq)
 		if s.sending && s.mode == Echo {
-			s.sendLocked(body)
+			s.sendAudioLocked(body)
 		}
 		s.mu.Unlock()
 	}

@@ -91,6 +91,18 @@ func TestAnswer(t *testing.T) {
 	}
 }
 
+func TestG711PrefersPCMA(t *testing.T) {
+	for line, want := range map[string]string{
+		"m=audio 4000 RTP/AVP 0 8 101": "8",
+		"m=audio 4000 RTP/AVP 18 0":    "0",
+		"m=audio 4000 RTP/AVP 18":      "",
+	} {
+		if got := Parse(line + "\r\n").Media[0].G711(); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+}
+
 func TestAnswerWithoutG711(t *testing.T) {
 	ans := Answer(Parse("v=0\r\nm=audio 4000 RTP/AVP 18\r\n"), "10.0.0.2", 6000)
 	if _, ok := ans.Audio(); ok {

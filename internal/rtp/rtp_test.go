@@ -2,7 +2,9 @@ package rtp
 
 import (
 	"encoding/binary"
+	"fmt"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -35,8 +37,8 @@ func TestSilenceAndEcho(t *testing.T) {
 	aAddr := netip.AddrPortFrom(loopback, uint16(a.Port()))
 	bAddr := netip.AddrPortFrom(loopback, uint16(b.Port()))
 
-	b.Start(aAddr, PCMA, Echo)
-	a.Start(bAddr, PCMA, Silence)
+	b.Start(aAddr, PCMA, 0, Echo)
+	a.Start(bAddr, PCMA, 0, Silence)
 	time.Sleep(300 * time.Millisecond)
 	a.Stop()
 	time.Sleep(50 * time.Millisecond)
@@ -82,13 +84,110 @@ func TestStartRetargets(t *testing.T) {
 	a := newSession(t, nil)
 	b := newSession(t, nil)
 	c := newSession(t, nil)
-	a.Start(netip.AddrPortFrom(loopback, uint16(b.Port())), PCMU, Tone)
+	a.Start(netip.AddrPortFrom(loopback, uint16(b.Port())), PCMU, 0, Tone)
 	time.Sleep(100 * time.Millisecond)
-	a.Start(netip.AddrPortFrom(loopback, uint16(c.Port())), PCMU, Tone)
+	a.Start(netip.AddrPortFrom(loopback, uint16(c.Port())), PCMU, 0, Tone)
 	time.Sleep(100 * time.Millisecond)
 	a.Stop()
 	if b.Stats().Received == 0 || c.Stats().Received == 0 {
 		t.Errorf("b received %d, c received %d: Start must retarget", b.Stats().Received, c.Stats().Received)
+	}
+}
+
+func TestDTMF(t *testing.T) {
+	var mu sync.Mutex
+	var sent [][]byte
+	a := newSession(t, func(_ time.Time, _, _ netip.AddrPort, b []byte) {
+		mu.Lock()
+		sent = append(sent, b)
+		mu.Unlock()
+	})
+	b := newSession(t, nil)
+	a.Start(netip.AddrPortFrom(loopback, uint16(b.Port())), PCMU, 101, Silence)
+	time.Sleep(50 * time.Millisecond)
+	done, err := a.DTMF("1#", 60*time.Millisecond, 100*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("DTMF did not end")
+	}
+	time.Sleep(50 * time.Millisecond)
+	a.Stop()
+
+	// From the audio before the first event to the audio after the last:
+	// each digit lasts 3 ticks, its end is sent 3 times, and the 100 ms
+	// pause has 3 ticks of audio. "@n" is the timestamp, n ticks after the
+	// first event: an event keeps its first timestamp, and the clock runs
+	// during the events.
+	want := []string{
+		"audio @-1",
+		"1 160 marker @0", "1 320 @0", "1 480 end @0", "1 480 end @0", "1 480 end @0",
+		"audio @5", "audio @6", "audio @7",
+		"11 160 marker @8", "11 320 @8", "11 480 end @8", "11 480 end @8", "11 480 end @8",
+		"audio @13",
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	first := slices.IndexFunc(sent, func(p []byte) bool { return p[1]&0x7F == 101 }) - 1
+	if first < 0 || len(sent) < first+len(want) {
+		t.Fatalf("%d packets, the first event at %d", len(sent), first+1)
+	}
+	start := binary.BigEndian.Uint32(sent[first+1][4:])
+	seq := binary.BigEndian.Uint16(sent[first][2:])
+	for i, p := range sent[first : first+len(want)] {
+		if got := describe(p, start); got != want[i] {
+			t.Errorf("packet %d: %q, want %q", i, got, want[i])
+		}
+		if got := binary.BigEndian.Uint16(p[2:]); got != seq {
+			t.Errorf("packet %d: sequence number %d, want %d", i, got, seq)
+		}
+		seq++
+	}
+}
+
+// describe describes an RTP packet as TestDTMF lists them: "audio" or the
+// event code and duration, the E and marker bits, and the timestamp in
+// ticks from start.
+func describe(p []byte, start uint32) string {
+	var text string
+	switch p[1] & 0x7F {
+	case PCMU:
+		text = "audio"
+	case 101:
+		text = fmt.Sprintf("%d %d", p[12], binary.BigEndian.Uint16(p[14:]))
+		if p[13]&0x80 != 0 {
+			text += " end"
+		}
+	default:
+		text = fmt.Sprintf("payload type %d", p[1]&0x7F)
+	}
+	if p[1]&0x80 != 0 {
+		text += " marker"
+	}
+	ts := int32(binary.BigEndian.Uint32(p[4:]) - start)
+	return fmt.Sprintf("%s @%d", text, ts/samplesPerPacket)
+}
+
+func TestDTMFRefused(t *testing.T) {
+	a := newSession(t, nil)
+	if _, err := a.DTMF("1", 100*time.Millisecond, 0); err == nil {
+		t.Error("DTMF on a session that does not send must fail")
+	}
+	a.Start(netip.AddrPortFrom(loopback, 9), PCMU, 0, Silence)
+	if _, err := a.DTMF("1", 100*time.Millisecond, 0); err == nil {
+		t.Error("DTMF without telephone-event must fail")
+	}
+	a.Start(netip.AddrPortFrom(loopback, 9), PCMU, 101, Silence)
+	for _, digits := range []string{"", "12x"} {
+		if _, err := a.DTMF(digits, 100*time.Millisecond, 0); err == nil {
+			t.Errorf("DTMF(%q) must fail", digits)
+		}
+	}
+	if _, err := a.DTMF("1", 10*time.Millisecond, 0); err == nil {
+		t.Error("a 10 ms digit must be refused")
 	}
 }
 

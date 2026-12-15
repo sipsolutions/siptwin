@@ -129,6 +129,7 @@ func TestCancelAckHelpers(t *testing.T) {
 		}
 		return ladder
 	}
+	ackWithoutTag := edit(1054, "To: <sip:+33123456@10.0.0.2>;tag=s1", "To: <sip:+33123456@10.0.0.2>")
 	for _, c := range []struct {
 		name   string
 		ladder []packet
@@ -136,8 +137,10 @@ func TestCancelAckHelpers(t *testing.T) {
 	}{
 		{"extra header", edit(1050, "CSeq: 1 CANCEL\n", "CSeq: 1 CANCEL\nReason: Q.850;cause=16\n"),
 			"alice:cancel(alice_invite, {\n  headers = [[\nReason: Q.850;cause=16\n]],\n})\n"},
-		{"ACK without the 487's To tag", edit(1054, "To: <sip:+33123456@10.0.0.2>;tag=s1", "To: <sip:+33123456@10.0.0.2>"),
+		{"ACK without the 487's To tag", ackWithoutTag,
 			"alice:send [[\nACK sip:+33123456@{{remote_ip}}:{{remote_port}} SIP/2.0\n"},
+		{"the ACK template does not need the 487", ackWithoutTag,
+			"\nalice:expect { 487, method = \"INVITE\" }\n"},
 		{"CANCEL without Max-Forwards", edit(1050, "Max-Forwards: 70\n", ""),
 			"alice:send [[\nCANCEL sip:+33123456@{{remote_ip}}:{{remote_port}} SIP/2.0\n"},
 	} {

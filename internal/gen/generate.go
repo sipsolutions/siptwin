@@ -179,28 +179,28 @@ func replyCode(s *step, req *step) string {
 // template, so an unusual CANCEL or ACK is still replayed as captured.
 func helperCode(s *step) (code string, ok bool) {
 	m := s.msg.SIP
+	method := m.Method()
+	if method != "ACK" && method != "CANCEL" {
+		return "", false
+	}
 	invite := sentInvite(s)
 	if invite == nil {
 		return "", false
 	}
+
 	var built *sip.Message
-	args := []string{invite.name}
-	switch m.Method() {
-	case "CANCEL":
+	var resp *step
+	if method == "CANCEL" {
 		if len(m.Body) > 0 {
 			return "", false
 		}
 		built = sip.NewCancel(invite.msg.SIP)
-	case "ACK":
-		resp := finalResponse(s)
+	} else {
+		resp = finalResponse(s)
 		if resp == nil || (len(m.Body) > 0 && !m.HasSDP()) {
 			return "", false
 		}
 		built = sip.NewAck(invite.msg.SIP, resp.msg.SIP, m.Branch())
-		args = append(args, resp.name)
-		resp.used = true
-	default:
-		return "", false
 	}
 	if built.RequestURI() != m.RequestURI() {
 		return "", false
@@ -214,7 +214,13 @@ func helperCode(s *step) (code string, ok bool) {
 			return "", false
 		}
 	}
+
 	invite.used = true
+	args := invite.name
+	if resp != nil {
+		resp.used = true
+		args += ", " + resp.name
+	}
 
 	var opts []string
 	if m.HasSDP() {
@@ -226,7 +232,7 @@ func helperCode(s *step) (code string, ok bool) {
 	if m.HasSDP() {
 		opts = append(opts, "sdp = "+longString(sdpText(s)))
 	}
-	call := fmt.Sprintf("%s:%s(%s", s.ua.name, strings.ToLower(m.Method()), strings.Join(args, ", "))
+	call := fmt.Sprintf("%s:%s(%s", s.ua.name, strings.ToLower(method), args)
 	if len(opts) == 0 {
 		return call + ")", true
 	}

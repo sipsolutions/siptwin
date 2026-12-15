@@ -130,6 +130,10 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	opts := runner.Options{Vars: varMap, Log: stdout, Verbose: *verbose}
 	var pcap *capture.Writer
 	if *pcapPath != "" {
+		if err = checkOutput(*pcapPath, append([]string{*varsPath}, files...)...); err != nil {
+			fmt.Fprintln(stderr, "siptwin run:", err)
+			return exitError
+		}
 		if pcap, err = capture.Create(*pcapPath); err != nil {
 			fmt.Fprintln(stderr, "siptwin run:", err)
 			return exitError
@@ -255,5 +259,23 @@ func generate(path, out string, opts gen.Options, stdout io.Writer) error {
 		_, err = io.WriteString(stdout, code)
 		return err
 	}
+	if err := checkOutput(out, path); err != nil {
+		return err
+	}
 	return os.WriteFile(out, []byte(code), 0o644) // #nosec G306 -- a scenario is source code, meant to be shared
+}
+
+// checkOutput refuses an output file that is one of the inputs under any
+// name (a symlink or a hard link), so that writing it cannot destroy one.
+func checkOutput(out string, inputs ...string) error {
+	outInfo, err := os.Stat(out)
+	if err != nil {
+		return nil // no file yet, nothing to destroy
+	}
+	for _, in := range inputs {
+		if inInfo, err := os.Stat(in); err == nil && os.SameFile(outInfo, inInfo) {
+			return fmt.Errorf("output file %q is the input %q", out, in)
+		}
+	}
+	return nil
 }

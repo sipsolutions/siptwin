@@ -127,6 +127,12 @@ func checkStartLine(line string) error {
 	return nil
 }
 
+// UpdateContentLength sets Content-Length to the current body size in bytes.
+// Raw sends skip this so a scenario can supply a deliberately wrong length.
+func (m *Message) UpdateContentLength() {
+	m.Set("Content-Length", strconv.Itoa(len(m.Body)))
+}
+
 func (m *Message) Bytes() []byte {
 	return []byte(m.String())
 }

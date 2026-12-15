@@ -303,7 +303,7 @@ func (u *UA) read() {
 // answerOptions answers a keepalive OPTIONS so the SUT keeps the UA up.
 func (u *UA) answerOptions(req *sip.Message, src netip.AddrPort) {
 	resp := sip.NewResponse(req, 200, "", u.optionsTag)
-	resp.Set("Content-Length", "0")
+	resp.UpdateContentLength()
 	datagram := resp.Bytes()
 	if _, err := u.conn.WriteToUDPAddrPort(datagram, src); err != nil {
 		return

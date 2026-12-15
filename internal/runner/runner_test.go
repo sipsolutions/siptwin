@@ -794,6 +794,27 @@ alice.rtp:dtmf("1x")`: `rtp:dtmf: 'x' is not a DTMF digit`,
 	}
 }
 
+func TestSendContentLength(t *testing.T) {
+	res, log := runLua(t, setup+`
+local m = alice:render [[
+MESSAGE sip:bob@x SIP/2.0
+Call-ID: {{call_id}}
+CSeq: 1 MESSAGE
+]]
+m.body = "aé"
+m:set("Content-Length", "1")
+local raw = alice:send(m, nil, { raw = true })
+check(raw:header("Content-Length") == "1", "raw send keeps the supplied length")
+check(bob:expect("MESSAGE").body == "a", "receiver respects the raw length")
+
+local sent = alice:send(m)
+check(sent:header("Content-Length") == "3", "normal send counts bytes")
+check(bob:expect("MESSAGE").body == m.body, "receiver gets the full body")
+check(m:header("Content-Length") == "1", "sending leaves the original unchanged")
+`)
+	wantStatus(t, res, log, Pass)
+}
+
 func TestRawSend(t *testing.T) {
 	res, log := runLua(t, setup+`
 local m = alice:send("NOT SIP AT ALL\n", nil, { raw = true })

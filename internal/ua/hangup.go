@@ -177,6 +177,6 @@ func (u *UA) end(c *call) {
 // sendBuilt sends a message without a body. A send that fails leaves the
 // call as it is: Hangup has nothing better to do.
 func (u *UA) sendBuilt(m *sip.Message, dst netip.AddrPort) {
-	m.Set("Content-Length", "0")
+	m.UpdateContentLength()
 	_, _ = u.Send(m.Bytes(), m, dst)
 }

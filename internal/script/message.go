@@ -2,7 +2,6 @@ package script
 
 import (
 	"net/netip"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,19 +20,16 @@ type messageObj struct {
 	retransmitted bool           // a copy of a message already received
 }
 
-func newMessage(L *lua.LState, m *sip.Message, src netip.AddrPort, at time.Time) *lua.LUserData {
+func pushMessage(L *lua.LState, obj *messageObj) int {
 	ud := L.NewUserData()
-	ud.Value = &messageObj{msg: m, src: src, at: at}
+	ud.Value = obj
 	L.SetMetatable(ud, L.GetTypeMetatable("message"))
-	return ud
+	L.Push(ud)
+	return 1
 }
 
-// newReceived returns a message the script took from the network.
-func newReceived(L *lua.LState, in ua.Incoming) *lua.LUserData {
-	ud := L.NewUserData()
-	ud.Value = &messageObj{msg: in.Msg, src: in.Src, at: in.At, retransmitted: in.Retransmitted}
-	L.SetMetatable(ud, L.GetTypeMetatable("message"))
-	return ud
+func pushReceived(L *lua.LState, in ua.Incoming) int {
+	return pushMessage(L, &messageObj{msg: in.Msg, src: in.Src, at: in.At, retransmitted: in.Retransmitted})
 }
 
 func checkMessage(L *lua.LState, n int) *messageObj {
@@ -145,11 +141,9 @@ func msgSetField(L *lua.LState) int {
 			m.Body = nil
 			m.Remove("Content-Type")
 		case lua.LString:
-			m.Body = []byte(withCRLF(string(v)))
-			m.Set("Content-Type", "application/sdp")
+			setSDP(m, withCRLF(string(v)))
 		case *lua.LUserData:
-			m.Body = []byte(checkSDPValue(L, v).String())
-			m.Set("Content-Type", "application/sdp")
+			setSDP(m, checkSDPValue(L, v).String())
 		default:
 			L.ArgError(3, "sdp must be an sdp object, a string or nil")
 		}
@@ -158,8 +152,13 @@ func msgSetField(L *lua.LState) int {
 	default:
 		L.RaiseError("message field %q cannot be set (use set, add or remove for headers)", key)
 	}
-	m.Set("Content-Length", strconv.Itoa(len(m.Body)))
+	m.UpdateContentLength()
 	return 0
+}
+
+func setSDP(m *sip.Message, text string) {
+	m.Body = []byte(text)
+	m.Set("Content-Type", "application/sdp")
 }
 
 // withCRLF ends every line with CRLF, as SDP requires.

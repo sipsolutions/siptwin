@@ -169,7 +169,7 @@ func (e *Env) uaSend(L *lua.LState) int {
 	if _, isMessage := L.Get(2).(*lua.LUserData); isMessage {
 		m = checkMessage(L, 2).msg.Clone()
 		if !opts.raw {
-			m.Set("Content-Length", strconv.Itoa(len(m.Body)))
+			m.UpdateContentLength()
 		}
 		datagram = m.Bytes()
 	} else {
@@ -184,7 +184,12 @@ func (e *Env) uaSend(L *lua.LState) int {
 		}
 	}
 
-	dst := e.destination(L, a, m, opts.to)
+	dst := a.destination(L, m, opts.to)
+	return a.send(L, datagram, m, dst)
+}
+
+// send returns the sent message to Lua, or no values for a raw non-SIP datagram.
+func (a *uaObj) send(L *lua.LState, datagram []byte, m *sip.Message, dst netip.AddrPort) int {
 	at, err := a.sip.Send(datagram, m, dst)
 	if err != nil {
 		L.RaiseError("%v", err)
@@ -192,13 +197,12 @@ func (e *Env) uaSend(L *lua.LState) int {
 	if m == nil {
 		return 0
 	}
-	L.Push(newMessage(L, m, netip.AddrPort{}, at))
-	return 1
+	return pushMessage(L, &messageObj{msg: m, at: at})
 }
 
 // destination picks where a send goes: opts.to, else the UA's rule
 // (requests to the remote, responses to the request's source).
-func (e *Env) destination(L *lua.LState, a *uaObj, m *sip.Message, to string) netip.AddrPort {
+func (a *uaObj) destination(L *lua.LState, m *sip.Message, to string) netip.AddrPort {
 	if to != "" {
 		dst, err := ua.ParseAddrPort(to)
 		if err != nil {
@@ -227,8 +231,7 @@ func (e *Env) uaRender(L *lua.LState) int {
 	} else {
 		m = r.message(tpl)
 	}
-	L.Push(newMessage(L, m, netip.AddrPort{}, time.Time{}))
-	return 1
+	return pushMessage(L, &messageObj{msg: m})
 }
 
 // a:reply(req, code [, opts]) -> the sent response
@@ -247,14 +250,9 @@ func (e *Env) uaReply(L *lua.LState) int {
 
 	dst := req.src
 	if !dst.IsValid() { // a request built by the script itself
-		dst = e.destination(L, a, resp, "")
+		dst = a.destination(L, resp, "")
 	}
-	at, err := a.sip.Send(resp.Bytes(), resp, dst)
-	if err != nil {
-		L.RaiseError("%v", err)
-	}
-	L.Push(newMessage(L, resp, netip.AddrPort{}, at))
-	return 1
+	return a.send(L, resp.Bytes(), resp, dst)
 }
 
 // a:cancel(invite [, opts]) -> the sent CANCEL
@@ -293,13 +291,8 @@ func checkInvite(L *lua.LState, n int, fn string) *sip.Message {
 // send does: to opts.to, else to the remote.
 func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTable) int {
 	applyOptions(L, e.newRenderer(L, a, nil), m, opts)
-	dst := e.destination(L, a, m, lua.LVAsString(opts.RawGetString("to")))
-	at, err := a.sip.Send(m.Bytes(), m, dst)
-	if err != nil {
-		L.RaiseError("%v", err)
-	}
-	L.Push(newMessage(L, m, netip.AddrPort{}, at))
-	return 1
+	dst := a.destination(L, m, lua.LVAsString(opts.RawGetString("to")))
+	return a.send(L, m.Bytes(), m, dst)
 }
 
 // applyOptions applies the options of reply, cancel and ack to a message
@@ -312,11 +305,9 @@ func applyOptions(L *lua.LState, r *renderer, m *sip.Message, opts *lua.LTable) 
 	}
 	switch body := opts.RawGetString("sdp").(type) {
 	case lua.LString:
-		m.Body = []byte(withCRLF(r.expand(string(body))))
-		m.Set("Content-Type", "application/sdp")
+		setSDP(m, withCRLF(r.expand(string(body))))
 	case *lua.LUserData:
-		m.Body = []byte(checkSDPValue(L, body).String())
-		m.Set("Content-Type", "application/sdp")
+		setSDP(m, checkSDPValue(L, body).String())
 	}
 	if body, ok := opts.RawGetString("body").(lua.LString); ok {
 		m.Body = []byte(r.expand(string(body)))
@@ -324,7 +315,7 @@ func applyOptions(L *lua.LState, r *renderer, m *sip.Message, opts *lua.LTable) 
 			m.Set("Content-Type", ct)
 		}
 	}
-	m.Set("Content-Length", strconv.Itoa(len(m.Body)))
+	m.UpdateContentLength()
 }
 
 // applyHeaders applies the headers option: a string of header lines
@@ -359,30 +350,31 @@ func applyHeaders(L *lua.LState, r *renderer, m *sip.Message, v lua.LValue) {
 	}
 }
 
+// A cancelled run interrupts the script without recording a test failure.
+func (e *Env) expectFailed(L *lua.LState, msg string) {
+	if e.ctx.Err() != nil {
+		interrupted(L)
+	}
+	e.failNow(L, msg)
+}
+
 // a:expect(spec) -> the received message
 func (e *Env) uaExpect(L *lua.LState) int {
 	a := checkUA(L, 1)
 	spec := parseSpec(L, 2)
 	in, err := a.sip.Expect(e.ctx, spec)
 	if err != nil {
-		if e.ctx.Err() != nil {
-			interrupted(L)
-		}
-		e.failNow(L, err.Error())
+		e.expectFailed(L, err.Error())
 	}
-	L.Push(newReceived(L, in))
-	return 1
+	return pushReceived(L, in)
 }
 
 // a:expect_none(ms)
 func (e *Env) uaExpectNone(L *lua.LState) int {
 	a := checkUA(L, 1)
 	ms := L.CheckNumber(2)
-	if err := a.sip.ExpectNone(e.ctx, time.Duration(float64(ms)*float64(time.Millisecond))); err != nil {
-		if e.ctx.Err() != nil {
-			interrupted(L)
-		}
-		e.failNow(L, err.Error())
+	if err := a.sip.ExpectNone(e.ctx, milliseconds(ms)); err != nil {
+		e.expectFailed(L, err.Error())
 	}
 	return 0
 }
@@ -391,16 +383,14 @@ const specUsage = `expect a method ("INVITE"), a status (200) or a table ({200, 
 
 // parseSpec reads "INVITE", 200 or {200, 486, method=, skip=, timeout=}.
 func parseSpec(L *lua.LState, n int) ua.Spec {
-	spec := ua.Spec{Timeout: 5 * time.Second}
+	var spec ua.Spec
 	t, ok := L.Get(n).(*lua.LTable)
 	if !ok {
 		t = L.NewTable()
 		t.Append(L.Get(n))
 	}
 	spec.Method = lua.LVAsString(t.RawGetString("method"))
-	if ms, ok := t.RawGetString("timeout").(lua.LNumber); ok {
-		spec.Timeout = time.Duration(float64(ms) * float64(time.Millisecond))
-	}
+	spec.Timeout = durationOption(t, "timeout", 5*time.Second)
 	if skip, ok := t.RawGetString("skip").(*lua.LTable); ok {
 		skip.ForEach(func(_, s lua.LValue) { spec.Skip = append(spec.Skip, s.String()) })
 	}
@@ -481,13 +471,8 @@ func (e *Env) rtpDTMF(L *lua.LState) int {
 	session := checkRTP(L, 1)
 	digits := L.CheckString(2)
 	opts := L.OptTable(3, L.NewTable())
-	duration, pause := 100*time.Millisecond, 100*time.Millisecond
-	if ms, ok := opts.RawGetString("duration").(lua.LNumber); ok {
-		duration = time.Duration(float64(ms) * float64(time.Millisecond))
-	}
-	if ms, ok := opts.RawGetString("pause").(lua.LNumber); ok {
-		pause = time.Duration(float64(ms) * float64(time.Millisecond))
-	}
+	duration := durationOption(opts, "duration", 100*time.Millisecond)
+	pause := durationOption(opts, "pause", 100*time.Millisecond)
 	done, err := session.DTMF(digits, duration, pause)
 	if err != nil {
 		L.RaiseError("rtp:dtmf: %v", err)

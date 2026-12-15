@@ -31,7 +31,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 	if user == "" {
 		L.ArgError(2, "register{} needs a user")
 	}
-	dst := e.destination(L, a, nil, lua.LVAsString(opts.RawGetString("to")))
+	dst := a.destination(L, nil, lua.LVAsString(opts.RawGetString("to")))
 	domain := lua.LVAsString(opts.RawGetString("domain"))
 	if domain == "" {
 		domain = dst.Addr().String()
@@ -40,9 +40,11 @@ func (e *Env) uaRegister(L *lua.LState) int {
 	if v, ok := opts.RawGetString("expires").(lua.LNumber); ok {
 		expires = int(v)
 	}
-	spec := ua.Spec{Want: []string{"200", "401", "407"}, Method: "REGISTER", Skip: []string{"100"}, Timeout: 5 * time.Second}
-	if ms, ok := opts.RawGetString("timeout").(lua.LNumber); ok {
-		spec.Timeout = time.Duration(float64(ms) * float64(time.Millisecond))
+	spec := ua.Spec{
+		Want:    []string{"200", "401", "407"},
+		Method:  "REGISTER",
+		Skip:    []string{"100"},
+		Timeout: durationOption(opts, "timeout", 5*time.Second),
 	}
 	if a.reg.callID == "" {
 		a.reg.callID, a.reg.tag = a.sip.NewID(), a.sip.NewID()
@@ -69,10 +71,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 	expect := func() ua.Incoming {
 		in, err := a.sip.Expect(e.ctx, spec)
 		if err != nil {
-			if e.ctx.Err() != nil {
-				interrupted(L)
-			}
-			e.failNow(L, "register: "+err.Error())
+			e.expectFailed(L, "register: "+err.Error())
 		}
 		return in
 	}
@@ -86,8 +85,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 			e.failNow(L, fmt.Sprintf("register: %s refused the credentials of %s", in.Msg.Summary(), user))
 		}
 	}
-	L.Push(newReceived(L, in))
-	return 1
+	return pushReceived(L, in)
 }
 
 // registerRequest builds the UA's next REGISTER for user@domain, with

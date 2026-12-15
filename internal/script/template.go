@@ -2,7 +2,6 @@ package script
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 
 	lua "github.com/yuin/gopher-lua"
@@ -161,7 +160,7 @@ func (r *renderer) message(tpl string) *sip.Message {
 			m.Body = []byte(withCRLF(string(m.Body)))
 		}
 	}
-	m.Set("Content-Length", strconv.Itoa(len(m.Body)))
+	m.UpdateContentLength()
 	return m
 }
 

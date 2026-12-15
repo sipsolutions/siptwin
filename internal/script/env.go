@@ -118,8 +118,10 @@ func (e *Env) CallIDs() []string {
 
 // addFailure records a failure at the script line that called the current
 // Go function.
-func (e *Env) addFailure(L *lua.LState, msg string) {
-	e.Failures = append(e.Failures, Failure{Where: strings.TrimSuffix(L.Where(1), ":"), Msg: msg})
+func (e *Env) addFailure(L *lua.LState, msg string) Failure {
+	f := Failure{Where: strings.TrimSuffix(L.Where(1), ":"), Msg: msg}
+	e.Failures = append(e.Failures, f)
+	return f
 }
 
 // failNow records a failure and ends the file.
@@ -133,11 +135,22 @@ func interrupted(L *lua.LState) {
 	L.RaiseError("interrupted")
 }
 
+func milliseconds(ms lua.LNumber) time.Duration {
+	return time.Duration(float64(ms) * float64(time.Millisecond))
+}
+
+func durationOption(opts *lua.LTable, name string, fallback time.Duration) time.Duration {
+	if ms, ok := opts.RawGetString(name).(lua.LNumber); ok {
+		return milliseconds(ms)
+	}
+	return fallback
+}
+
 // sleep(ms)
 func (e *Env) sleep(L *lua.LState) int {
 	ms := L.CheckNumber(1)
 	select {
-	case <-time.After(time.Duration(float64(ms) * float64(time.Millisecond))):
+	case <-time.After(milliseconds(ms)):
 	case <-e.ctx.Done():
 		interrupted(L)
 	}
@@ -165,8 +178,8 @@ func (e *Env) check(L *lua.LState) int {
 // checkFailed records and logs the failure of check() or of a check_
 // helper (checks.go); the file goes on.
 func (e *Env) checkFailed(L *lua.LState, msg string) {
-	e.addFailure(L, msg)
-	e.print(fmt.Sprintf("check failed: %s (%s)", msg, strings.TrimSuffix(L.Where(1), ":")))
+	f := e.addFailure(L, msg)
+	e.print(fmt.Sprintf("check failed: %s (%s)", f.Msg, f.Where))
 }
 
 // fail(msg) records a failure and ends the file.

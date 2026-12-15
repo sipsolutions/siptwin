@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	lua "github.com/yuin/gopher-lua"
@@ -74,6 +76,26 @@ func (e *Env) Open(ctx context.Context, L *lua.LState) {
 func (e *Env) IsStop(err error) bool {
 	apiErr, ok := errors.AsType[*lua.ApiError](err)
 	return ok && apiErr.Object == e.stop
+}
+
+// hangupWait is how long Hangup waits for the SUT's answers, in all.
+const hangupWait = time.Second
+
+// Hangup ends the calls the file's UAs left up (see ua.UA.Hangup). The
+// runner calls it when the file did not pass, so the SUT keeps no
+// half-open call into the next file. The UAs hang up together: when both
+// sides of a call are UAs of the file, each answers the other.
+func (e *Env) Hangup() {
+	if !slices.ContainsFunc(e.uaList, func(a *uaObj) bool { return a.sip.CallsUp() }) {
+		return
+	}
+	e.print("ending the calls left up")
+	deadline := time.Now().Add(hangupWait)
+	var wg sync.WaitGroup
+	for _, a := range e.uaList {
+		wg.Go(func() { a.sip.Hangup(deadline) })
+	}
+	wg.Wait()
 }
 
 // Close closes every socket and RTP stream of the file.

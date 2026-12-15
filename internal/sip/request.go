@@ -70,6 +70,39 @@ func NewAck(invite, resp *Message, newBranch string) *Message {
 	return m
 }
 
+// NewBye builds a BYE in the call that invite and its 2xx answer set up
+// (RFC 3261 sections 12.2.1.1 and 15.1.1): from the UAC when uac is true,
+// else from the UAS. It goes to the other side's Contact through the
+// route set (or to its URI when it has no Contact), with the top Via via
+// and the CSeq number n.
+//
+// The BYE has no Content-Length; the caller adds it.
+func NewBye(invite, answer *Message, uac bool, via string, n int) *Message {
+	var local, remote, target string
+	var routes []string
+	if uac {
+		local, remote = invite.Get("From"), answer.Get("To")
+		target, routes = answer.ContactURI(), answer.RouteSet()
+	} else {
+		local, remote = answer.Get("To"), invite.Get("From")
+		target, routes = invite.ContactURI(), invite.RouteSet()
+	}
+	if target == "" {
+		target = AddrURI(remote)
+	}
+	m := &Message{StartLine: "BYE " + target + " SIP/2.0"}
+	m.Add("Via", via)
+	m.Add("Max-Forwards", maxForwards)
+	for _, route := range routes {
+		m.Add("Route", route)
+	}
+	m.Add("From", local)
+	m.Add("To", remote)
+	m.Add("Call-ID", invite.CallID())
+	m.Add("CSeq", fmt.Sprintf("%d BYE", n))
+	return m
+}
+
 // copyHeaders appends the header lines of src named canon (a canonical
 // name), as they are written.
 func copyHeaders(dst, src *Message, canon string) {

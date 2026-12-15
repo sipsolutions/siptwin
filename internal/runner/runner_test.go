@@ -479,6 +479,52 @@ check(r.status == 202, "got " .. r.status)
 	}
 }
 
+// TestHangup checks that a file that does not pass ends the calls it left
+// up, and that a file that passes leaves them. Both sides of the call are
+// UAs of the file, so each answers the other at once.
+func TestHangup(t *testing.T) {
+	const invite = setup + `
+alice:send [[
+INVITE sip:bob@{{remote_ip}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: {{call_id}}
+CSeq: 1 INVITE
+Contact: <sip:alice@{{local_ip}}:{{local_port}}>
+]]
+local inv = bob:expect("INVITE")
+`
+	for _, c := range []struct {
+		name, code string
+		want       Status
+		lines      []string
+	}{
+		{"answered", `bob:reply(inv, 200)
+fail("stop")`, Fail, []string{"ending the calls left up", "ACK sip:", "BYE sip:", "200 OK (BYE)"}},
+		{"ringing", `bob:reply(inv, 180)
+alice:expect { 200, skip = { 180 }, timeout = 50 }`, Fail, []string{"ending the calls left up", "487 Request Terminated (INVITE)", "ACK sip:"}},
+		{"script error", `local x = nil; x.y = 1`, Error, []string{"ending the calls left up"}},
+		{"passed", `bob:reply(inv, 200)`, Pass, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, log := runLua(t, invite+c.code)
+			wantStatus(t, res, log, c.want)
+			for _, line := range c.lines {
+				if !strings.Contains(log, line) {
+					t.Errorf("log has no %q:\n%s", line, log)
+				}
+			}
+			if c.lines == nil && strings.Contains(log, "ending the calls") {
+				t.Errorf("a file that passes leaves its calls:\n%s", log)
+			}
+			if res.Duration >= time.Second {
+				t.Errorf("took %v: a UA waited for the deadline\n%s", res.Duration, log)
+			}
+		})
+	}
+}
+
 // TestEarlierCallIDsAreStray runs two files with one Runner. A request of
 // the first file's call that reaches the second file, as a late
 // retransmission from the SUT would, is stray there.

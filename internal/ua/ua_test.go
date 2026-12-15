@@ -117,6 +117,112 @@ func TestCall(t *testing.T) {
 	if got := log.count(Skipped); got != 1 {
 		t.Errorf("%d skipped events, want 1 (the 180)", got)
 	}
+	if alice.CallsUp() || bob.CallsUp() {
+		t.Error("the call ended with the BYE")
+	}
+}
+
+// hangup runs a.Hangup in the background, as the runner does after a
+// failed file, while the test plays the SUT. The returned func waits for
+// Hangup to return.
+func hangup(a *UA) func() {
+	done := make(chan struct{})
+	go func() {
+		a.Hangup(time.Now().Add(2 * time.Second))
+		close(done)
+	}()
+	return func() { <-done }
+}
+
+// waitInbox waits until a message is queued for a.
+func waitInbox(t *testing.T, a *UA) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Second); len(a.inbox) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("nothing queued")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestHangupOfTheUAC(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+
+	// A ringing INVITE is cancelled, and its 487 acknowledged.
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
+	reply(t, bob, inv, 180)
+	wait := hangup(alice)
+	cancel := expect(t, bob, Spec{Want: []string{"CANCEL"}})
+	reply(t, bob, cancel, 200)
+	reply(t, bob, inv, 487)
+	expect(t, bob, Spec{Want: []string{"ACK"}})
+	wait()
+
+	// A 200 the script never took is acknowledged, then followed by a BYE.
+	alice.NewCall()
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	inv = expect(t, bob, Spec{Want: []string{"INVITE"}})
+	reply(t, bob, inv, 200)
+	waitInbox(t, alice)
+	wait = hangup(alice)
+	expect(t, bob, Spec{Want: []string{"ACK"}})
+	bye := expect(t, bob, Spec{Want: []string{"BYE"}})
+	if n, _ := bye.CSeq(); n != 2 || bye.ToTag() != bob.Tag() || bye.FromTag() != alice.Tag() {
+		t.Errorf("BYE in the wrong dialog:\n%s", bye)
+	}
+	reply(t, bob, bye, 200)
+	wait()
+	if alice.CallsUp() {
+		t.Error("the calls are over")
+	}
+	if err := bob.ExpectNone(t.Context(), 50*time.Millisecond); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestHangupOfTheUAS(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+
+	// A ringing INVITE gets a 487.
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	expect(t, bob, Spec{Want: []string{"INVITE"}})
+	bob.Hangup(time.Now().Add(time.Second))
+	expect(t, alice, Spec{Want: []string{"487"}, Method: "INVITE"})
+
+	// An answered call gets a BYE to the INVITE's Contact, with From and
+	// To swapped.
+	alice.NewCall()
+	inv := request(t, alice, "INVITE", 1, "")
+	inv.Add("Contact", "<sip:alice@"+alice.LocalAddr().String()+">")
+	send(t, alice, inv)
+	reply(t, bob, expect(t, bob, Spec{Want: []string{"INVITE"}}), 200)
+	wait := hangup(bob)
+	expect(t, alice, Spec{Want: []string{"200"}, Method: "INVITE"})
+	bye := expect(t, alice, Spec{Want: []string{"BYE"}})
+	if bye.RequestURI() != "sip:alice@"+alice.LocalAddr().String() || bye.FromTag() != bob.Tag() || bye.ToTag() != alice.Tag() {
+		t.Errorf("BYE in the wrong dialog:\n%s", bye)
+	}
+	reply(t, alice, bye, 200)
+	wait()
+	if bob.CallsUp() {
+		t.Error("the calls are over")
+	}
+}
+
+func TestHangupDeadline(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	expect(t, bob, Spec{Want: []string{"INVITE"}})
+	start := time.Now()
+	alice.Hangup(start.Add(100 * time.Millisecond))
+	if d := time.Since(start); d < 100*time.Millisecond || d > time.Second {
+		t.Errorf("Hangup took %v, want the deadline (100 ms) when the SUT never answers", d)
+	}
+	expect(t, bob, Spec{Want: []string{"CANCEL"}})
 }
 
 func TestUnexpectedAndTimeout(t *testing.T) {

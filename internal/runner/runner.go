@@ -86,6 +86,9 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 	}
 	env.Open(ctx, L)
 	err := L.DoFile(file)
+	if err != nil || len(env.Failures) > 0 {
+		env.Hangup()
+	}
 	for _, id := range env.CallIDs() {
 		r.oldCallIDs[id] = true
 	}

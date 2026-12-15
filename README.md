@@ -33,6 +33,8 @@ The files run one after another, and each one ends with a result:
 
 The exit code is 0 when all files pass, 1 when one fails, and 2 on an error or a bad command line.
 
+When a file fails or has an error while a call is still up, siptwin ends the call before the next file, so the SUT keeps no half-open call. It logs `ending the calls left up`, then sends a CANCEL for an INVITE that still rings, a 487 for an INVITE it received and never answered, and a BYE in an answered call. It also ACKs the final responses the script did not, and answers the SUT's BYE or CANCEL with 200. It waits at most one second for the SUT's answers.
+
 ```
 $ siptwin run -v sut=10.0.0.2:5060 uac.lua
 12:00:01.120 uac  alice -> 10.0.0.2:5060  INVITE sip:bob@10.0.0.2 + SDP (PCMU,PCMA)

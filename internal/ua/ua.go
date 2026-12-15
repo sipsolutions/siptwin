@@ -4,7 +4,8 @@
 // Two goroutines touch a UA:
 //   - the reader goroutine drops keepalives, unparseable datagrams and
 //     retransmissions, answers out-of-dialog OPTIONS, and queues the rest;
-//   - the script goroutine calls every exported method.
+//   - the script goroutine calls every exported method. Hangup, which
+//     runs once the script has ended, may run on a goroutine of its own.
 //
 // Fields marked "script goroutine only" need no locking for that reason.
 package ua
@@ -54,6 +55,7 @@ type UA struct {
 	tag        string
 	known      map[string]bool           // Call-IDs that belong to this test
 	requestSrc map[string]netip.AddrPort // "Call-ID CSeq" of received requests -> their source
+	calls      []*call                   // INVITE calls, for Hangup (hangup.go)
 }
 
 // Incoming is a message taken from the network.
@@ -215,6 +217,7 @@ func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) error {
 	text := ""
 	if m != nil {
 		u.known[m.CallID()] = true
+		u.track(m, true, dst)
 	} else {
 		text, _, _ = strings.Cut(string(datagram), "\n")
 	}

@@ -347,6 +347,44 @@ func TestNewAck(t *testing.T) {
 	}
 }
 
+func TestNewBye(t *testing.T) {
+	inv, _ := Parse([]byte(routedInvite))
+	inv.Add("Record-Route", "<sip:ss1.atlanta.example.com;lr>, <sip:ss2.biloxi.example.com;lr>")
+	ok := NewResponse(inv, 200, "", "314159")
+	ok.Add("Contact", "<sip:bob@client.biloxi.example.com>")
+
+	// The UAC: to the 200's Contact, through its route set reversed.
+	got := NewBye(inv, ok, true, "SIP/2.0/UDP client.atlanta.example.com:5060;branch=z9hG4bKa", 8).String()
+	want := "BYE sip:bob@client.biloxi.example.com SIP/2.0\r\n" +
+		"Via: SIP/2.0/UDP client.atlanta.example.com:5060;branch=z9hG4bKa\r\n" +
+		"Max-Forwards: 70\r\n" +
+		"Route: <sip:ss2.biloxi.example.com;lr>\r\n" +
+		"Route: <sip:ss1.atlanta.example.com;lr>\r\n" +
+		"From: Alice <sip:alice@atlanta.example.com>;tag=9fxced76sl\r\n" +
+		"To: Bob <sip:bob@biloxi.example.com>;tag=314159\r\n" +
+		"Call-ID: 3848276298220188511@atlanta.example.com\r\n" +
+		"CSeq: 8 BYE\r\n\r\n"
+	if got != want {
+		t.Errorf("BYE of the UAC:\n%s\nwant:\n%s", got, want)
+	}
+
+	// The UAS: to the INVITE's Contact, through its route set in order,
+	// with From and To swapped.
+	got = NewBye(inv, ok, false, "SIP/2.0/UDP client.biloxi.example.com:5060;branch=z9hG4bKb", 1).String()
+	want = "BYE sip:alice@client.atlanta.example.com SIP/2.0\r\n" +
+		"Via: SIP/2.0/UDP client.biloxi.example.com:5060;branch=z9hG4bKb\r\n" +
+		"Max-Forwards: 70\r\n" +
+		"Route: <sip:ss1.atlanta.example.com;lr>\r\n" +
+		"Route: <sip:ss2.biloxi.example.com;lr>\r\n" +
+		"From: Bob <sip:bob@biloxi.example.com>;tag=314159\r\n" +
+		"To: Alice <sip:alice@atlanta.example.com>;tag=9fxced76sl\r\n" +
+		"Call-ID: 3848276298220188511@atlanta.example.com\r\n" +
+		"CSeq: 1 BYE\r\n\r\n"
+	if got != want {
+		t.Errorf("BYE of the UAS:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestDigestResponse(t *testing.T) {
 	for _, c := range []struct {
 		name      string

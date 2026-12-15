@@ -149,11 +149,13 @@ func (u *UA) isStray(m *sip.Message) bool {
 	}
 }
 
-// remember records what later sends need: the Call-ID, and where each
-// request came from so its responses go back there.
+// remember records what later sends need: the Call-ID, where each
+// request came from so its responses go back there, and the state of the
+// calls.
 func (u *UA) remember(r Incoming) {
 	u.known[r.Msg.CallID()] = true
 	if r.Msg.IsRequest() {
 		u.requestSrc[requestKey(r.Msg)] = r.Src
 	}
+	u.track(r.Msg, false, r.Src)
 }

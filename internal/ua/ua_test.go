@@ -1,6 +1,7 @@
 package ua
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -326,6 +327,73 @@ func TestExpectNone(t *testing.T) {
 	}
 	if err := bob.ExpectNone(t.Context(), 0); err == nil {
 		t.Error("a queued message must fail ExpectNone(0)")
+	}
+}
+
+func TestExpectNoneCanceledWithBusyInbox(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	u := &UA{inbox: make(chan Incoming, 2)}
+	stray := Incoming{Msg: &sip.Message{StartLine: "SIP/2.0 200 OK"}}
+	u.inbox <- stray
+	u.inbox <- stray
+	seen := 0
+	u.opts.OnEvent = func(ev Event) {
+		seen++
+		cancel()
+		// Keep the inbox ready, with a bound so a regression cannot hang.
+		if seen < 100 {
+			u.inbox <- stray
+		}
+	}
+	if err := u.ExpectNone(ctx, time.Hour); err != context.Canceled || seen != 1 {
+		t.Errorf("got %v after %d stray messages, want cancellation after one", err, seen)
+	}
+}
+
+func TestExpectDeadlineAfterSkip(t *testing.T) {
+	u := &UA{inbox: make(chan Incoming, 2), known: map[string]bool{"call": true}}
+	ringing := &sip.Message{StartLine: "SIP/2.0 180 Ringing"}
+	ringing.Add("Call-ID", "call")
+	ok := &sip.Message{StartLine: "SIP/2.0 200 OK"}
+	ok.Add("Call-ID", "call")
+	u.inbox <- Incoming{Msg: ringing}
+	u.opts.OnEvent = func(ev Event) {
+		if ev.Kind == Skipped {
+			u.opts.OnEvent = nil
+			// More messages arrive after the deadline, while logging the 180.
+			time.Sleep(10 * time.Millisecond)
+			u.inbox <- Incoming{Msg: ringing, At: time.Now()}
+			u.inbox <- Incoming{Msg: ok, At: time.Now()}
+		}
+	}
+	spec := Spec{Want: []string{"200"}, Skip: []string{"180"}, Timeout: time.Millisecond}
+	if _, err := u.Expect(t.Context(), spec); err == nil || err.Error() != "expect 200: timeout after 1 ms" {
+		t.Fatalf("want timeout after the 180, got %v", err)
+	}
+	// A zero-timeout poll still sees the queued answer behind the 180.
+	spec.Timeout = 0
+	if got, err := u.Expect(t.Context(), spec); err != nil || got.Msg != ok {
+		t.Errorf("queued 200 lost after timeout: %v", err)
+	}
+}
+
+func TestExpectNoneOnlyChecksInitialQueueAtZero(t *testing.T) {
+	u := &UA{inbox: make(chan Incoming, 2), known: map[string]bool{"call": true}}
+	stray := &sip.Message{StartLine: "SIP/2.0 200 OK"}
+	ok := stray.Clone()
+	ok.Add("Call-ID", "call")
+	u.inbox <- Incoming{Msg: stray}
+	u.opts.OnEvent = func(ev Event) {
+		if ev.Kind == Stray {
+			u.inbox <- Incoming{Msg: ok, At: time.Now()}
+		}
+	}
+	if err := u.ExpectNone(t.Context(), 0); err != nil {
+		t.Fatalf("message arrived after the poll started: %v", err)
+	}
+	if err := u.ExpectNone(t.Context(), 0); err == nil {
+		t.Error("second poll missed the queued message")
 	}
 }
 

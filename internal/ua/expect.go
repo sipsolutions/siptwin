@@ -60,10 +60,10 @@ func key(m *sip.Message) string {
 // run is interrupted. When the failure is a message, Expect returns that
 // message along with the error.
 func (u *UA) Expect(ctx context.Context, spec Spec) (Incoming, error) {
-	timer := time.NewTimer(spec.Timeout)
-	defer timer.Stop()
+	wait := u.newWait(spec.Timeout)
+	defer wait.timer.Stop()
 	for {
-		r, ok, err := u.next(ctx, timer.C)
+		r, ok, err := wait.next(ctx)
 		switch {
 		case err != nil:
 			return Incoming{}, err
@@ -93,9 +93,9 @@ func (u *UA) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 // The returned error describes a test failure, except ctx.Err() when the
 // run is interrupted.
 func (u *UA) ExpectNone(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	r, ok, err := u.next(ctx, timer.C)
+	wait := u.newWait(d)
+	defer wait.timer.Stop()
+	r, ok, err := wait.next(ctx)
 	if err != nil || !ok {
 		return err
 	}
@@ -103,23 +103,45 @@ func (u *UA) ExpectNone(ctx context.Context, d time.Duration) error {
 	return fmt.Errorf("expect_none: unexpected %s within %d ms", r.Msg.Summary(), d.Milliseconds())
 }
 
-// next returns the next message of the test. Stray messages are logged
-// and dropped. ok is false when deadline fires first. A message already
-// in the inbox is returned even when deadline has fired.
-func (u *UA) next(ctx context.Context, deadline <-chan time.Time) (r Incoming, ok bool, err error) {
+// A wait sees messages already queued even with a zero timeout. Count
+// them once so neither stray nor skipped messages extend the wait.
+type inboxWait struct {
+	ua     *UA
+	queued int
+	timer  *time.Timer
+}
+
+func (u *UA) newWait(d time.Duration) inboxWait {
+	return inboxWait{ua: u, queued: len(u.inbox), timer: time.NewTimer(d)}
+}
+
+// next drops stray messages and returns the next message of the test.
+// ok is false on timeout. Cancellation takes priority even while draining.
+func (w *inboxWait) next(ctx context.Context) (r Incoming, ok bool, err error) {
 	for {
-		select {
-		case r = <-u.inbox:
-		default:
+		if err := ctx.Err(); err != nil {
+			return Incoming{}, false, err
+		}
+		if w.queued > 0 {
+			// Only the script reads the inbox during a wait.
+			w.queued--
+			r = <-w.ua.inbox
+		} else {
+			// A ready inbox must not win a select against an expired timer.
+			select {
+			case <-w.timer.C:
+				return Incoming{}, false, nil
+			default:
+			}
 			select {
 			case <-ctx.Done():
 				return Incoming{}, false, ctx.Err()
-			case <-deadline:
+			case <-w.timer.C:
 				return Incoming{}, false, nil
-			case r = <-u.inbox:
+			case r = <-w.ua.inbox:
 			}
 		}
-		if u.accept(r) {
+		if w.ua.accept(r) {
 			return r, true, nil
 		}
 	}

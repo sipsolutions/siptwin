@@ -582,6 +582,37 @@ sleep(10000)
 	}
 }
 
+// TestRetransmission plays a SUT that lost alice's INVITE: bob, with
+// auto_retransmit = false, takes the INVITE and the copy alice sends T1
+// later, then answers.
+func TestRetransmission(t *testing.T) {
+	res, log := runLua(t, `
+local bob   = ua { name = "bob",   bind = "127.0.0.1:0", auto_retransmit = false }
+local alice = ua { name = "alice", bind = "127.0.0.1:0",
+                   remote = bob.local_ip .. ":" .. bob.local_port }
+local inv = alice:send [[
+INVITE sip:bob@{{remote_ip}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: {{call_id}}
+CSeq: 1 INVITE
+Contact: <sip:alice@{{local_ip}}:{{local_port}}>
+]]
+local first = bob:expect("INVITE")
+local copy = bob:expect("INVITE")
+check(copy.retransmission and not first.retransmission, "the second INVITE is a copy")
+check(copy.time - first.time >= 450, "the copy came after T1: " .. (copy.time - first.time) .. " ms")
+bob:reply(first, 200)
+alice:ack(inv, alice:expect(200))
+bob:expect("ACK")
+`)
+	wantStatus(t, res, log, Pass)
+	if n := strings.Count(log, "INVITE sip:bob@127.0.0.1 (retransmission)"); n != 2 {
+		t.Errorf("%d log lines of the copy, want 2 (alice sends it, bob takes it):\n%s", n, log)
+	}
+}
+
 // TestEarlierCallIDsAreStray runs two files with one Runner. A request of
 // the first file's call that reaches the second file, as a late
 // retransmission from the SUT would, is stray there.

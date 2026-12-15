@@ -86,7 +86,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 			e.failNow(L, fmt.Sprintf("register: %s refused the credentials of %s", in.Msg.Summary(), user))
 		}
 	}
-	L.Push(newMessage(L, in.Msg, in.Src, in.At))
+	L.Push(newReceived(L, in))
 	return 1
 }
 

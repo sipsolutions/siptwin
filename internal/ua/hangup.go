@@ -141,7 +141,7 @@ func (u *UA) take(deadline <-chan time.Time) bool {
 	if !ok {
 		return false
 	}
-	u.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: r.Msg})
+	u.taken(Received, r)
 	if method := r.Msg.Method(); method == "BYE" || method == "CANCEL" {
 		u.sendBuilt(sip.NewResponse(r.Msg, 200, "", u.tag), r.Src)
 	}

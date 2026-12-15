@@ -10,18 +10,28 @@ import (
 
 	"siptwin/internal/sdp"
 	"siptwin/internal/sip"
+	"siptwin/internal/ua"
 )
 
 // messageObj is the Lua object for a SIP message.
 type messageObj struct {
-	msg *sip.Message
-	src netip.AddrPort // where the message came from; invalid for messages built here
-	at  time.Time      // when the message was sent or received; zero for a message not sent
+	msg           *sip.Message
+	src           netip.AddrPort // where the message came from; invalid for messages built here
+	at            time.Time      // when the message was sent or received; zero for a message not sent
+	retransmitted bool           // a copy of a message already received
 }
 
 func newMessage(L *lua.LState, m *sip.Message, src netip.AddrPort, at time.Time) *lua.LUserData {
 	ud := L.NewUserData()
 	ud.Value = &messageObj{msg: m, src: src, at: at}
+	L.SetMetatable(ud, L.GetTypeMetatable("message"))
+	return ud
+}
+
+// newReceived returns a message the script took from the network.
+func newReceived(L *lua.LState, in ua.Incoming) *lua.LUserData {
+	ud := L.NewUserData()
+	ud.Value = &messageObj{msg: in.Msg, src: in.Src, at: in.At, retransmitted: in.Retransmitted}
 	L.SetMetatable(ud, L.GetTypeMetatable("message"))
 	return ud
 }
@@ -119,6 +129,8 @@ func messageField(L *lua.LState, obj *messageObj, key string) lua.LValue {
 		if !obj.at.IsZero() {
 			return lua.LNumber(obj.at.UnixMilli())
 		}
+	case "retransmission":
+		return lua.LBool(obj.retransmitted)
 	}
 	return lua.LNil
 }

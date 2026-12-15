@@ -1,11 +1,13 @@
 // Package ua is one SIP user-agent (UA) played by siptwin: a UDP socket, a
 // reader goroutine and an inbox of received messages.
 //
-// Two goroutines touch a UA:
-//   - the reader goroutine drops keepalives, unparseable datagrams and
-//     retransmissions, answers out-of-dialog OPTIONS, and queues the rest;
+// Goroutines that touch a UA:
+//   - the reader goroutine drops keepalives and unparseable datagrams,
+//     answers out-of-dialog OPTIONS, handles retransmissions
+//     (retransmit.go), and queues the rest;
 //   - the script goroutine calls every exported method. Hangup, which
-//     runs once the script has ended, may run on a goroutine of its own.
+//     runs once the script has ended, may run on a goroutine of its own;
+//   - one repeat goroutine per message being retransmitted.
 //
 // Fields marked "script goroutine only" need no locking for that reason.
 package ua
@@ -28,14 +30,16 @@ import (
 
 // Options configures a UA.
 type Options struct {
-	Name        string
-	Bind        string          // "ip:port", ":port", "ip", or "" for any free port
-	Remote      string          // "ip:port" or "ip" (port 5060) requests are sent to; may be empty
-	AutoOptions bool            // answer out-of-dialog OPTIONS with 200 OK
-	OldCallIDs  map[string]bool // Call-IDs of earlier test files; read-only
-	NewID       func() string   // makes Call-IDs, tags and branches; random when nil
-	Tap         func(at time.Time, src, dst netip.AddrPort, datagram []byte)
-	OnEvent     func(Event) // called from both goroutines; may be nil
+	Name           string
+	Bind           string          // "ip:port", ":port", "ip", or "" for any free port
+	Remote         string          // "ip:port" or "ip" (port 5060) requests are sent to; may be empty
+	AutoOptions    bool            // answer out-of-dialog OPTIONS with 200 OK
+	AutoRetransmit bool            // retransmit (retransmit.go); when off, copies of messages reach Expect
+	T1, T2         time.Duration   // retransmission timers; 500 ms and 4 s when zero
+	OldCallIDs     map[string]bool // Call-IDs of earlier test files; read-only
+	NewID          func() string   // makes Call-IDs, tags and branches; random when nil
+	Tap            func(at time.Time, src, dst netip.AddrPort, datagram []byte)
+	OnEvent        func(Event) // called from both goroutines; may be nil
 }
 
 // UA is one SIP endpoint.
@@ -49,6 +53,7 @@ type UA struct {
 	done       chan struct{}
 	closeOnce  sync.Once
 	wg         sync.WaitGroup
+	rt         *retransmissions
 
 	// Script goroutine only.
 	callID     string
@@ -60,15 +65,22 @@ type UA struct {
 
 // Incoming is a message taken from the network.
 type Incoming struct {
-	Msg *sip.Message
-	Src netip.AddrPort
-	At  time.Time
+	Msg           *sip.Message
+	Src           netip.AddrPort
+	At            time.Time
+	Retransmitted bool // a copy of a message already received (AutoRetransmit off)
 }
 
 // New opens the UA's socket and starts its reader goroutine.
 func New(opts Options) (*UA, error) {
 	if opts.NewID == nil {
 		opts.NewID = randomID
+	}
+	if opts.T1 == 0 {
+		opts.T1 = 500 * time.Millisecond
+	}
+	if opts.T2 == 0 {
+		opts.T2 = 4 * time.Second
 	}
 	bind, err := parseBind(opts.Bind)
 	if err != nil {
@@ -94,6 +106,7 @@ func New(opts Options) (*UA, error) {
 		optionsTag: opts.NewID(),
 		inbox:      make(chan Incoming, 256),
 		done:       make(chan struct{}),
+		rt:         newRetransmissions(),
 		known:      make(map[string]bool),
 		requestSrc: make(map[string]netip.AddrPort),
 	}
@@ -209,6 +222,9 @@ func requestKey(m *sip.Message) string {
 // parsed datagram, used for logs and to learn the Call-IDs of the test; it
 // is nil when the datagram is not valid SIP (a raw send).
 func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
+	if m != nil && u.opts.AutoRetransmit {
+		u.record(datagram, m, dst)
+	}
 	if _, err := u.conn.WriteToUDPAddrPort(datagram, dst); err != nil {
 		return time.Time{}, fmt.Errorf("UA %s: send to %s: %w", u.opts.Name, dst, err)
 	}
@@ -225,8 +241,8 @@ func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Tim
 	return at, nil
 }
 
-// Close stops the reader goroutine and closes the socket. It may be called
-// more than once.
+// Close stops the reader and repeat goroutines and closes the socket. It
+// may be called more than once.
 func (u *UA) Close() {
 	u.closeOnce.Do(func() {
 		close(u.done)
@@ -256,16 +272,21 @@ func (u *UA) read() {
 			u.event(Event{Time: at, Kind: Dropped, Peer: src, Text: err.Error()})
 			continue
 		}
-		if dups.Seen(src.String(), datagram) {
-			u.event(Event{Time: at, Kind: Retransmission, Peer: src, Msg: m})
-			continue
-		}
+		copied := dups.Seen(src.String(), datagram)
 		if u.opts.AutoOptions && m.Method() == "OPTIONS" && m.ToTag() == "" {
 			u.answerOptions(m, src)
 			continue
 		}
+		if u.opts.AutoRetransmit {
+			u.stopRepeats(m)
+			if copied {
+				u.event(Event{Time: at, Kind: Retransmission, Peer: src, Msg: m})
+				u.answerCopy(m)
+				continue
+			}
+		}
 		select {
-		case u.inbox <- Incoming{Msg: m, Src: src, At: at}:
+		case u.inbox <- Incoming{Msg: m, Src: src, At: at, Retransmitted: copied}:
 		case <-u.done:
 			return
 		}

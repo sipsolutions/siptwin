@@ -59,6 +59,25 @@ $ siptwin run --vars dev1.vars uac.lua
 ```
 
 
+### Retransmissions
+
+The UAs retransmit over UDP as RFC 3261 says, so one lost packet doesn't fail a test:
+
+- **Requests:** a request other than ACK is sent again 500 ms later, then 1 s, 2 s, 4 s… apart, until its response comes. For an INVITE, any response stops the repeats and the interval keeps doubling. Other requests wait for a final response, and their interval stops at 4 s.
+- **Final responses to an INVITE** are sent again 500 ms, 1 s, 2 s, then 4 s apart, until the ACK comes.
+- **Copies from the SUT:** a copy of a request the UA answered gets the last response again, and a copy of a final response it ACKed gets the ACK again. Copies never reach the script, and are logged as `WARN retransmission of ...`.
+- **Giving up:** after 32 s, the repeats stop; by then the script's `expect` has failed.
+
+The log marks what is sent again with `(retransmission)`. `ua{ auto_retransmit = false }` turns all this off, to check the SUT's own retransmissions: the UA sends each message once, and the SUT's copies reach `expect` with `m.retransmission` set:
+
+```lua
+local ok = alice:expect { 200, skip = { 100, 180 } }
+local again = alice:expect(200)          -- no ACK yet, so the SUT repeats its 200
+check(again.retransmission and again.time - ok.time >= 450, "the SUT repeats its 200 after T1")
+alice:ack(inv, again)
+```
+
+
 ## Write a scenario
 
 The system under test (SUT) is the SIP server you test. Each endpoint that talks to it is a *user-agent* (UA), with its own UDP socket.
@@ -170,7 +189,7 @@ All times are in milliseconds.
 
 | Call | What it does |
 |---|---|
-| `ua{ name, bind, remote, rtp_port, auto_options }` | Creates a SIP user-agent. Only `name` is required. `bind` is `"ip:port"`, `":port"` or `"ip"`; without it, the user-agent takes a free port. `remote` is the `"ip[:port]"` requests go to (port 5060 when omitted). The UA answers OPTIONS pings by itself unless `auto_options = false`. |
+| `ua{ name, bind, remote, rtp_port, auto_options, auto_retransmit }` | Creates a SIP user-agent. Only `name` is required. `bind` is `"ip:port"`, `":port"` or `"ip"`; without it, the user-agent takes a free port. `remote` is the `"ip[:port]"` requests go to (port 5060 when omitted). The UA answers OPTIONS pings by itself unless `auto_options = false`, and handles retransmissions by itself unless `auto_retransmit = false` (see [Retransmissions](#retransmissions)). |
 | `a.name`, `a.local_ip`, `a.local_port`, `a.remote_ip`, `a.remote_port`, `a.rtp_port`, `a.call_id`, `a.tag` | The UA's values, also usable in templates. |
 | `a:new_call()` | Starts a new call: a new Call-ID and tag. |
 
@@ -204,6 +223,7 @@ The `headers` option is a table `{Name = value}`, or text with one header per li
 |---|---|
 | `m.status`, `m.reason`, `m.method`, `m.uri`, `m.call_id`, `m.cseq`, `m.cseq_method`, `m.from_user`, `m.from_tag`, `m.to_user`, `m.to_tag`, `m.src`, `m.body` | The message's fields. |
 | `m.sdp` | The body as an SDP object. It is a copy: edit it, then set it back with `m.sdp = s`. |
+| `m.retransmission` | `true` for a copy of a message already received. Only a UA with `auto_retransmit = false` lets copies reach the script. |
 | `m.time` | When the message was sent or received, as in its log line, in milliseconds since 1970; nil for a message not sent. Subtract two times to check a delay: `check(busy.time - invite.time >= 30000, "486 too early")`. |
 | `m:header(name [, i])`, `m:headers(name)` | The first (or i-th) value of a header, or all its values. |
 | `m:copy(name)` | The header lines as they were written, to paste in a template. |

@@ -49,6 +49,9 @@ func (l *logger) event(file string, ev ua.Event) {
 			what += " + SDP (" + sdp.Parse(string(ev.Msg.Body)).Summary() + ")"
 		}
 	}
+	if ev.Retransmitted {
+		what += " (retransmission)"
+	}
 	switch ev.Kind {
 	case ua.Skipped:
 		what += " (skipped)"
@@ -62,7 +65,7 @@ func (l *logger) event(file string, ev ua.Event) {
 		what = "WARN datagram is not valid SIP: " + what
 	}
 	text := fmt.Sprintf("%s %s  %s %s %s  %s\n", clock(ev.Time), file, ev.UA, arrow, ev.Peer, what)
-	if l.verbose && ev.Msg != nil && (ev.Kind == ua.Sent || ev.Kind == ua.Received) {
+	if l.verbose && ev.Msg != nil && !ev.Retransmitted && (ev.Kind == ua.Sent || ev.Kind == ua.Received) {
 		text += indent(ev.Msg.String())
 	}
 	l.printf("%s", text)

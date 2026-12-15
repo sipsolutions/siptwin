@@ -105,7 +105,7 @@ func checkUA(L *lua.LState, n int) *uaObj {
 	return nil
 }
 
-// ua{ name, bind?, remote?, rtp_port?, auto_options? }
+// ua{ name, bind?, remote?, rtp_port?, auto_options?, auto_retransmit? }
 func (e *Env) newUA(L *lua.LState) int {
 	opts := L.CheckTable(1)
 	name := lua.LVAsString(opts.RawGetString("name"))
@@ -113,14 +113,15 @@ func (e *Env) newUA(L *lua.LState) int {
 		L.ArgError(1, "ua{} needs a name")
 	}
 	a, err := ua.New(ua.Options{
-		Name:        name,
-		Bind:        lua.LVAsString(opts.RawGetString("bind")),
-		Remote:      lua.LVAsString(opts.RawGetString("remote")),
-		AutoOptions: opts.RawGetString("auto_options") != lua.LFalse,
-		OldCallIDs:  e.OldCallIDs,
-		NewID:       e.NewID,
-		Tap:         e.Tap,
-		OnEvent:     e.OnEvent,
+		Name:           name,
+		Bind:           lua.LVAsString(opts.RawGetString("bind")),
+		Remote:         lua.LVAsString(opts.RawGetString("remote")),
+		AutoOptions:    opts.RawGetString("auto_options") != lua.LFalse,
+		AutoRetransmit: opts.RawGetString("auto_retransmit") != lua.LFalse,
+		OldCallIDs:     e.OldCallIDs,
+		NewID:          e.NewID,
+		Tap:            e.Tap,
+		OnEvent:        e.OnEvent,
 	})
 	if err != nil {
 		L.RaiseError("%v", err)
@@ -369,7 +370,7 @@ func (e *Env) uaExpect(L *lua.LState) int {
 		}
 		e.failNow(L, err.Error())
 	}
-	L.Push(newMessage(L, in.Msg, in.Src, in.At))
+	L.Push(newReceived(L, in))
 	return 1
 }
 

@@ -73,15 +73,15 @@ func (u *UA) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 		m := r.Msg
 		switch {
 		case spec.matches(m):
-			u.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: m})
+			u.taken(Received, r)
 			return r, nil
 		case spec.skips(m):
-			u.event(Event{Time: r.At, Kind: Skipped, Peer: r.Src, Msg: m})
+			u.taken(Skipped, r)
 			if code := m.StatusCode(); code > 100 && code < 200 && m.Requires("100rel") {
 				return r, fmt.Errorf("expect %s: skipped %s requires 100rel, so the SUT waits for a PRACK: expect it instead of skipping it", spec, m.Summary())
 			}
 		default:
-			u.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: m})
+			u.taken(Received, r)
 			return r, fmt.Errorf("expect %s: unexpected %s", spec, m.Summary())
 		}
 	}
@@ -99,7 +99,7 @@ func (u *UA) ExpectNone(ctx context.Context, d time.Duration) error {
 	if err != nil || !ok {
 		return err
 	}
-	u.event(Event{Time: r.At, Kind: Received, Peer: r.Src, Msg: r.Msg})
+	u.taken(Received, r)
 	return fmt.Errorf("expect_none: unexpected %s within %d ms", r.Msg.Summary(), d.Milliseconds())
 }
 
@@ -120,7 +120,7 @@ func (u *UA) next(ctx context.Context, deadline <-chan time.Time) (r Incoming, o
 			}
 		}
 		if u.isStray(r.Msg) {
-			u.event(Event{Time: r.At, Kind: Stray, Peer: r.Src, Msg: r.Msg})
+			u.taken(Stray, r)
 			continue
 		}
 		u.remember(r)
@@ -151,11 +151,18 @@ func (u *UA) isStray(m *sip.Message) bool {
 
 // remember records what later sends need: the Call-ID, where each
 // request came from so its responses go back there, and the state of the
-// calls.
+// calls, which a copy of a message does not change.
 func (u *UA) remember(r Incoming) {
 	u.known[r.Msg.CallID()] = true
 	if r.Msg.IsRequest() {
 		u.requestSrc[requestKey(r.Msg)] = r.Src
 	}
-	u.track(r.Msg, false, r.Src)
+	if !r.Retransmitted {
+		u.track(r.Msg, false, r.Src)
+	}
+}
+
+// taken logs a message taken from the inbox.
+func (u *UA) taken(kind EventKind, r Incoming) {
+	u.event(Event{Time: r.At, Kind: kind, Peer: r.Src, Msg: r.Msg, Retransmitted: r.Retransmitted})
 }

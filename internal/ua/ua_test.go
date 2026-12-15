@@ -37,16 +37,17 @@ func (e *events) count(kind EventKind) int {
 	return n
 }
 
-// pair starts bob, then alice with bob as her remote.
+// pair starts bob, then alice with bob as her remote, both with the
+// defaults of scripts.
 func pair(t *testing.T, log *events) (alice, bob *UA) {
 	t.Helper()
 	var err error
-	bob, err = New(Options{Name: "bob", Bind: "127.0.0.1:0", AutoOptions: true, NewID: counter("b"), OnEvent: log.add})
+	bob, err = New(Options{Name: "bob", Bind: "127.0.0.1:0", AutoOptions: true, AutoRetransmit: true, NewID: counter("b"), OnEvent: log.add})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { bob.Close() })
-	alice, err = New(Options{Name: "alice", Bind: "127.0.0.1:0", Remote: bob.LocalAddr().String(), AutoOptions: true, NewID: counter("a"), OnEvent: log.add})
+	alice, err = New(Options{Name: "alice", Bind: "127.0.0.1:0", Remote: bob.LocalAddr().String(), AutoOptions: true, AutoRetransmit: true, NewID: counter("a"), OnEvent: log.add})
 	if err != nil {
 		t.Fatal(err)
 	}

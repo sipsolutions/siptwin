@@ -548,6 +548,40 @@ alice:expect { 200, skip = { 180 }, timeout = 50 }`, Fail, []string{"ending the 
 	}
 }
 
+// TestHangupWhenInterrupted cancels the run while a call is up, as Ctrl-C
+// does, and checks that the call is ended. --timeout cancels the same way.
+func TestHangupWhenInterrupted(t *testing.T) {
+	const code = setup + `
+alice:send [[
+INVITE sip:bob@{{remote_ip}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: {{call_id}}
+CSeq: 1 INVITE
+Contact: <sip:alice@{{local_ip}}:{{local_port}}>
+]]
+bob:reply(bob:expect("INVITE"), 200)
+alice:expect(200)
+sleep(10000)
+`
+	file := filepath.Join(t.TempDir(), "test.lua")
+	if err := os.WriteFile(file, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	time.AfterFunc(300*time.Millisecond, cancel)
+	var log bytes.Buffer
+	res := New(Options{Log: &log, NewID: counterIDs()}).Run(ctx, file)
+	wantStatus(t, res, log.String(), Error)
+	for _, line := range []string{"ending the calls left up", "ACK sip:", "BYE sip:", "200 OK (BYE)"} {
+		if !strings.Contains(log.String(), line) {
+			t.Errorf("log has no %q:\n%s", line, log.String())
+		}
+	}
+}
+
 // TestEarlierCallIDsAreStray runs two files with one Runner. A request of
 // the first file's call that reaches the second file, as a late
 // retransmission from the SUT would, is stray there.
@@ -754,8 +788,9 @@ bob:expect("MESSAGE")
 func TestInterrupt(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "slow.lua")
 	os.WriteFile(file, []byte(`sleep(10000)`), 0o644)
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	time.AfterFunc(100*time.Millisecond, cancel)
 	start := time.Now()
 	res := New(Options{}).Run(ctx, file)
 	if res.Status != Error || res.Err != "interrupted" || time.Since(start) > 2*time.Second {

@@ -128,7 +128,7 @@ func (e *Env) failNow(L *lua.LState, msg string) {
 	L.Error(e.stop, 0)
 }
 
-// interrupted ends the file when the run is cancelled (Ctrl-C).
+// interrupted ends the file when the run is cancelled (Ctrl-C or --timeout).
 func interrupted(L *lua.LState) {
 	L.RaiseError("interrupted")
 }

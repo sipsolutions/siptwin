@@ -23,17 +23,20 @@ siptwin run [flags] file.lua...
       --vars path       read vars from a file of key=value lines; -v wins over it
       --pcap path       record all SIP and RTP traffic to a pcap file
       --verbose         log full messages, not only their first line
+      --timeout 10m     stop the run after this long (default: no limit)
 ```
 
 The files run one after another, and each one ends with a result:
 
 - **PASS**: every check passed.
 - **FAIL**: a check, an expect or `fail()` failed.
-- **ERROR**: the script is broken (a Lua error, a missing file), or the run was interrupted.
+- **ERROR**: the script is broken (a Lua error, a missing file), or the run was interrupted (Ctrl-C) or reached `--timeout`.
 
-The exit code is 0 when all files pass, 1 when one fails, and 2 on an error or a bad command line.
+Ctrl-C and `--timeout` stop the file that runs, with ERROR `interrupted` or `run timeout`, and the files after it are counted as not run: `1 passed, 0 failed, 1 error(s), 2 not run`.
 
-When a file fails or has an error while a call is still up, siptwin ends the call before the next file, so the SUT keeps no half-open call. It logs `ending the calls left up`, then sends a CANCEL for an INVITE that still rings, a 487 for an INVITE it received and never answered, and a BYE in an answered call. It also ACKs the final responses the script did not, and answers the SUT's BYE or CANCEL with 200. It waits at most one second for the SUT's answers.
+The exit code is 0 when all files pass, 1 when one fails, and 2 on an error, a file not run, or a bad command line.
+
+When a file fails, has an error or is stopped (Ctrl-C, `--timeout`) while a call is still up, siptwin ends the call before the next file, so the SUT keeps no half-open call. It logs `ending the calls left up`, then sends a CANCEL for an INVITE that still rings, a 487 for an INVITE it received and never answered, and a BYE in an answered call. It also ACKs the final responses the script did not, and answers the SUT's BYE or CANCEL with 200. It waits at most one second for the SUT's answers.
 
 ```
 $ siptwin run -v sut=10.0.0.2:5060 uac.lua

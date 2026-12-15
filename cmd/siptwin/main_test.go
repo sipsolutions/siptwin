@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func runCLI(args ...string) (code int, stdout, stderr string) {
@@ -58,6 +59,20 @@ func TestRunExitCodes(t *testing.T) {
 	}
 	if code, _, _ = runCLI("run", "--help"); code != exitPass {
 		t.Errorf("--help: got %d", code)
+	}
+}
+
+func TestRunTimeout(t *testing.T) {
+	slow := filepath.Join(t.TempDir(), "slow.lua")
+	os.WriteFile(slow, []byte(`sleep(10000)`), 0o644)
+	start := time.Now()
+	code, out, _ := runCLI("run", "--timeout", "200ms", slow, slow)
+	if code != exitError || !strings.Contains(out, "ERROR slow  run timeout") ||
+		!strings.Contains(out, "0 passed, 0 failed, 1 error(s), 1 not run") {
+		t.Errorf("code %d\n%s", code, out)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("took %v: the run must stop at the timeout", took)
 	}
 }
 

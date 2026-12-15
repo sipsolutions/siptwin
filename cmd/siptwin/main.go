@@ -104,6 +104,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	varsPath := fs.String("vars", "", "read vars from a file of key=value lines; -v overrides them")
 	pcapPath := fs.String("pcap", "", "write all SIP and RTP traffic to this pcap file")
 	verbose := fs.Bool("verbose", false, "log full messages, not only their first line")
+	timeout := fs.Duration("timeout", 0, "stop the run after this long, such as 90s or 10m (default: no limit)")
 	if code, ok := parseFlags(fs, args, stderr); !ok {
 		return code
 	}
@@ -120,6 +121,11 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *timeout)
+		defer cancel()
+	}
 
 	opts := runner.Options{Vars: varMap, Log: stdout, Verbose: *verbose}
 	var pcap *capture.Writer
@@ -132,9 +138,10 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 	}
 
 	r := runner.New(opts)
-	var passed, failed, errored int
-	for _, file := range files {
+	var passed, failed, errored, notRun int
+	for i, file := range files {
 		if ctx.Err() != nil {
+			notRun = len(files) - i
 			break
 		}
 		switch r.Run(ctx, file).Status {
@@ -146,7 +153,11 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 			errored++
 		}
 	}
-	fmt.Fprintf(stdout, "%d passed, %d failed, %d error(s)\n", passed, failed, errored)
+	summary := fmt.Sprintf("%d passed, %d failed, %d error(s)", passed, failed, errored)
+	if notRun > 0 {
+		summary += fmt.Sprintf(", %d not run", notRun)
+	}
+	fmt.Fprintln(stdout, summary)
 
 	if pcap != nil {
 		if err := pcap.Close(); err != nil {
@@ -155,7 +166,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	switch {
-	case errored > 0:
+	case errored > 0 || notRun > 0:
 		return exitError
 	case failed > 0:
 		return exitFail

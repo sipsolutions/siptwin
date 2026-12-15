@@ -33,7 +33,7 @@ type Status int
 const (
 	Pass  Status = iota
 	Fail         // a check, expect or fail() failed
-	Error        // the script itself is broken, or the run was interrupted
+	Error        // the script itself is broken, or the run was interrupted or timed out
 )
 
 func (s Status) String() string {
@@ -96,6 +96,8 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 
 	res := Result{File: file, Failures: env.Failures, Duration: time.Since(start)}
 	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		res.Status, res.Err = Error, "run timeout"
 	case ctx.Err() != nil:
 		res.Status, res.Err = Error, "interrupted"
 	case err != nil && !env.IsStop(err):

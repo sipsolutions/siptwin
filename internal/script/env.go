@@ -70,6 +70,7 @@ func (e *Env) Open(ctx context.Context, L *lua.LState) {
 	openMessage(L)
 	openSDP(L)
 	e.openUA(L)
+	e.openRTP(L)
 }
 
 // IsStop reports whether a Lua error is the one raised after a failure.

@@ -1,0 +1,67 @@
+package script
+
+import (
+	"time"
+
+	lua "github.com/yuin/gopher-lua"
+
+	"siptwin/internal/ua"
+)
+
+// A cancelled run interrupts the script without recording a test failure.
+func (e *Env) expectFailed(L *lua.LState, msg string) {
+	if e.ctx.Err() != nil {
+		interrupted(L)
+	}
+	e.failNow(L, msg)
+}
+
+// a:expect(spec) -> the received message
+func (e *Env) uaExpect(L *lua.LState) int {
+	a := checkUA(L, 1)
+	spec := parseSpec(L, 2)
+	in, err := a.sip.Expect(e.ctx, spec)
+	if err != nil {
+		e.expectFailed(L, err.Error())
+	}
+	return pushReceived(L, in)
+}
+
+// a:expect_none(ms)
+func (e *Env) uaExpectNone(L *lua.LState) int {
+	a := checkUA(L, 1)
+	ms := L.CheckNumber(2)
+	if err := a.sip.ExpectNone(e.ctx, milliseconds(ms)); err != nil {
+		e.expectFailed(L, err.Error())
+	}
+	return 0
+}
+
+const specUsage = `expect a method ("INVITE"), a status (200) or a table ({200, 486, method = "INVITE"})`
+
+// parseSpec reads "INVITE", 200 or {200, 486, method=, skip=, timeout=}.
+func parseSpec(L *lua.LState, n int) ua.Spec {
+	var spec ua.Spec
+	t, ok := L.Get(n).(*lua.LTable)
+	if !ok {
+		t = L.NewTable()
+		t.Append(L.Get(n))
+	}
+	spec.Method = lua.LVAsString(t.RawGetString("method"))
+	spec.Timeout = durationOption(t, "timeout", 5*time.Second)
+	if skip, ok := t.RawGetString("skip").(*lua.LTable); ok {
+		skip.ForEach(func(_, s lua.LValue) { spec.Skip = append(spec.Skip, s.String()) })
+	}
+	for i := 1; i <= t.Len(); i++ {
+		switch v := t.RawGetInt(i).(type) {
+		case lua.LNumber, lua.LString:
+			spec.Want = append(spec.Want, v.String())
+		default:
+			L.ArgError(n, specUsage)
+		}
+	}
+	if len(spec.Want) == 0 {
+		L.ArgError(n, specUsage)
+	}
+	return spec
+}

@@ -58,9 +58,9 @@ type UA struct {
 	// Script goroutine only.
 	callID     string
 	tag        string
-	known      map[string]bool           // Call-IDs that belong to this test
-	requestSrc map[string]netip.AddrPort // "Call-ID CSeq" of received requests -> their source
-	calls      []*call                   // INVITE calls, for Hangup (hangup.go)
+	known      map[string]bool                   // Call-IDs that belong to this test
+	requestSrc map[transactionKey]netip.AddrPort // source of each received request
+	calls      []*call                           // INVITE calls, for Hangup (hangup.go)
 }
 
 // Incoming is a message taken from the network.
@@ -108,7 +108,7 @@ func New(opts Options) (*UA, error) {
 		done:       make(chan struct{}),
 		rt:         newRetransmissions(),
 		known:      make(map[string]bool),
-		requestSrc: make(map[string]netip.AddrPort),
+		requestSrc: make(map[transactionKey]netip.AddrPort),
 	}
 	u.NewCall()
 	u.wg.Go(u.read)
@@ -213,9 +213,16 @@ func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 	return u.remote, nil
 }
 
-func requestKey(m *sip.Message) string {
+type transactionKey struct {
+	callID string
+	cseq   int
+	method string
+}
+
+// requestKey identifies a request and its responses by their shared CSeq and Call-ID.
+func requestKey(m *sip.Message) transactionKey {
 	n, method := m.CSeq()
-	return fmt.Sprintf("%s %d %s", m.CallID(), n, method)
+	return transactionKey{callID: m.CallID(), cseq: n, method: method}
 }
 
 // Send writes datagram to dst, and returns when it was sent. m is the

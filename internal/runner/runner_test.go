@@ -103,11 +103,13 @@ X-Same-Branch: {{branch}}
 Call-ID: {{call_id}}
 CSeq: 1 MESSAGE
 X-Literal: {{"{{"}}x}}
+X-Adjacent: a{{1}}{{2}}b
 ]]
 local got = bob:expect("MESSAGE")
 check(tostring(got) == tostring(sent), "bob must receive what alice sent")
 check(got:header("X-Same-Branch") == got:branch(), "one render uses one branch")
 check(got:header("X-Literal") == "{{x}}", "literal {{")
+check(got:header("X-Adjacent") == "a12b", "adjacent expressions")
 check(got:header("Content-Length") == "0", "Content-Length is added")
 check(not string.find(tostring(got), "\r\n\r\n.", 1), "the message ends with the empty line")
 check(select(2, string.gsub(tostring(got), "\r\n\r\n", "")) == 1, "exactly one empty line")
@@ -137,6 +139,16 @@ check(text.body == "hello\nworld\n", "other bodies are kept as written")
 check(text:header("Content-Length") == "12", "Content-Length counts the body")
 `)
 	wantStatus(t, res, log, Pass)
+}
+
+func TestUnclosedExpression(t *testing.T) {
+	res, log := runLua(t, setup+`
+alice:render("MESSAGE sip:bob@x SIP/2.0\nX-Value: {{tag}} {{unfinished")
+`)
+	wantStatus(t, res, log, Error)
+	if !strings.Contains(res.Err, `template: "{{unfinished" has no closing }}`) {
+		t.Errorf("error %q must identify the unclosed expression", res.Err)
+	}
 }
 
 func TestNameLookup(t *testing.T) {

@@ -177,8 +177,18 @@ func TestCopiesGetTheAnswerAgain(t *testing.T) {
 	expect(t, bob, Spec{Want: []string{"INVITE"}})
 	reply(t, bob, inv, 180)
 	s.next("180")
+
+	// A CANCEL shares the INVITE's Call-ID and CSeq number. Each copy
+	// must still get the answer to its own method.
+	cancel := sip.NewCancel(inv)
+	s.send(cancel, bob)
+	expect(t, bob, Spec{Want: []string{"CANCEL"}})
+	reply(t, bob, cancel, 200)
+	s.next("200")
 	s.send(inv, bob)
 	s.next("180")
+	s.send(cancel, bob)
+	s.next("200")
 
 	// A copy of a final response gets the ACK again, and never reaches the
 	// script.

@@ -81,18 +81,18 @@ func (r *renderer) builtin(key string) lua.LValue {
 func (r *renderer) expand(src string) string {
 	var out strings.Builder
 	for {
-		start := strings.Index(src, "{{")
-		if start < 0 {
-			out.WriteString(src)
+		text, rest, found := strings.Cut(src, "{{")
+		out.WriteString(text)
+		if !found {
 			return out.String()
 		}
-		end := strings.Index(src[start+2:], "}}")
-		if end < 0 {
-			r.L.RaiseError("template: %q has no closing }}", src[start:min(len(src), start+40)])
+		expr, tail, found := strings.Cut(rest, "}}")
+		if !found {
+			unclosed := src[len(text):]
+			r.L.RaiseError("template: %q has no closing }}", unclosed[:min(len(unclosed), 40)])
 		}
-		out.WriteString(src[:start])
-		out.WriteString(r.eval(src[start+2 : start+2+end]))
-		src = src[start+2+end+2:]
+		out.WriteString(r.eval(expr))
+		src = tail
 	}
 }
 

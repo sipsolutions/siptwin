@@ -119,13 +119,20 @@ func (u *UA) next(ctx context.Context, deadline <-chan time.Time) (r Incoming, o
 			case r = <-u.inbox:
 			}
 		}
-		if u.isStray(r.Msg) {
-			u.taken(Stray, r)
-			continue
+		if u.accept(r) {
+			return r, true, nil
 		}
-		u.remember(r)
-		return r, true, nil
 	}
+}
+
+// accept logs and drops stray messages and remembers those of this test.
+func (u *UA) accept(r Incoming) bool {
+	if u.isStray(r.Msg) {
+		u.taken(Stray, r)
+		return false
+	}
+	u.remember(r)
+	return true
 }
 
 // isStray reports whether a message is not part of this test: late

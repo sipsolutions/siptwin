@@ -226,6 +226,32 @@ func TestHangupDeadline(t *testing.T) {
 	expect(t, bob, Spec{Want: []string{"CANCEL"}})
 }
 
+func TestHangupWithQueuedStray(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
+
+	stray := sip.NewResponse(inv, 200, "", bob.Tag())
+	stray.Set("Call-ID", "old-call")
+	alice.inbox <- Incoming{Msg: stray, Src: bob.LocalAddr()}
+
+	done := make(chan struct{})
+	go func() {
+		alice.Hangup(time.Now().Add(100 * time.Millisecond))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Hangup blocked past its deadline after a stray response")
+	}
+	if log.count(Stray) != 1 {
+		t.Error("expected the queued response to be logged as stray")
+	}
+	expect(t, bob, Spec{Want: []string{"CANCEL"}})
+}
+
 func TestUnexpectedAndTimeout(t *testing.T) {
 	var log events
 	alice, bob := pair(t, &log)

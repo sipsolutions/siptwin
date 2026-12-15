@@ -1,7 +1,6 @@
 package ua
 
 import (
-	"context"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -118,8 +117,10 @@ func (u *UA) CallsUp() bool {
 func (u *UA) Hangup(deadline time.Time) {
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
-	for len(u.inbox) > 0 {
-		u.take(timer.C)
+	// Only Hangup consumes the inbox now. Drain the queued datagrams
+	// without waiting for another message if the last one is stray.
+	for range len(u.inbox) {
+		u.take(<-u.inbox)
 	}
 	for {
 		for _, c := range u.calls {
@@ -128,24 +129,24 @@ func (u *UA) Hangup(deadline time.Time) {
 		if !u.CallsUp() {
 			return
 		}
-		if !u.take(timer.C) {
+		select {
+		case <-timer.C:
 			return
+		case r := <-u.inbox:
+			u.take(r)
 		}
 	}
 }
 
-// take takes the next message of the test for Hangup, and answers a BYE
-// or a CANCEL with 200. It returns false when deadline fires first.
-func (u *UA) take(deadline <-chan time.Time) bool {
-	r, ok, _ := u.next(context.Background(), deadline)
-	if !ok {
-		return false
+// take processes one queued message for Hangup, answering a BYE or CANCEL with 200.
+func (u *UA) take(r Incoming) {
+	if !u.accept(r) {
+		return
 	}
 	u.taken(Received, r)
 	if method := r.Msg.Method(); method == "BYE" || method == "CANCEL" {
 		u.sendBuilt(sip.NewResponse(r.Msg, 200, "", u.tag), r.Src)
 	}
-	return true
 }
 
 // end sends what the call needs next to be over (see Hangup). What it

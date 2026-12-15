@@ -158,12 +158,106 @@ func TestRetransmitFinalResponse(t *testing.T) {
 	s.send(inv, bob)
 	expect(t, bob, Spec{Want: []string{"INVITE"}})
 	reply(t, bob, inv, 200)
-	s.next("200")
+	ok := s.next("200")
+	// An ACK for a different dialog must leave the 200 running.
+	s.send(request(t, bob, "ACK", 1, ";tag=other"), bob)
+	expect(t, bob, Spec{Want: []string{"ACK"}})
 	for range 3 {
 		s.next("200")
 	}
-	s.send(request(t, bob, "ACK", 1, ";tag=sut"), bob)
+	s.send(sip.NewAck(inv, ok, bob.NewBranch()), bob)
 	s.none(300*time.Millisecond, "the ACK stops the repeats of the 200")
+}
+
+func TestCopiesFromDifferentPeers(t *testing.T) {
+	first, second := newSUT(t), newSUT(t)
+	bob, _ := newUA(t, second, true, time.Minute)
+	one := request(t, bob, "INVITE", 1, "")
+	two := request(t, bob, "INVITE", 1, "")
+
+	// The requests share Call-ID and CSeq. Answer after receiving both
+	// to check the destination lookup as well as the cached responses.
+	first.send(one, bob)
+	inv1 := expect(t, bob, Spec{Want: []string{"INVITE"}})
+	second.send(two, bob)
+	inv2 := expect(t, bob, Spec{Want: []string{"INVITE"}})
+	reply(t, bob, inv1, 180)
+	first.next("180")
+	reply(t, bob, inv2, 486)
+	second.next("486")
+
+	first.send(one, bob)
+	first.next("180")
+	second.send(two, bob)
+	second.next("486")
+}
+
+func TestIdenticalRequestsFromDifferentPeers(t *testing.T) {
+	first, second := newSUT(t), newSUT(t)
+	bob, _ := newUA(t, second, true, time.Minute)
+	inv := request(t, bob, "INVITE", 1, "")
+
+	// Even the top Via is identical. A copy belongs to its UDP source.
+	first.send(inv, bob)
+	reply(t, bob, expect(t, bob, Spec{Want: []string{"INVITE"}}), 180)
+	first.next("180")
+	second.send(inv, bob)
+	reply(t, bob, expect(t, bob, Spec{Want: []string{"INVITE"}}), 183)
+	second.next("183")
+
+	first.send(inv, bob)
+	first.next("180")
+	second.send(inv, bob)
+	second.next("183")
+}
+
+func TestCopiesOfForkedResponses(t *testing.T) {
+	s := newSUT(t)
+	alice, _ := newUA(t, s, true, time.Minute)
+	inv := request(t, alice, "INVITE", 1, "")
+	send(t, alice, inv)
+	s.next("INVITE")
+
+	// Both 200s use the INVITE's branch. Each ACK has a new branch
+	// and goes to the Contact of its own dialog.
+	first := sip.NewResponse(inv, 200, "", "one")
+	first.Add("Contact", "<sip:one@x>")
+	second := sip.NewResponse(inv, 200, "", "two")
+	second.Add("Contact", "<sip:two@x>")
+	for _, ok := range []*sip.Message{first, second} {
+		s.send(ok, alice)
+		got := expect(t, alice, Spec{Want: []string{"200"}})
+		send(t, alice, sip.NewAck(inv, got, alice.NewBranch()))
+		s.next("ACK")
+	}
+
+	s.send(first, alice)
+	ack := s.next("ACK")
+	if ack.ToTag() != first.ToTag() || ack.RequestURI() != first.ContactURI() {
+		t.Errorf("copy of the first 200 got the wrong ACK:\n%s", ack)
+	}
+}
+
+func TestCopiesOfFailedInvites(t *testing.T) {
+	s := newSUT(t)
+	alice, _ := newUA(t, s, true, time.Minute)
+	first := request(t, alice, "INVITE", 1, "")
+	second := request(t, alice, "INVITE", 1, "")
+
+	// Both failures have the same tags. Their ACKs reuse the respective
+	// INVITE branches, so a copy must select the ACK by branch.
+	for _, inv := range []*sip.Message{first, second} {
+		send(t, alice, inv)
+		s.next("INVITE")
+		s.send(response(inv, 486), alice)
+		busy := expect(t, alice, Spec{Want: []string{"486"}})
+		send(t, alice, sip.NewAck(inv, busy, ""))
+		s.next("ACK")
+	}
+	s.send(response(first, 486), alice)
+	if ack := s.next("ACK"); ack.Branch() != first.Branch() {
+		t.Errorf("ACK branch %q, want %q", ack.Branch(), first.Branch())
+	}
 }
 
 func TestCopiesGetTheAnswerAgain(t *testing.T) {

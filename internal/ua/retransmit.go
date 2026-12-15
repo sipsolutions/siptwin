@@ -21,27 +21,60 @@ import (
 //
 // Every repeat gives up after 64*T1, as timers B, F and H do.
 //
-// A copy is a datagram byte-identical to one received from the same
-// source, and a transaction is named by requestKey: Call-ID, CSeq number
-// and method.
+// A copy is a datagram byte-identical to one received from the same source.
+
+// Keep replies to identical requests from different UDP peers separate.
+type responseKey struct {
+	transaction transactionKey
+	peer        netip.AddrPort
+}
+
+// A 2xx and its ACK share a dialog and CSeq number, but have different
+// branches. For a failed INVITE the ACK also shares the INVITE's branch.
+type ackKey struct {
+	callID  string
+	cseq    int
+	fromTag string
+	toTag   string
+	branch  string
+}
+
+func ackKeyFor(m *sip.Message) ackKey {
+	n, _ := m.CSeq()
+	key := ackKey{callID: m.CallID(), cseq: n, fromTag: m.FromTag(), toTag: m.ToTag()}
+	if !is2xx(m) {
+		key.branch = m.Branch()
+	}
+	return key
+}
+
+// An ACK has no status code. Look for a failed INVITE on the same
+// branch first, then a 2xx in the same dialog.
+func matchACK[V any](ack *sip.Message, finals map[ackKey]V) ackKey {
+	key := ackKeyFor(ack)
+	if _, ok := finals[key]; !ok {
+		key.branch = ""
+	}
+	return key
+}
 
 // retransmissions is what the UA repeats and what it answered, keyed by
 // transaction. The script, the reader, Hangup and the repeat goroutines
 // all use it.
 type retransmissions struct {
 	mu        sync.Mutex
-	requests  map[transactionKey]chan struct{} // requests being repeated; closing the channel stops one
-	finals    map[transactionKey]chan struct{} // final responses to INVITEs being repeated
-	responses map[transactionKey]sentMessage   // the last response to each request received
-	acks      map[transactionKey]sentMessage   // the ACK of each final response to an INVITE, by the INVITE's key
+	requests  map[transactionKey]chan struct{} // requests being repeated
+	finals    map[ackKey]chan struct{}         // final responses to INVITEs being repeated
+	responses map[responseKey]*sentMessage     // the last response to each request received
+	acks      map[ackKey]*sentMessage          // received INVITE finals, nil until we send the ACK
 }
 
 func newRetransmissions() *retransmissions {
 	return &retransmissions{
 		requests:  make(map[transactionKey]chan struct{}),
-		finals:    make(map[transactionKey]chan struct{}),
-		responses: make(map[transactionKey]sentMessage),
-		acks:      make(map[transactionKey]sentMessage),
+		finals:    make(map[ackKey]chan struct{}),
+		responses: make(map[responseKey]*sentMessage),
+		acks:      make(map[ackKey]*sentMessage),
 	}
 }
 
@@ -64,28 +97,31 @@ func (u *UA) record(datagram []byte, m *sip.Message, dst netip.AddrPort) {
 	s := sentMessage{datagram: bytes.Clone(datagram), msg: m.Clone(), dst: dst}
 	switch {
 	case m.Method() == "ACK":
-		rt.acks[inviteKey(m)] = s
+		key := matchACK(m, rt.acks)
+		if _, ok := rt.acks[key]; ok {
+			rt.acks[key] = &s
+		}
 	case m.IsRequest():
-		u.startRepeat(rt.requests, requestKey(m), s, m.Method() != "INVITE")
+		startRepeat(u, rt.requests, requestKey(m), s, m.Method() != "INVITE")
 	default:
 		key := requestKey(m)
-		rt.responses[key] = s
+		rt.responses[responseKey{key, dst}] = &s
 		if key.method == "INVITE" && m.StatusCode() >= 200 {
-			u.startRepeat(rt.finals, key, s, true)
+			startRepeat(u, rt.finals, ackKeyFor(m), s, true)
 		}
 	}
 }
 
 // startRepeat starts repeating s; a repeat of the same transaction stops.
 // capped stops the interval from growing beyond T2.
-func (u *UA) startRepeat(repeats map[transactionKey]chan struct{}, key transactionKey, s sentMessage, capped bool) {
+func startRepeat[K comparable](u *UA, repeats map[K]chan struct{}, key K, s sentMessage, capped bool) {
 	stopRepeat(repeats, key)
 	stop := make(chan struct{})
 	repeats[key] = stop
 	u.wg.Go(func() { u.repeat(s, capped, stop) })
 }
 
-func stopRepeat(repeats map[transactionKey]chan struct{}, key transactionKey) {
+func stopRepeat[K comparable](repeats map[K]chan struct{}, key K) {
 	if stop, ok := repeats[key]; ok {
 		close(stop)
 		delete(repeats, key)
@@ -115,40 +151,35 @@ func (u *UA) repeat(s sentMessage, capped bool, stop <-chan struct{}) {
 	}
 }
 
-// stopRepeats stops the repeats a received message answers: a response
-// stops its request (a provisional response only an INVITE), and an ACK
-// stops the final response to its INVITE.
-func (u *UA) stopRepeats(m *sip.Message) {
-	rt := u.rt
+// receive stops the repeats answered by m and returns the cached answer
+// to resend if m is a copy. The caller sends it after the lock is released.
+func (rt *retransmissions) receive(m *sip.Message, src netip.AddrPort) *sentMessage {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if m.Method() == "ACK" {
-		stopRepeat(rt.finals, inviteKey(m))
-	} else if !m.IsRequest() {
-		key := requestKey(m)
-		if key.method == "INVITE" || m.StatusCode() >= 200 {
-			stopRepeat(rt.requests, key)
-		}
+		stopRepeat(rt.finals, matchACK(m, rt.finals))
+		return nil
 	}
-}
-
-// answerCopy sends again what the UA answered a message with, when a copy
-// of it comes: its last response to a request, or its ACK of a final
-// response to an INVITE.
-func (u *UA) answerCopy(m *sip.Message) {
-	rt := u.rt
-	rt.mu.Lock()
-	var answer sentMessage
-	var ok bool
+	key := requestKey(m)
 	if m.IsRequest() {
-		answer, ok = rt.responses[requestKey(m)]
-	} else if m.StatusCode() >= 200 {
-		answer, ok = rt.acks[requestKey(m)]
+		return rt.responses[responseKey{key, src}]
 	}
-	rt.mu.Unlock()
-	if ok {
-		u.resend(answer)
+
+	final := m.StatusCode() >= 200
+	if key.method == "INVITE" || final {
+		stopRepeat(rt.requests, key)
 	}
+	if key.method != "INVITE" || !final {
+		return nil
+	}
+
+	// Remember which ACK to expect, even before the script sends it.
+	ack := ackKeyFor(m)
+	if answer, seen := rt.acks[ack]; seen {
+		return answer
+	}
+	rt.acks[ack] = nil
+	return nil
 }
 
 // resend sends a message again, and logs it as a retransmission.
@@ -159,11 +190,4 @@ func (u *UA) resend(s sentMessage) {
 	at := time.Now()
 	u.tap(at, u.local, s.dst, s.datagram)
 	u.event(Event{Time: at, Kind: Sent, Peer: s.dst, Msg: s.msg, Retransmitted: true})
-}
-
-// inviteKey is the transaction key of the INVITE an ACK acknowledges.
-func inviteKey(ack *sip.Message) transactionKey {
-	key := requestKey(ack)
-	key.method = "INVITE"
-	return key
 }

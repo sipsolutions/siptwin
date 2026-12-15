@@ -217,12 +217,14 @@ type transactionKey struct {
 	callID string
 	cseq   int
 	method string
+	branch string
 }
 
-// requestKey identifies a request and its responses by their shared CSeq and Call-ID.
+// requestKey identifies a request and its responses. Forks can share
+// Call-ID and CSeq, but each has its own top Via branch.
 func requestKey(m *sip.Message) transactionKey {
 	n, method := m.CSeq()
-	return transactionKey{callID: m.CallID(), cseq: n, method: method}
+	return transactionKey{callID: m.CallID(), cseq: n, method: method, branch: m.Branch()}
 }
 
 // Send writes datagram to dst, and returns when it was sent. m is the
@@ -285,10 +287,12 @@ func (u *UA) read() {
 			continue
 		}
 		if u.opts.AutoRetransmit {
-			u.stopRepeats(m)
+			answer := u.rt.receive(m, src)
 			if copied {
 				u.event(Event{Time: at, Kind: Retransmission, Peer: src, Msg: m})
-				u.answerCopy(m)
+				if answer != nil {
+					u.resend(*answer)
+				}
 				continue
 			}
 		}

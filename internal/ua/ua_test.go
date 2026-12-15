@@ -71,7 +71,7 @@ func send(t *testing.T, a *UA, m *sip.Message) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Send(m.Bytes(), m, dst); err != nil {
+	if _, err := a.Send(m.Bytes(), m, dst); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -309,7 +309,7 @@ func TestStrayAndRetransmission(t *testing.T) {
 	// A response for a dialog bob never saw is stray.
 	stray := sip.NewResponse(request(t, alice, "INVITE", 1, ""), 200, "", "x")
 	stray.Set("Call-ID", "unknown")
-	if err := alice.Send(stray.Bytes(), stray, bob.LocalAddr()); err != nil {
+	if _, err := alice.Send(stray.Bytes(), stray, bob.LocalAddr()); err != nil {
 		t.Fatal(err)
 	}
 	// The same INVITE twice: the copy is a retransmission.

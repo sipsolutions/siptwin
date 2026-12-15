@@ -205,12 +205,12 @@ func requestKey(m *sip.Message) string {
 	return fmt.Sprintf("%s %d %s", m.CallID(), n, method)
 }
 
-// Send writes datagram to dst. m is the parsed datagram, used for logs and
-// to learn the Call-IDs of the test; it is nil when the datagram is not
-// valid SIP (a raw send).
-func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) error {
+// Send writes datagram to dst, and returns when it was sent. m is the
+// parsed datagram, used for logs and to learn the Call-IDs of the test; it
+// is nil when the datagram is not valid SIP (a raw send).
+func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
 	if _, err := u.conn.WriteToUDPAddrPort(datagram, dst); err != nil {
-		return fmt.Errorf("UA %s: send to %s: %w", u.opts.Name, dst, err)
+		return time.Time{}, fmt.Errorf("UA %s: send to %s: %w", u.opts.Name, dst, err)
 	}
 	at := time.Now()
 	u.tap(at, u.local, dst, datagram)
@@ -222,7 +222,7 @@ func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) error {
 		text, _, _ = strings.Cut(string(datagram), "\n")
 	}
 	u.event(Event{Time: at, Kind: Sent, Peer: dst, Msg: m, Text: strings.TrimSpace(text)})
-	return nil
+	return at, nil
 }
 
 // Close stops the reader goroutine and closes the socket. It may be called

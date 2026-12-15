@@ -184,13 +184,14 @@ func (e *Env) uaSend(L *lua.LState) int {
 	}
 
 	dst := e.destination(L, a, m, opts.to)
-	if err := a.sip.Send(datagram, m, dst); err != nil {
+	at, err := a.sip.Send(datagram, m, dst)
+	if err != nil {
 		L.RaiseError("%v", err)
 	}
 	if m == nil {
 		return 0
 	}
-	L.Push(newMessage(L, m, netip.AddrPort{}))
+	L.Push(newMessage(L, m, netip.AddrPort{}, at))
 	return 1
 }
 
@@ -225,7 +226,7 @@ func (e *Env) uaRender(L *lua.LState) int {
 	} else {
 		m = r.message(tpl)
 	}
-	L.Push(newMessage(L, m, netip.AddrPort{}))
+	L.Push(newMessage(L, m, netip.AddrPort{}, time.Time{}))
 	return 1
 }
 
@@ -247,10 +248,11 @@ func (e *Env) uaReply(L *lua.LState) int {
 	if !dst.IsValid() { // a request built by the script itself
 		dst = e.destination(L, a, resp, "")
 	}
-	if err := a.sip.Send(resp.Bytes(), resp, dst); err != nil {
+	at, err := a.sip.Send(resp.Bytes(), resp, dst)
+	if err != nil {
 		L.RaiseError("%v", err)
 	}
-	L.Push(newMessage(L, resp, netip.AddrPort{}))
+	L.Push(newMessage(L, resp, netip.AddrPort{}, at))
 	return 1
 }
 
@@ -291,10 +293,11 @@ func checkInvite(L *lua.LState, n int, fn string) *sip.Message {
 func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTable) int {
 	applyOptions(L, e.newRenderer(L, a, nil), m, opts)
 	dst := e.destination(L, a, m, lua.LVAsString(opts.RawGetString("to")))
-	if err := a.sip.Send(m.Bytes(), m, dst); err != nil {
+	at, err := a.sip.Send(m.Bytes(), m, dst)
+	if err != nil {
 		L.RaiseError("%v", err)
 	}
-	L.Push(newMessage(L, m, netip.AddrPort{}))
+	L.Push(newMessage(L, m, netip.AddrPort{}, at))
 	return 1
 }
 
@@ -366,7 +369,7 @@ func (e *Env) uaExpect(L *lua.LState) int {
 		}
 		e.failNow(L, err.Error())
 	}
-	L.Push(newMessage(L, in.Msg, in.Src))
+	L.Push(newMessage(L, in.Msg, in.Src, in.At))
 	return 1
 }
 

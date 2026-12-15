@@ -201,6 +201,7 @@ The `headers` option is a table `{Name = value}`, or text with one header per li
 |---|---|
 | `m.status`, `m.reason`, `m.method`, `m.uri`, `m.call_id`, `m.cseq`, `m.cseq_method`, `m.from_user`, `m.from_tag`, `m.to_user`, `m.to_tag`, `m.src`, `m.body` | The message's fields. |
 | `m.sdp` | The body as an SDP object. It is a copy: edit it, then set it back with `m.sdp = s`. |
+| `m.time` | When the message was sent or received, as in its log line, in milliseconds since 1970; nil for a message not sent. Subtract two times to check a delay: `check(busy.time - invite.time >= 30000, "486 too early")`. |
 | `m:header(name [, i])`, `m:headers(name)` | The first (or i-th) value of a header, or all its values. |
 | `m:copy(name)` | The header lines as they were written, to paste in a template. |
 | `m:param(name, p)`, `m:uri_param(name, p)` | A parameter of the header, or of the URI in it. |

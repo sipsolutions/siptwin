@@ -61,7 +61,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 				L.RaiseError("register: %v", err)
 			}
 		}
-		if err := a.sip.Send(m.Bytes(), m, dst); err != nil {
+		if _, err := a.sip.Send(m.Bytes(), m, dst); err != nil {
 			L.RaiseError("%v", err)
 		}
 	}
@@ -86,7 +86,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 			e.failNow(L, fmt.Sprintf("register: %s refused the credentials of %s", in.Msg.Summary(), user))
 		}
 	}
-	L.Push(newMessage(L, in.Msg, in.Src))
+	L.Push(newMessage(L, in.Msg, in.Src, in.At))
 	return 1
 }
 

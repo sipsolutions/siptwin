@@ -307,6 +307,29 @@ check(got.sdp:get("c") == "IN IP4 5.6.7.8", "m.sdp is a copy")
 	wantStatus(t, res, log, Pass)
 }
 
+// TestMessageTime checks m.time: when a message was sent or received, so
+// a script can check a minimum delay.
+func TestMessageTime(t *testing.T) {
+	res, log := runLua(t, setup+`
+local sent = alice:send [[
+MESSAGE sip:bob@{{remote_ip}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: {{call_id}}
+CSeq: 1 MESSAGE
+]]
+local m = bob:expect("MESSAGE")
+sleep(100)
+local ok = bob:reply(m, 200)
+local r = alice:expect { 200, method = "MESSAGE" }
+check(sent.time <= m.time and ok.time <= r.time, "a message is received after it is sent")
+check(r.time - sent.time >= 100, "the 200 came " .. (r.time - sent.time) .. " ms after the MESSAGE")
+check(alice:render("BYE sip:bob@x SIP/2.0\n").time == nil, "a message not sent has no time")
+`)
+	wantStatus(t, res, log, Pass)
+}
+
 func TestMessageAPI(t *testing.T) {
 	res, log := runLua(t, setup+`
 local m = alice:render [[

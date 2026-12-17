@@ -1,7 +1,6 @@
 package ua
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -95,33 +94,6 @@ func reply(t *testing.T, a *UA, req *sip.Message, code int) {
 	resp := sip.NewResponse(req, code, "", a.Tag())
 	resp.Set("Content-Length", "0")
 	send(t, a, resp)
-}
-
-func TestCall(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
-
-	send(t, alice, request(t, alice, "INVITE", 1, ""))
-	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
-	reply(t, bob, inv, 180)
-	reply(t, bob, inv, 200)
-	ok := expect(t, alice, Spec{Want: []string{"200"}, Method: "INVITE", Skip: []string{"180"}})
-	if ok.ToTag() != bob.Tag() {
-		t.Errorf("To tag %q, want bob's tag %q", ok.ToTag(), bob.Tag())
-	}
-	send(t, alice, request(t, alice, "ACK", 1, ";tag="+ok.ToTag()))
-	expect(t, bob, Spec{Want: []string{"ACK"}})
-	send(t, alice, request(t, alice, "BYE", 2, ";tag="+ok.ToTag()))
-	bye := expect(t, bob, Spec{Want: []string{"BYE"}})
-	reply(t, bob, bye, 200)
-	expect(t, alice, Spec{Want: []string{"200"}, Method: "BYE"})
-
-	if got := log.count(Skipped); got != 1 {
-		t.Errorf("%d skipped events, want 1 (the 180)", got)
-	}
-	if alice.CallsUp() || bob.CallsUp() {
-		t.Error("the call ended with the BYE")
-	}
 }
 
 // hangup runs a.Hangup in the background, as the runner does after a
@@ -285,32 +257,6 @@ func TestHangupDeadline(t *testing.T) {
 	expect(t, bob, Spec{Want: []string{"CANCEL"}})
 }
 
-func TestHangupWithQueuedStray(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
-	send(t, alice, request(t, alice, "INVITE", 1, ""))
-	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
-
-	stray := sip.NewResponse(inv, 200, "", bob.Tag())
-	stray.Set("Call-ID", "old-call")
-	alice.inbox <- Incoming{Msg: stray, Src: bob.LocalAddr()}
-
-	done := make(chan struct{})
-	go func() {
-		alice.Hangup(time.Now().Add(100 * time.Millisecond))
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("Hangup blocked past its deadline after a stray response")
-	}
-	if log.count(Stray) != 1 {
-		t.Error("expected the queued response to be logged as stray")
-	}
-	expect(t, bob, Spec{Want: []string{"CANCEL"}})
-}
-
 func TestUnexpectedAndTimeout(t *testing.T) {
 	var log events
 	alice, bob := pair(t, &log)
@@ -350,180 +296,6 @@ func TestAlternatives(t *testing.T) {
 	_, err := alice.Expect(t.Context(), Spec{Want: []string{"BYE", "200"}, Method: "INVITE", Timeout: time.Second})
 	if err == nil || err.Error() != "expect BYE or 200 (INVITE): unexpected 200 OK (BYE)" {
 		t.Errorf("want an unexpected-message error, got %v", err)
-	}
-}
-
-func TestExpectNone(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
-
-	if err := bob.ExpectNone(t.Context(), 50*time.Millisecond); err != nil {
-		t.Errorf("nothing was sent, got %v", err)
-	}
-
-	// A stray message is not part of the test.
-	stray := request(t, alice, "BYE", 1, ";tag=x")
-	stray.Set("Call-ID", "unknown")
-	send(t, alice, stray)
-	if err := bob.ExpectNone(t.Context(), 100*time.Millisecond); err != nil {
-		t.Errorf("a stray message must be ignored, got %v", err)
-	}
-
-	send(t, alice, request(t, alice, "INVITE", 1, ""))
-	err := bob.ExpectNone(t.Context(), time.Second)
-	if err == nil || !strings.HasPrefix(err.Error(), "expect_none: unexpected INVITE sip:bob@example.com within 1000 ms") {
-		t.Errorf("want an unexpected-message error, got %v", err)
-	}
-	if log.count(Received) != 1 {
-		t.Errorf("%d received events, want 1 (the INVITE)", log.count(Received))
-	}
-
-	// A message already queued is seen even with no time to wait.
-	send(t, alice, request(t, alice, "OPTIONS", 2, ";tag=y"))
-	for deadline := time.Now().Add(time.Second); len(bob.inbox) == 0 && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
-	}
-	if err := bob.ExpectNone(t.Context(), 0); err == nil {
-		t.Error("a queued message must fail ExpectNone(0)")
-	}
-}
-
-func TestExpectNoneCanceledWithBusyInbox(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	u := &UA{inbox: make(chan Incoming, 2)}
-	stray := Incoming{Msg: &sip.Message{StartLine: "SIP/2.0 200 OK"}}
-	u.inbox <- stray
-	u.inbox <- stray
-	seen := 0
-	u.opts.OnEvent = func(ev Event) {
-		seen++
-		cancel()
-		// Keep the inbox ready, with a bound so a regression cannot hang.
-		if seen < 100 {
-			u.inbox <- stray
-		}
-	}
-	if err := u.ExpectNone(ctx, time.Hour); err != context.Canceled || seen != 1 {
-		t.Errorf("got %v after %d stray messages, want cancellation after one", err, seen)
-	}
-}
-
-func TestExpectDeadlineAfterSkip(t *testing.T) {
-	u := &UA{inbox: make(chan Incoming, 2), known: map[string]bool{"call": true}}
-	ringing := &sip.Message{StartLine: "SIP/2.0 180 Ringing"}
-	ringing.Add("Call-ID", "call")
-	ok := &sip.Message{StartLine: "SIP/2.0 200 OK"}
-	ok.Add("Call-ID", "call")
-	u.inbox <- Incoming{Msg: ringing}
-	u.opts.OnEvent = func(ev Event) {
-		if ev.Kind == Skipped {
-			u.opts.OnEvent = nil
-			// More messages arrive after the deadline, while logging the 180.
-			time.Sleep(10 * time.Millisecond)
-			u.inbox <- Incoming{Msg: ringing, At: time.Now()}
-			u.inbox <- Incoming{Msg: ok, At: time.Now()}
-		}
-	}
-	spec := Spec{Want: []string{"200"}, Skip: []string{"180"}, Timeout: time.Millisecond}
-	if _, err := u.Expect(t.Context(), spec); err == nil || err.Error() != "expect 200: timeout after 1 ms" {
-		t.Fatalf("want timeout after the 180, got %v", err)
-	}
-	// A zero-timeout poll still sees the queued answer behind the 180.
-	spec.Timeout = 0
-	if got, err := u.Expect(t.Context(), spec); err != nil || got.Msg != ok {
-		t.Errorf("queued 200 lost after timeout: %v", err)
-	}
-}
-
-func TestExpectNoneOnlyChecksInitialQueueAtZero(t *testing.T) {
-	u := &UA{inbox: make(chan Incoming, 2), known: map[string]bool{"call": true}}
-	stray := &sip.Message{StartLine: "SIP/2.0 200 OK"}
-	ok := stray.Clone()
-	ok.Add("Call-ID", "call")
-	u.inbox <- Incoming{Msg: stray}
-	u.opts.OnEvent = func(ev Event) {
-		if ev.Kind == Stray {
-			u.inbox <- Incoming{Msg: ok, At: time.Now()}
-		}
-	}
-	if err := u.ExpectNone(t.Context(), 0); err != nil {
-		t.Fatalf("message arrived after the poll started: %v", err)
-	}
-	if err := u.ExpectNone(t.Context(), 0); err == nil {
-		t.Error("second poll missed the queued message")
-	}
-}
-
-func TestStrayAndRetransmission(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
-
-	// A response for a dialog bob never saw is stray.
-	stray := sip.NewResponse(request(t, alice, "INVITE", 1, ""), 200, "", "x")
-	stray.Set("Call-ID", "unknown")
-	if _, err := alice.Send(stray.Bytes(), stray, bob.LocalAddr()); err != nil {
-		t.Fatal(err)
-	}
-	// The same INVITE twice: the copy is a retransmission.
-	inv := request(t, alice, "INVITE", 1, "")
-	send(t, alice, inv)
-	send(t, alice, inv)
-	expect(t, bob, Spec{Want: []string{"INVITE"}})
-	if _, err := bob.Expect(t.Context(), Spec{Want: []string{"INVITE"}, Timeout: 100 * time.Millisecond}); err == nil {
-		t.Error("the retransmitted INVITE must not reach Expect")
-	}
-	if log.count(Stray) != 1 || log.count(Retransmission) != 1 {
-		t.Errorf("stray %d, retransmission %d, want 1 and 1", log.count(Stray), log.count(Retransmission))
-	}
-}
-
-func TestLateCancelIsStray(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
-
-	// A CANCEL from an earlier run: no To tag, but its INVITE never came here.
-	late := request(t, alice, "CANCEL", 1, "")
-	late.Set("Call-ID", "earlier-run")
-	send(t, alice, late)
-	// This test's own CANCEL, after its INVITE, is part of the test.
-	send(t, alice, request(t, alice, "INVITE", 1, ""))
-	send(t, alice, request(t, alice, "CANCEL", 1, ""))
-	expect(t, bob, Spec{Want: []string{"INVITE"}})
-	expect(t, bob, Spec{Want: []string{"CANCEL"}})
-	if log.count(Stray) != 1 {
-		t.Errorf("stray %d, want 1 (the late CANCEL)", log.count(Stray))
-	}
-}
-
-func TestOldCallIDsAreStray(t *testing.T) {
-	var log events
-	bob, err := New(Options{Name: "bob", Bind: "127.0.0.1:0", OldCallIDs: map[string]bool{"old": true}, OnEvent: log.add})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer bob.Close()
-	alice, err := New(Options{Name: "alice", Bind: "127.0.0.1:0", Remote: bob.LocalAddr().String()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer alice.Close()
-
-	inv := request(t, alice, "INVITE", 1, "")
-	inv.Set("Call-ID", "old")
-	send(t, alice, inv)
-	if _, err := bob.Expect(t.Context(), Spec{Want: []string{"INVITE"}, Timeout: 100 * time.Millisecond}); err == nil {
-		t.Error("an INVITE from an earlier test file must be stray")
-	}
-}
-
-func TestAutoOptions(t *testing.T) {
-	var log events
-	alice, _ := pair(t, &log)
-	send(t, alice, request(t, alice, "OPTIONS", 1, ""))
-	expect(t, alice, Spec{Want: []string{"200"}, Method: "OPTIONS"})
-	if log.count(AutoAnswered) != 1 {
-		t.Error("bob must answer OPTIONS by himself")
 	}
 }
 

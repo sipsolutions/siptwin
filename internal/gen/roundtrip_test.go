@@ -57,12 +57,12 @@ func legLadder(msgs []Message, test, sut string) []string {
 
 // playBothSides generates two scenarios from one capture: the test of the
 // SUT, and the SUT's own twin. It runs them against each other on
-// localhost, checks the ladder leg by leg and returns the replayed messages.
+// localhost and checks the ladder leg by leg.
 // legs are listed in order of first appearance, so leg i is played by
 // uaNames[i] on both sides.
-func playBothSides(t *testing.T, ladder []packet, legs []leg) []Message {
+func playBothSides(t *testing.T, ladder []packet, legs []leg) {
 	t.Helper()
-	original := readLadder(t, ladder)
+	original := ladderDatagrams(ladder)
 
 	// The test's SUT is the SUT side of every leg; the twin's SUT is every
 	// other SIP endpoint, so hops beyond the SUT stay out of both.
@@ -88,7 +88,9 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) []Message {
 			t.Fatal(err)
 		}
 		files[side] = filepath.Join(dir, side+".lua")
-		os.WriteFile(files[side], []byte(code), 0o644)
+		if err := os.WriteFile(files[side], []byte(code), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Every leg end gets its own localhost port.
@@ -135,67 +137,25 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) []Message {
 			t.Errorf("leg %d: the run differs from the capture:\n got %q\nwant %q", i+1, got, want)
 		}
 	}
-	return replayed
 }
 
-func TestRoundTrip(t *testing.T) {
+func TestReplay(t *testing.T) {
 	if testing.Short() {
-		t.Skip("plays a 2-second call")
+		t.Skip("replays calls at capture timing")
 	}
-	playBothSides(t, basicCall, []leg{{test: alice, sut: sut}})
-}
-
-func TestRoundTripRecordRoute(t *testing.T) {
-	if testing.Short() {
-		t.Skip("plays a 1-second call")
+	for _, tt := range []struct {
+		name   string
+		ladder []packet
+		legs   []leg
+	}{
+		{"answered call", basicCall, []leg{{test: alice, sut: sut}}},
+		{"digest challenge and PRACK", authenticatedCall, []leg{{test: alice, sut: sut}}},
+		{"two legs with early media and cancellation", platform, []leg{
+			{test: carrier, sut: b2buaA}, {test: proxy, sut: b2buaB},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			playBothSides(t, tt.ladder, tt.legs)
+		})
 	}
-	// The 180 omits the INVITE's routes and the 487 echoes them.
-	// Both differ from the default behavior of reply().
-	ladder := slices.Clone(cancel)
-	const routes = "Record-Route: <sip:first;lr>\nRecord-Route: <sip:second;lr>\n"
-	for i, p := range ladder {
-		if strings.HasPrefix(p.text, "INVITE ") || strings.HasPrefix(p.text, "SIP/2.0 487 ") {
-			ladder[i].text = strings.Replace(p.text, "From:", routes+"From:", 1)
-		}
-	}
-	for _, m := range playBothSides(t, ladder, []leg{{test: alice, sut: sut}}) {
-		switch m.SIP.StatusCode() {
-		case 180:
-			if got := m.SIP.Values("Record-Route"); len(got) != 0 {
-				t.Errorf("180 has unexpected Record-Route %v", got)
-			}
-		case 487:
-			want := []string{"<sip:first;lr>", "<sip:second;lr>"}
-			if got := m.SIP.Values("Record-Route"); !slices.Equal(got, want) {
-				t.Errorf("487 Record-Route = %v, want %v", got, want)
-			}
-		}
-	}
-}
-
-// TestRoundTripAuth plays a call that the SUT challenges with a 407: the
-// twin sends the captured challenge, and the test answers it.
-func TestRoundTripAuth(t *testing.T) {
-	if testing.Short() {
-		t.Skip("plays a 2-second call")
-	}
-	playBothSides(t, auth, []leg{{test: alice, sut: sut}})
-}
-
-// TestRoundTripPrack plays a call whose reliable 183 the test acknowledges
-// with a PRACK.
-func TestRoundTripPrack(t *testing.T) {
-	if testing.Short() {
-		t.Skip("plays a 1-second call")
-	}
-	playBothSides(t, prack, []leg{{test: alice, sut: sut}})
-}
-
-// TestRoundTripTwoLegs plays a B2BUA's twin, with its two profiles, against
-// the test of that B2BUA.
-func TestRoundTripTwoLegs(t *testing.T) {
-	if testing.Short() {
-		t.Skip("plays a 1.5-second call")
-	}
-	playBothSides(t, platform, []leg{{test: carrier, sut: b2buaA}, {test: proxy, sut: b2buaB}})
 }

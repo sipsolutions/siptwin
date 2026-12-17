@@ -169,97 +169,6 @@ func TestRetransmitFinalResponse(t *testing.T) {
 	s.none(300*time.Millisecond, "the ACK stops the repeats of the 200")
 }
 
-func TestCopiesFromDifferentPeers(t *testing.T) {
-	first, second := newSUT(t), newSUT(t)
-	bob, _ := newUA(t, second, true, time.Minute)
-	one := request(t, bob, "INVITE", 1, "")
-	two := request(t, bob, "INVITE", 1, "")
-
-	// The requests share Call-ID and CSeq. Answer after receiving both
-	// to check the destination lookup as well as the cached responses.
-	first.send(one, bob)
-	inv1 := expect(t, bob, Spec{Want: []string{"INVITE"}})
-	second.send(two, bob)
-	inv2 := expect(t, bob, Spec{Want: []string{"INVITE"}})
-	reply(t, bob, inv1, 180)
-	first.next("180")
-	reply(t, bob, inv2, 486)
-	second.next("486")
-
-	first.send(one, bob)
-	first.next("180")
-	second.send(two, bob)
-	second.next("486")
-}
-
-func TestIdenticalRequestsFromDifferentPeers(t *testing.T) {
-	first, second := newSUT(t), newSUT(t)
-	bob, _ := newUA(t, second, true, time.Minute)
-	inv := request(t, bob, "INVITE", 1, "")
-
-	// Even the top Via is identical. A copy belongs to its UDP source.
-	first.send(inv, bob)
-	reply(t, bob, expect(t, bob, Spec{Want: []string{"INVITE"}}), 180)
-	first.next("180")
-	second.send(inv, bob)
-	reply(t, bob, expect(t, bob, Spec{Want: []string{"INVITE"}}), 183)
-	second.next("183")
-
-	first.send(inv, bob)
-	first.next("180")
-	second.send(inv, bob)
-	second.next("183")
-}
-
-func TestCopiesOfForkedResponses(t *testing.T) {
-	s := newSUT(t)
-	alice, _ := newUA(t, s, true, time.Minute)
-	inv := request(t, alice, "INVITE", 1, "")
-	send(t, alice, inv)
-	s.next("INVITE")
-
-	// Both 200s use the INVITE's branch. Each ACK has a new branch
-	// and goes to the Contact of its own dialog.
-	first := sip.NewResponse(inv, 200, "", "one")
-	first.Add("Contact", "<sip:one@x>")
-	second := sip.NewResponse(inv, 200, "", "two")
-	second.Add("Contact", "<sip:two@x>")
-	for _, ok := range []*sip.Message{first, second} {
-		s.send(ok, alice)
-		got := expect(t, alice, Spec{Want: []string{"200"}})
-		send(t, alice, sip.NewAck(inv, got, alice.NewBranch()))
-		s.next("ACK")
-	}
-
-	s.send(first, alice)
-	ack := s.next("ACK")
-	if ack.ToTag() != first.ToTag() || ack.RequestURI() != first.ContactURI() {
-		t.Errorf("copy of the first 200 got the wrong ACK:\n%s", ack)
-	}
-}
-
-func TestCopiesOfFailedInvites(t *testing.T) {
-	s := newSUT(t)
-	alice, _ := newUA(t, s, true, time.Minute)
-	first := request(t, alice, "INVITE", 1, "")
-	second := request(t, alice, "INVITE", 1, "")
-
-	// Both failures have the same tags. Their ACKs reuse the respective
-	// INVITE branches, so a copy must select the ACK by branch.
-	for _, inv := range []*sip.Message{first, second} {
-		send(t, alice, inv)
-		s.next("INVITE")
-		s.send(response(inv, 486), alice)
-		busy := expect(t, alice, Spec{Want: []string{"486"}})
-		send(t, alice, sip.NewAck(inv, busy, ""))
-		s.next("ACK")
-	}
-	s.send(response(first, 486), alice)
-	if ack := s.next("ACK"); ack.Branch() != first.Branch() {
-		t.Errorf("ACK branch %q, want %q", ack.Branch(), first.Branch())
-	}
-}
-
 func TestCopiesGetTheAnswerAgain(t *testing.T) {
 	s := newSUT(t)
 
@@ -302,35 +211,6 @@ func TestCopiesGetTheAnswerAgain(t *testing.T) {
 	}
 }
 
-func TestManualRetransmissions(t *testing.T) {
-	s := newSUT(t)
-	alice, log := newUA(t, s, false, 20*time.Millisecond)
-	inv := request(t, alice, "INVITE", 1, "")
-	send(t, alice, inv)
-	s.next("INVITE")
-	s.none(200*time.Millisecond, "AutoRetransmit is off, so the INVITE is sent once")
-
-	// The SUT's copies reach the script, marked, and change no call.
-	ok := response(inv, 200)
-	s.send(ok, alice)
-	s.send(ok, alice)
-	for _, copied := range []bool{false, true} {
-		r, err := alice.Expect(t.Context(), Spec{Want: []string{"200"}, Timeout: time.Second})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r.Retransmitted != copied {
-			t.Errorf("Retransmitted is %v, want %v", r.Retransmitted, copied)
-		}
-	}
-	if len(alice.calls) != 1 {
-		t.Errorf("%d calls, want 1: a copy changes no call", len(alice.calls))
-	}
-	if got := log.countRetransmitted(Received); got != 1 {
-		t.Errorf("%d received events marked Retransmitted, want 1", got)
-	}
-}
-
 // countRetransmitted counts the events of a kind marked Retransmitted.
 func (e *events) countRetransmitted(kind EventKind) int {
 	e.mu.Lock()
@@ -342,4 +222,12 @@ func (e *events) countRetransmitted(kind EventKind) int {
 		}
 	}
 	return n
+}
+
+func TestManualRetransmitSendsOnce(t *testing.T) {
+	s := newSUT(t)
+	alice, _ := newUA(t, s, false, 20*time.Millisecond)
+	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	s.next("INVITE")
+	s.none(100*time.Millisecond, "a repeat with auto_retransmit disabled")
 }

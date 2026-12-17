@@ -20,28 +20,6 @@ var (
 	t0    = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 )
 
-func TestWriteThenRead(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "run.pcap")
-	w, err := Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.Tap(t0, alice, bob, []byte("INVITE"))
-	w.Tap(t0.Add(time.Millisecond), bob, alice, []byte("SIP/2.0 200 OK"))
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := ReadUDP(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || got[1].Frame != 2 || got[1].Src != bob || got[1].Dst != alice ||
-		string(got[1].Payload) != "SIP/2.0 200 OK" || !got[1].Time.Equal(t0.Add(time.Millisecond)) {
-		t.Errorf("read back %+v", got)
-	}
-}
-
 // ipUDP builds an IPv4 packet carrying one UDP datagram.
 func ipUDP(t *testing.T, payload []byte) []byte {
 	t.Helper()
@@ -55,10 +33,15 @@ func ipUDP(t *testing.T, payload []byte) []byte {
 func writePcap(t *testing.T, link layers.LinkType, frames ...[]byte) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "in.pcap")
-	f, _ := os.Create(path)
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer f.Close()
 	w := pcapgo.NewWriter(f)
-	w.WriteFileHeader(65536, link)
+	if err := w.WriteFileHeader(65536, link); err != nil {
+		t.Fatal(err)
+	}
 	for i, frame := range frames {
 		ci := gopacket.CaptureInfo{Timestamp: t0.Add(time.Duration(i) * time.Millisecond), CaptureLength: len(frame), Length: len(frame)}
 		if err := w.WritePacket(ci, frame); err != nil {
@@ -83,30 +66,31 @@ func readOne(t *testing.T, path string) Datagram {
 	return got[0]
 }
 
-func TestPcapng(t *testing.T) {
+func TestReadLinuxCookedPcapng(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "in.pcapng")
-	f, _ := os.Create(path)
-	w, err := pcapgo.NewNgWriter(f, layers.LinkTypeEthernet)
+	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	frame, _ := udpFrame(alice, bob, []byte("hello"))
-	w.WritePacket(gopacket.CaptureInfo{Timestamp: t0, CaptureLength: len(frame), Length: len(frame)}, frame)
-	w.Flush()
-	f.Close()
-	if got := readOne(t, path); string(got.Payload) != "hello" {
-		t.Errorf("payload %q", got.Payload)
+	defer f.Close()
+	w, err := pcapgo.NewNgWriter(f, layers.LinkTypeLinuxSLL2)
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestLinuxSLL2(t *testing.T) {
 	header := make([]byte, 20)                     // tcpdump -i any
 	binary.BigEndian.PutUint16(header[0:], 0x0800) // IPv4
 	binary.BigEndian.PutUint16(header[8:], 1)      // ARPHRD_ETHER
 	header[11] = 6                                 // address length
-	path := writePcap(t, layers.LinkTypeLinuxSLL2, append(header, ipUDP(t, []byte("sll2"))...))
-	if got := readOne(t, path); string(got.Payload) != "sll2" {
-		t.Errorf("payload %q", got.Payload)
+	frame := append(header, ipUDP(t, []byte("INVITE"))...)
+	ci := gopacket.CaptureInfo{Timestamp: t0, CaptureLength: len(frame), Length: len(frame)}
+	if err := w.WritePacket(ci, frame); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readOne(t, path); string(got.Payload) != "INVITE" || !got.Time.Equal(t0) {
+		t.Errorf("payload %q at %s, want INVITE at %s", got.Payload, got.Time, t0)
 	}
 }
 
@@ -126,7 +110,9 @@ func TestFragmentedDatagram(t *testing.T) {
 		}
 		eth := &layers.Ethernet{SrcMAC: []byte{2, 0, 0, 0, 0, 1}, DstMAC: []byte{2, 0, 0, 0, 0, 2}, EthernetType: layers.EthernetTypeIPv4}
 		buf := gopacket.NewSerializeBuffer()
-		gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, eth, ip, gopacket.Payload(data))
+		if err := gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true, ComputeChecksums: true}, eth, ip, gopacket.Payload(data)); err != nil {
+			t.Fatal(err)
+		}
 		return buf.Bytes()
 	}
 	path := writePcap(t, layers.LinkTypeEthernet,

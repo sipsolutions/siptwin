@@ -1,6 +1,6 @@
 BIN := cmd/bin/siptwin
 
-.PHONY: build test check golden examples clean
+.PHONY: build test check examples clean
 
 build:
 	go build -o $(BIN) ./cmd/siptwin
@@ -13,9 +13,6 @@ check:
 	gofmt -l . | (! grep .)
 	gosec -quiet ./...
 	go test -race -count=1 ./...
-
-golden:
-	go test ./internal/gen -run TestGolden -update
 
 examples: build
 	$(BIN) run examples/*.lua

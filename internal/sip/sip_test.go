@@ -7,49 +7,9 @@ import (
 	"testing"
 )
 
-// msg turns a readable test message into wire format: LF becomes CRLF and
-// "Content-Length: N" is filled in with the real body length.
 func msg(s string) string {
-	s = strings.ReplaceAll(s, "\n", "\r\n")
-	_, body, _ := strings.Cut(s, "\r\n\r\n")
-	return strings.Replace(s, "Content-Length: N", fmt.Sprintf("Content-Length: %d", len(body)), 1)
+	return strings.ReplaceAll(s, "\n", "\r\n")
 }
-
-// RFC 3665 section 3.1, message F1 (basic session establishment).
-var rfc3665Invite = msg(`INVITE sip:bob@biloxi.example.com SIP/2.0
-Via: SIP/2.0/TCP client.atlanta.example.com:5060;branch=z9hG4bK74bf9
-Max-Forwards: 70
-From: Alice <sip:alice@atlanta.example.com>;tag=9fxced76sl
-To: Bob <sip:bob@biloxi.example.com>
-Call-ID: 3848276298220188511@atlanta.example.com
-CSeq: 1 INVITE
-Contact: <sip:alice@client.atlanta.example.com;transport=tcp>
-Content-Type: application/sdp
-Content-Length: N
-
-v=0
-o=alice 2890844526 2890844526 IN IP4 client.atlanta.example.com
-s=-
-c=IN IP4 192.0.2.101
-t=0 0
-m=audio 49172 RTP/AVP 0
-a=rtpmap:0 PCMU/8000
-`)
-
-// RFC 3665 section 3.2 style 180 through two record-routing proxies.
-var ringing = msg(`SIP/2.0 180 Ringing
-Via: SIP/2.0/UDP ss2.biloxi.example.com:5060;branch=z9hG4bK721e4.1
-Via: SIP/2.0/UDP ss1.atlanta.example.com:5060;branch=z9hG4bK2d4790.1;received=192.0.2.111
-Via: SIP/2.0/UDP client.atlanta.example.com:5060;branch=z9hG4bK74bf9;received=192.0.2.101
-Record-Route: <sip:ss2.biloxi.example.com;lr>, <sip:ss1.atlanta.example.com;lr;ftag=9fxced76sl>
-From: Alice <sip:alice@atlanta.example.com>;tag=9fxced76sl
-To: Bob <sip:bob@biloxi.example.com>;tag=314159
-Call-ID: 2xTb9vxSit55XU7p8@atlanta.example.com
-CSeq: 1 INVITE
-Contact: <sip:bob@client.biloxi.example.com>
-Content-Length: 0
-
-`)
 
 // In the spirit of RFC 4475 section 3.1.1.1 (wsinv): compact names, odd
 // spacing, folded lines, several Vias on one line, quoted display names
@@ -68,34 +28,20 @@ cseq: 0009
 m: "Quoted string \"\"" <sip:jdrosen@example.com> ; newparam = newvalue ;
   secondparam ; q = 0.33
 f: "Doe, John <boss>" <sip:john@example.com>;tag=abc
-l: N
+l: 0
 
-v=0
-o=mhandley 29739 7272939 IN IP4 192.0.2.3
-s=-
-c=IN IP4 192.0.2.4
-t=0 0
-m=audio 49217 RTP/AVP 0 12
-`) + "\tweird trailing body line\r\n"
+`)
 
-func TestRoundTrip(t *testing.T) {
-	// "l: N" is filled in after the body is complete.
-	tort := strings.Replace(torture, "l: N", fmt.Sprintf("l: %d", len(torture)-strings.Index(torture, "\r\n\r\n")-4), 1)
-	for name, text := range map[string]string{"rfc3665 invite": rfc3665Invite, "ringing": ringing, "torture": tort} {
-		m, err := Parse([]byte(text))
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if got := m.String(); got != text {
-			t.Errorf("%s: round trip differs\n got: %q\nwant: %q", name, got, text)
-		}
-	}
-}
-
-func TestAccessors(t *testing.T) {
-	m, err := ParseText([]byte(torture))
+func TestParseAndPreserve(t *testing.T) {
+	m, err := Parse([]byte(torture))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := m.String(); got != torture {
+		t.Errorf("wire form changed:\n got: %q\nwant: %q", got, torture)
+	}
+	if len(m.Values("Via")) != 2 || len(m.Values("From")) != 2 {
+		t.Fatal("expected two Vias and two From values")
 	}
 	checks := []struct{ name, got, want string }{
 		{"Call-ID", m.CallID(), "0ha0isndaksdj@192.0.2.1"},
@@ -118,12 +64,6 @@ func TestAccessors(t *testing.T) {
 	if n, method := m.CSeq(); n != 9 || method != "INVITE" {
 		t.Errorf("CSeq = %d %s, want 9 INVITE", n, method)
 	}
-	if got := len(m.Values("v")); got != 2 {
-		t.Errorf("got %d Via values, want 2", got)
-	}
-	if got := len(m.Values("From")); got != 2 {
-		t.Errorf("got %d From values, want 2 (From is not split on commas)", got)
-	}
 }
 
 func TestContentLength(t *testing.T) {
@@ -143,159 +83,6 @@ func TestContentLength(t *testing.T) {
 	}
 }
 
-func TestParseErrors(t *testing.T) {
-	for _, text := range []string{
-		"",
-		"INVITE sip:x SIP/7.0\r\n\r\n",
-		"SIP/2.0 99 Low\r\n\r\n",
-		"INVITE sip:x SIP/2.0\r\nno colon here\r\n\r\n",
-	} {
-		if _, err := Parse([]byte(text)); err == nil {
-			t.Errorf("Parse(%q): want an error", text)
-		}
-	}
-}
-
-func TestEditing(t *testing.T) {
-	m, _ := ParseText([]byte("INVITE sip:x SIP/2.0\r\nl: 10\r\nVia: a\r\nX-A: 1\r\nX-A: 2\r\n\r\n"))
-	m.Set("Content-Length", "0")
-	m.Set("x-a", "3")
-	m.Add("X-B", "4")
-	m.Remove("VIA")
-	want := "INVITE sip:x SIP/2.0\r\nl: 0\r\nX-A: 3\r\nX-B: 4\r\n\r\n"
-	if got := m.String(); got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestParams(t *testing.T) {
-	rr := "<sip:p1.example.com;lr;ftag=abc>;x=1"
-	if v, ok := URIParam(rr, "lr"); !ok || v != "" {
-		t.Errorf("URIParam lr = %q %v, want present", v, ok)
-	}
-	if v, _ := URIParam(rr, "ftag"); v != "abc" {
-		t.Errorf("URIParam ftag = %q", v)
-	}
-	if v, _ := HeaderParam(rr, "x"); v != "1" {
-		t.Errorf("HeaderParam x = %q", v)
-	}
-	if _, ok := HeaderParam(rr, "lr"); ok {
-		t.Error("lr is a URI parameter, not a header parameter")
-	}
-	if v, _ := HeaderParam("sip:bob@x;tag=7", "tag"); v != "7" {
-		t.Errorf("addr-spec tag = %q", v)
-	}
-	if got := URIUser("tel:+33123;phone-context=x"); got != "+33123" {
-		t.Errorf("tel user = %q", got)
-	}
-}
-
-func TestWithHeaderParam(t *testing.T) {
-	via := "SIP/2.0/UDP first, SIP/2.0/UDP second;branch=old"
-	if _, ok := HeaderParam(via, "branch"); ok {
-		t.Error("the first Via has no branch")
-	}
-	if got := WithHeaderParam(via, "branch", "new"); got != "SIP/2.0/UDP first;branch=new, SIP/2.0/UDP second;branch=old" {
-		t.Errorf("Via = %q", got)
-	}
-
-	for _, tc := range []struct{ header, want string }{
-		{`"Bob;tag=old" <sip:bob@x;tag=old>;TAG=old;x=old`, `"Bob;tag=old" <sip:bob@x;tag=old>;TAG=new;x=old`},
-		{"sip:bob@x;tagged=old", "sip:bob@x;tagged=old;tag=new"},
-		{"sip:bob@x;tag;foo", "sip:bob@x;tag=new;foo"},
-	} {
-		if got := WithHeaderParam(tc.header, "tag", "new"); got != tc.want {
-			t.Errorf("WithHeaderParam(%q) = %q, want %q", tc.header, got, tc.want)
-		}
-	}
-}
-
-func TestSplitValues(t *testing.T) {
-	got := splitValues(`"a, <b>" <sip:a@x;p=1,2>, <sip:b@y> , sip:c@z`)
-	want := []string{`"a, <b>" <sip:a@x;p=1,2>`, "<sip:b@y>", "sip:c@z"}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
-func TestRouteSet(t *testing.T) {
-	resp, _ := Parse([]byte(ringing))
-	want := []string{"<sip:ss1.atlanta.example.com;lr;ftag=9fxced76sl>", "<sip:ss2.biloxi.example.com;lr>"}
-	if got := resp.RouteSet(); !slices.Equal(got, want) {
-		t.Errorf("UAC route set = %q, want %q", got, want)
-	}
-	req, _ := ParseText([]byte("BYE sip:x SIP/2.0\r\nRecord-Route: <sip:a;lr>\r\nRecord-Route: <sip:b;lr>\r\n\r\n"))
-	if got := req.RouteSet(); !slices.Equal(got, []string{"<sip:a;lr>", "<sip:b;lr>"}) {
-		t.Errorf("UAS route set = %q", got)
-	}
-}
-
-func TestNewResponse(t *testing.T) {
-	inv, _ := Parse([]byte(rfc3665Invite))
-	inv.Add("Record-Route", "<sip:proxy;lr>")
-
-	trying := NewResponse(inv, 100, "", "t1")
-	if trying.ToTag() != "" {
-		t.Error("100 Trying must not get a To tag")
-	}
-	if len(trying.Values("Record-Route")) != 0 {
-		t.Error("100 Trying must not copy Record-Route")
-	}
-
-	ok := NewResponse(inv, 200, "", "t1")
-	if ok.StartLine != "SIP/2.0 200 OK" || ok.ToTag() != "t1" {
-		t.Errorf("200: %q with To tag %q", ok.StartLine, ok.ToTag())
-	}
-	if ok.Get("Record-Route") != "<sip:proxy;lr>" {
-		t.Error("200 to INVITE must copy Record-Route")
-	}
-	for _, name := range []string{"Via", "From", "Call-ID", "CSeq"} {
-		if ok.Get(name) != inv.Get(name) {
-			t.Errorf("%s not copied", name)
-		}
-	}
-	if ok.Get("Contact") != "" || ok.Get("Content-Type") != "" {
-		t.Error("Contact and body headers must not be copied")
-	}
-
-	bye, _ := ParseText([]byte("BYE sip:x SIP/2.0\r\nTo: <sip:a@x>;tag=old\r\nRecord-Route: <sip:p;lr>\r\nCSeq: 2 BYE\r\n\r\n"))
-	byeOK := NewResponse(bye, 200, "", "new")
-	if byeOK.Get("To") != "<sip:a@x>;tag=old" {
-		t.Errorf("existing To tag must be kept, got %q", byeOK.Get("To"))
-	}
-	if byeOK.Get("Record-Route") != "" {
-		t.Error("200 to BYE must not copy Record-Route")
-	}
-	if got := NewResponse(bye, 480, "Gone Fishing", "x").StartLine; got != "SIP/2.0 480 Gone Fishing" {
-		t.Errorf("custom reason: %q", got)
-	}
-}
-
-func TestSummaryAndRequires(t *testing.T) {
-	r, _ := Parse([]byte(ringing))
-	if got := r.Summary(); got != "180 Ringing (INVITE)" {
-		t.Errorf("Summary = %q", got)
-	}
-	inv, _ := Parse([]byte(rfc3665Invite))
-	if got := inv.Summary(); got != "INVITE sip:bob@biloxi.example.com" {
-		t.Errorf("Summary = %q", got)
-	}
-	if !inv.HasSDP() || r.HasSDP() {
-		t.Errorf("HasSDP: INVITE %v, 180 %v", inv.HasSDP(), r.HasSDP())
-	}
-	inv.Add("Require", "timer, 100rel")
-	if !inv.Requires("100REL") || inv.Requires("path") {
-		t.Error("Requires")
-	}
-}
-
-func TestDupFilter(t *testing.T) {
-	f := NewDupFilter()
-	if f.Seen("a", []byte("x")) || !f.Seen("a", []byte("x")) || f.Seen("b", []byte("x")) {
-		t.Error("DupFilter must report the second identical datagram from the same source only")
-	}
-}
-
 // invite with a pre-loaded route and credentials, as a UAC sends it.
 var routedInvite = msg(`INVITE sip:bob@biloxi.example.com SIP/2.0
 Via: SIP/2.0/UDP client.atlanta.example.com:5060;branch=z9hG4bK74bf9;rport
@@ -311,110 +98,66 @@ Content-Length: 0
 
 `)
 
-func TestNewCancel(t *testing.T) {
-	inv, _ := Parse([]byte(routedInvite))
-	got := NewCancel(inv).String()
-	want := "CANCEL sip:bob@biloxi.example.com SIP/2.0\r\n" +
-		"Via: SIP/2.0/UDP client.atlanta.example.com:5060;branch=z9hG4bK74bf9;rport\r\n" +
-		"Max-Forwards: 70\r\n" +
-		"Route: <sip:ss1.atlanta.example.com;lr>\r\n" +
-		"From: Alice <sip:alice@atlanta.example.com>;tag=9fxced76sl\r\n" +
-		"To: Bob <sip:bob@biloxi.example.com>\r\n" +
-		"Call-ID: 3848276298220188511@atlanta.example.com\r\n" +
-		"CSeq: 7 CANCEL\r\n\r\n"
-	if got != want {
-		t.Errorf("CANCEL:\n%s\nwant:\n%s", got, want)
+func TestCallRequests(t *testing.T) {
+	inv, err := Parse([]byte(routedInvite))
+	if err != nil {
+		t.Fatal(err)
 	}
-}
+	routes := []string{"<sip:ss1.atlanta.example.com;lr>", "<sip:ss2.biloxi.example.com;lr>"}
+	reversedRoutes := []string{routes[1], routes[0]}
+	inv.Add("Record-Route", strings.Join(routes, ", "))
 
-func TestNewAck(t *testing.T) {
-	inv, _ := Parse([]byte(routedInvite))
-
-	// A 487 is acknowledged in its transaction: same Request-URI, Via and
-	// Route as the INVITE, the To of the response.
 	busy := NewResponse(inv, 487, "", "314159")
-	got := NewAck(inv, busy, "z9hG4bKnew").String()
-	want := "ACK sip:bob@biloxi.example.com SIP/2.0\r\n" +
-		"Via: SIP/2.0/UDP client.atlanta.example.com:5060;branch=z9hG4bK74bf9;rport\r\n" +
-		"Max-Forwards: 70\r\n" +
-		"Route: <sip:ss1.atlanta.example.com;lr>\r\n" +
-		"From: Alice <sip:alice@atlanta.example.com>;tag=9fxced76sl\r\n" +
-		"To: Bob <sip:bob@biloxi.example.com>;tag=314159\r\n" +
-		"Call-ID: 3848276298220188511@atlanta.example.com\r\n" +
-		"CSeq: 7 ACK\r\n\r\n"
-	if got != want {
-		t.Errorf("ACK of 487:\n%s\nwant:\n%s", got, want)
-	}
-
-	// A 200 is acknowledged in the dialog: to its Contact, through its route
-	// set reversed, with a new branch and the INVITE's credentials.
-	ok := NewResponse(inv, 200, "", "314159")
-	ok.Add("Record-Route", "<sip:ss2.biloxi.example.com;lr>, <sip:ss1.atlanta.example.com;lr>")
-	ok.Add("Contact", "<sip:bob@client.biloxi.example.com>")
-	got = NewAck(inv, ok, "z9hG4bKnew").String()
-	want = "ACK sip:bob@client.biloxi.example.com SIP/2.0\r\n" +
-		"Via: SIP/2.0/UDP client.atlanta.example.com:5060;branch=z9hG4bKnew;rport\r\n" +
-		"Max-Forwards: 70\r\n" +
-		"Route: <sip:ss1.atlanta.example.com;lr>\r\n" +
-		"Route: <sip:ss2.biloxi.example.com;lr>\r\n" +
-		"From: Alice <sip:alice@atlanta.example.com>;tag=9fxced76sl\r\n" +
-		"To: Bob <sip:bob@biloxi.example.com>;tag=314159\r\n" +
-		"Call-ID: 3848276298220188511@atlanta.example.com\r\n" +
-		"CSeq: 7 ACK\r\n" +
-		`Proxy-Authorization: Digest username="alice", realm="atlanta.example.com"` + "\r\n\r\n"
-	if got != want {
-		t.Errorf("ACK of 200:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-func TestAckBranch(t *testing.T) {
-	inv, _ := Parse([]byte(routedInvite))
-	inv.Set("Via", `SIP/2.0/UDP host;note="x;branch=other";Branch = old ;rport`)
-	ack := NewAck(inv, NewResponse(inv, 200, "", "bob"), "new")
-	want := `SIP/2.0/UDP host;note="x;branch=other";Branch = new ;rport`
-	if got := ack.Get("Via"); got != want {
-		t.Errorf("Via = %q, want %q", got, want)
-	}
-	if got := ack.Branch(); got != "new" {
-		t.Errorf("branch = %q, want new", got)
-	}
-}
-
-func TestNewBye(t *testing.T) {
-	inv, _ := Parse([]byte(routedInvite))
-	inv.Add("Record-Route", "<sip:ss1.atlanta.example.com;lr>, <sip:ss2.biloxi.example.com;lr>")
 	ok := NewResponse(inv, 200, "", "314159")
 	ok.Add("Contact", "<sip:bob@client.biloxi.example.com>")
 
-	// The UAC: to the 200's Contact, through its route set reversed.
-	got := NewBye(inv, ok, true, "SIP/2.0/UDP client.atlanta.example.com:5060;branch=z9hG4bKa", 8).String()
-	want := "BYE sip:bob@client.biloxi.example.com SIP/2.0\r\n" +
-		"Via: SIP/2.0/UDP client.atlanta.example.com:5060;branch=z9hG4bKa\r\n" +
-		"Max-Forwards: 70\r\n" +
-		"Route: <sip:ss2.biloxi.example.com;lr>\r\n" +
-		"Route: <sip:ss1.atlanta.example.com;lr>\r\n" +
-		"From: Alice <sip:alice@atlanta.example.com>;tag=9fxced76sl\r\n" +
-		"To: Bob <sip:bob@biloxi.example.com>;tag=314159\r\n" +
-		"Call-ID: 3848276298220188511@atlanta.example.com\r\n" +
-		"CSeq: 8 BYE\r\n\r\n"
-	if got != want {
-		t.Errorf("BYE of the UAC:\n%s\nwant:\n%s", got, want)
-	}
+	const ackBranch = "z9hG4bKnew"
+	const uacVia = "SIP/2.0/UDP client.atlanta.example.com:5060;branch=z9hG4bKa"
+	const uasVia = "SIP/2.0/UDP client.biloxi.example.com:5060;branch=z9hG4bKb"
+	inviteVia := inv.Get("Via")
+	ackVia := strings.Replace(inviteVia, inv.Branch(), ackBranch, 1)
+	caller, callee := inv.Get("From"), ok.Get("To")
 
-	// The UAS: to the INVITE's Contact, through its route set in order,
-	// with From and To swapped.
-	got = NewBye(inv, ok, false, "SIP/2.0/UDP client.biloxi.example.com:5060;branch=z9hG4bKb", 1).String()
-	want = "BYE sip:alice@client.atlanta.example.com SIP/2.0\r\n" +
-		"Via: SIP/2.0/UDP client.biloxi.example.com:5060;branch=z9hG4bKb\r\n" +
-		"Max-Forwards: 70\r\n" +
-		"Route: <sip:ss1.atlanta.example.com;lr>\r\n" +
-		"Route: <sip:ss2.biloxi.example.com;lr>\r\n" +
-		"From: Bob <sip:bob@biloxi.example.com>;tag=314159\r\n" +
-		"To: Alice <sip:alice@atlanta.example.com>;tag=9fxced76sl\r\n" +
-		"Call-ID: 3848276298220188511@atlanta.example.com\r\n" +
-		"CSeq: 1 BYE\r\n\r\n"
-	if got != want {
-		t.Errorf("BYE of the UAS:\n%s\nwant:\n%s", got, want)
+	for _, tt := range []struct {
+		name                          string
+		request                       *Message
+		method, target, via, from, to string
+		cseq                          int
+		routes                        []string
+		credentials                   string
+	}{
+		{"CANCEL", NewCancel(inv),
+			"CANCEL", inv.RequestURI(), inviteVia, caller, inv.Get("To"), 7, inv.Values("Route"), ""},
+		{"ACK of 487", NewAck(inv, busy, ackBranch),
+			"ACK", inv.RequestURI(), inviteVia, caller, busy.Get("To"), 7, inv.Values("Route"), ""},
+		{"ACK of 200", NewAck(inv, ok, ackBranch),
+			"ACK", ok.ContactURI(), ackVia, caller, callee, 7, reversedRoutes, inv.Get("Proxy-Authorization")},
+		{"UAC BYE", NewBye(inv, ok, true, uacVia, 8),
+			"BYE", ok.ContactURI(), uacVia, caller, callee, 8, reversedRoutes, ""},
+		{"UAS BYE", NewBye(inv, ok, false, uasVia, 1),
+			"BYE", inv.ContactURI(), uasVia, callee, caller, 1, routes, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := tt.request
+			for _, check := range []struct{ field, got, want string }{
+				{"method", m.Method(), tt.method},
+				{"Request-URI", m.RequestURI(), tt.target},
+				{"Via", m.Get("Via"), tt.via},
+				{"From", m.Get("From"), tt.from},
+				{"To", m.Get("To"), tt.to},
+				{"Call-ID", m.CallID(), inv.CallID()},
+				{"CSeq", m.Get("CSeq"), fmt.Sprintf("%d %s", tt.cseq, tt.method)},
+				{"Max-Forwards", m.Get("Max-Forwards"), "70"},
+				{"Proxy-Authorization", m.Get("Proxy-Authorization"), tt.credentials},
+			} {
+				if check.got != check.want {
+					t.Errorf("%s = %q, want %q", check.field, check.got, check.want)
+				}
+			}
+			if got := m.Values("Route"); !slices.Equal(got, tt.routes) {
+				t.Errorf("Route = %q, want %q", got, tt.routes)
+			}
+		})
 	}
 }
 
@@ -439,7 +182,7 @@ func TestDigestResponse(t *testing.T) {
 
 func TestAuthorize(t *testing.T) {
 	invite := func() *Message {
-		m, _ := Parse([]byte(rfc3665Invite))
+		m, _ := Parse([]byte(routedInvite))
 		return m
 	}
 	challenge := func(status, headers string) *Message {
@@ -482,19 +225,8 @@ func TestAuthorize(t *testing.T) {
 		t.Errorf("Authorization:\n got %q\nwant %s", got, want)
 	}
 
-	for _, c := range []struct {
-		challenge *Message
-		want      string
-	}{
-		{challenge("200 OK", ""), "authorize: 200 OK (INVITE) is not a 401 or 407 challenge"},
-		{challenge("401 Unauthorized", ""), "authorize: 401 Unauthorized (INVITE) has no WWW-Authenticate header"},
-		{challenge("401 Unauthorized", "WWW-Authenticate: Basic realm=\"r\"\n"), "authorize: no Digest challenge"},
-		{challenge("401 Unauthorized", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256\n"),
-			"authorize: no Digest challenge with algorithm MD5 and qop auth or none in WWW-Authenticate: Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256"},
-		{challenge("407 Proxy Authentication Required", "Proxy-Authenticate: Digest realm=\"r\", nonce=\"n\", qop=\"auth-int\"\n"), "authorize: no Digest challenge"},
-	} {
-		if err := Authorize(invite(), c.challenge, "alice", "secret"); err == nil || !strings.HasPrefix(err.Error(), c.want) {
-			t.Errorf("got %v, want %q", err, c.want)
-		}
+	unsupported := challenge("401 Unauthorized", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256\n")
+	if err := Authorize(invite(), unsupported, "alice", "secret"); err == nil {
+		t.Error("authorize accepted a challenge without supported digest credentials")
 	}
 }

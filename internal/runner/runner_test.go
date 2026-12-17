@@ -331,7 +331,7 @@ log("not reached")
 	}
 }
 
-const answeredCall = setup + `
+const outgoingCall = setup + `
 local inv = alice:send [[
 INVITE sip:bob@{{remote_ip}} SIP/2.0
 Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
@@ -341,6 +341,9 @@ Call-ID: {{call_id}}
 CSeq: 1 INVITE
 Contact: <sip:alice@{{local_ip}}:{{local_port}}>
 ]]
+`
+
+const answeredCall = outgoingCall + `
 bob:reply(bob:expect("INVITE"), 200)
 local ok = alice:expect(200)
 `
@@ -349,16 +352,18 @@ func TestHangup(t *testing.T) {
 	for _, c := range []struct {
 		name, code string
 		want       Status
+		cleanup    bool
 	}{
-		{"failed check", `check(false, "failed")`, Fail},
-		{"script error", `error("broken script")`, Error},
-		{"passed", "", Pass},
+		{"no response", outgoingCall + `alice:expect { 100, timeout = 20 }`, Fail, false},
+		{"failed check", answeredCall + `check(false, "failed")`, Fail, true},
+		{"script error", answeredCall + `error("broken script")`, Error, true},
+		{"passed", answeredCall, Pass, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			res, log := runLua(t, answeredCall+c.code)
+			res, log := runLua(t, c.code)
 			wantStatus(t, res, log, c.want)
-			if want := c.want != Pass; strings.Contains(log, "ending the calls left up") != want {
-				t.Errorf("want cleanup = %t\n%s", want, log)
+			if strings.Contains(log, "ending the calls left up") != c.cleanup {
+				t.Errorf("want cleanup = %t\n%s", c.cleanup, log)
 			}
 		})
 	}
@@ -367,23 +372,38 @@ func TestHangup(t *testing.T) {
 func TestHangupWhenInterrupted(t *testing.T) {
 	const code = answeredCall + `
 alice:ack(inv, ok)
-sleep(10000)
+fail("original failure")
 `
 	file := filepath.Join(t.TempDir(), "test.lua")
 	if err := os.WriteFile(file, []byte(code), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var log bytes.Buffer
-	res := New(Options{Log: &log, Tap: func(_ time.Time, _, _ netip.AddrPort, packet []byte) {
-		if bytes.HasPrefix(packet, []byte("ACK ")) {
-			cancel()
-		}
-	}}).Run(ctx, file)
-	wantStatus(t, res, log.String(), Error)
-	if res.Err != "interrupted" || !strings.Contains(log.String(), "ending the calls left up") {
-		t.Errorf("expected interruption and cleanup, got %q\n%s", res.Err, log.String())
+
+	for _, c := range []struct {
+		name, interruptOn string
+		want              Status
+		message           string
+	}{
+		{"during script", "ACK ", Error, "interrupted"},
+		{"during cleanup", "BYE ", Fail, "original failure"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var log bytes.Buffer
+			res := New(Options{Log: &log, Tap: func(_ time.Time, _, _ netip.AddrPort, packet []byte) {
+				if bytes.HasPrefix(packet, []byte(c.interruptOn)) {
+					cancel()
+				}
+			}}).Run(ctx, file)
+			wantStatus(t, res, log.String(), c.want)
+			if ctx.Err() == nil {
+				t.Fatalf("never saw %s", c.interruptOn)
+			}
+			if !strings.Contains(log.String(), "ending the calls left up") || !strings.Contains(log.String(), c.message) {
+				t.Errorf("expected interruption and cleanup with %q\n%s", c.message, log.String())
+			}
+		})
 	}
 }
 

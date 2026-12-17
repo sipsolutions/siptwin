@@ -98,6 +98,7 @@ func TestHangupOfTheUAC(t *testing.T) {
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
 	reply(t, bob, inv, 180)
+	waitInbox(t, alice)
 	wait := hangup(alice)
 	cancel := expect(t, bob, Spec{Want: []string{"CANCEL"}})
 	reply(t, bob, cancel, 200)
@@ -215,11 +216,13 @@ func TestHangupAnswersTakenCancel(t *testing.T) {
 func TestHangupDeadline(t *testing.T) {
 	alice, bob := pair(t)
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
-	expect(t, bob, Spec{Want: []string{"INVITE"}})
+	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
+	reply(t, bob, inv, 100)
+	expect(t, alice, Spec{Want: []string{"100"}})
 	start := time.Now()
 	alice.Hangup(start.Add(100 * time.Millisecond))
 	if d := time.Since(start); d < 100*time.Millisecond || d > time.Second {
-		t.Errorf("Hangup took %v, want the deadline (100 ms) when the SUT never answers", d)
+		t.Errorf("Hangup took %v, want the deadline (100 ms) when the SUT ignores CANCEL", d)
 	}
 	expect(t, bob, Spec{Want: []string{"CANCEL"}})
 }

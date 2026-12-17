@@ -17,7 +17,8 @@ type call struct {
 	invite     *sip.Message   // the initial INVITE, sent or received
 	uac        bool           // the UA sent the INVITE
 	peer       netip.AddrPort // where the INVITE went, or came from
-	final      *sip.Message   // the final response to the INVITE; nil while it rings
+	got1xx     bool           // the UA received a provisional response to its INVITE
+	final      *sip.Message   // the final response to the INVITE
 	acked      bool           // the UA sent an ACK
 	canceled   bool           // the UA sent a CANCEL
 	bye        int            // the CSeq number of the UA's BYE; 0 before
@@ -27,9 +28,8 @@ type call struct {
 	from       netip.AddrPort // where unanswered came from
 }
 
-// up reports whether the call is not over: the UA did not answer a BYE
-// or CANCEL, the call rings, the UA did not acknowledge its final
-// response, or it was answered and is not ended.
+// up reports whether the call needs cleanup. An outgoing INVITE with no
+// response needs neither a CANCEL nor a wait for a final response.
 func (c *call) up() bool {
 	switch {
 	case c.unanswered != nil:
@@ -37,7 +37,7 @@ func (c *call) up() bool {
 	case c.ended:
 		return false
 	case c.final == nil:
-		return true
+		return !c.uac || c.got1xx
 	case c.uac && !c.acked:
 		return true
 	default:
@@ -78,6 +78,9 @@ func (u *UA) track(m *sip.Message, sent bool, peer netip.AddrPort) {
 	}
 
 	if m.StatusCode() < 200 {
+		if !sent && c.uac && m.TxKey() == c.invite.TxKey() {
+			c.got1xx = true
+		}
 		return
 	}
 	if sent && c.unanswered != nil && method == c.unanswered.Method() {
@@ -105,16 +108,22 @@ func (u *UA) callOf(callID string) *call {
 	return nil
 }
 
-// CallsUp reports whether a call of the UA is not over.
+// CallsUp reports whether a call needs cleanup. The first response to an
+// outgoing INVITE may still be in the inbox when the script stops.
 func (u *UA) CallsUp() bool {
-	return slices.ContainsFunc(u.calls, (*call).up)
+	for _, c := range u.calls {
+		if c.up() || (c.uac && c.final == nil && len(u.inbox) > 0) {
+			return true
+		}
+	}
+	return false
 }
 
 // Hangup ends the calls the UA left up, when a test file failed. In each
 // call it sends, once:
 //   - a 200 to a BYE or CANCEL of the SUT the script took but did not
 //     answer;
-//   - a CANCEL while the UA's INVITE rings;
+//   - a CANCEL after a provisional response to the UA's pending INVITE;
 //   - a 487 while an INVITE the UA received rings;
 //   - the ACK of a final response to the UA's INVITE it did not
 //     acknowledge;
@@ -168,7 +177,7 @@ func (u *UA) end(c *call) {
 	if c.unanswered != nil {
 		u.sendBuilt(sip.NewResponse(c.unanswered, 200, "", u.tag), c.from)
 	}
-	if c.ended || c.bye != 0 {
+	if !c.up() || c.bye != 0 {
 		return
 	}
 	switch {

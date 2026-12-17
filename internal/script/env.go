@@ -10,8 +10,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -139,11 +141,24 @@ func milliseconds(ms lua.LNumber) time.Duration {
 	return time.Duration(float64(ms) * float64(time.Millisecond))
 }
 
-func durationOption(opts *lua.LTable, name string, fallback time.Duration) time.Duration {
-	if ms, ok := opts.RawGetString(name).(lua.LNumber); ok {
-		return milliseconds(ms)
+// numberOption accepts Lua numbers and numeric strings from vars.
+// Only an omitted option gets the default.
+func numberOption(L *lua.LState, opts *lua.LTable, name string, fallback lua.LNumber) lua.LNumber {
+	v := opts.RawGetString(name)
+	if v == lua.LNil {
+		return fallback
 	}
-	return fallback
+	var n float64
+	var err error
+	if num, ok := v.(lua.LNumber); ok {
+		n = float64(num)
+	} else {
+		n, err = strconv.ParseFloat(strings.TrimSpace(lua.LVAsString(v)), 64)
+	}
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+		L.RaiseError("%s must be a number, got %q", name, v.String())
+	}
+	return lua.LNumber(n)
 }
 
 // sleep(ms)

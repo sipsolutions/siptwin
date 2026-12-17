@@ -92,6 +92,7 @@ func (e *Env) newUA(L *lua.LState) int {
 	if name == "" {
 		L.ArgError(1, "ua{} needs a name")
 	}
+	rtpPort := int(numberOption(L, opts, "rtp_port", 0))
 	a, err := ua.New(ua.Options{
 		Name:           name,
 		Bind:           lua.LVAsString(opts.RawGetString("bind")),
@@ -107,7 +108,7 @@ func (e *Env) newUA(L *lua.LState) int {
 	}
 	session, err := rtp.New(rtp.Options{
 		Bind:    a.BindIP(),
-		Port:    int(lua.LVAsNumber(opts.RawGetString("rtp_port"))),
+		Port:    rtpPort,
 		LocalIP: a.LocalAddr().Addr(),
 		Tap:     e.Tap,
 	})

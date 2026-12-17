@@ -456,8 +456,8 @@ CSeq: 1 INVITE
 }
 
 // runWithRegistrar runs registrar (a script) in the background, then
-// client; both get vars.reg, the registrar's address. It returns the
-// client's and registrar's results, and both logs.
+// client. Both get the registrar's address in vars.reg and "0" in
+// vars.expires for unregistering. It returns both results and logs.
 func runWithRegistrar(t *testing.T, registrar, client string) (Result, Result, string) {
 	t.Helper()
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -466,7 +466,7 @@ func runWithRegistrar(t *testing.T, registrar, client string) (Result, Result, s
 	}
 	addr := conn.LocalAddr().String()
 	conn.Close()
-	vars := map[string]string{"reg": addr}
+	vars := map[string]string{"reg": addr, "expires": "0"}
 
 	dir := t.TempDir()
 	files := map[string]string{"registrar": registrar, "client": client}
@@ -505,16 +505,16 @@ local reg = registrar:expect("REGISTER")
 check(reg.cseq == 2 and reg.call_id == first.call_id, "the second REGISTER continues the first")
 check_header(reg, "Authorization", 'username="1001", realm="lab", nonce="n1", uri="sip:127.0.0.1"')
 check_header(reg, "Contact", "<sip:1001@127.0.0.1:")
-check_header(reg, "Expires", "3600")
+check_header_match(reg, "Expires", "^3600$")
 registrar:reply(reg, 200, { headers = { Contact = reg:header("Contact") .. ";expires=3600" } })
 local unreg = registrar:expect("REGISTER")
 check(unreg.cseq == 3 and unreg.call_id == first.call_id, "the unregister continues the registration")
-check_header(unreg, "Expires", "0")
+check_header_match(unreg, "Expires", "^0$")
 registrar:reply(unreg, 200)
 `, `local bob = ua { name = "bob", remote = vars.reg }
 local ok = bob:register { user = "1001", password = "secret" }
 check(ok:param("Contact", "expires") == "3600", "the binding is not kept")
-bob:register { user = "1001", password = "secret", expires = 0 }
+bob:register { user = "1001", password = "secret", expires = vars.expires }
 `, Pass, ""},
 		{"refused", registrar + `local first = registrar:expect("REGISTER")
 ` + challenge + `first = registrar:expect("REGISTER")

@@ -1,6 +1,6 @@
 // Package rtp is siptwin's "level 1" media: one UDP socket that sends a
 // 20 ms G.711 packet every 20 ms (silence, a 1 kHz tone, or an echo of
-// what it receives), sends DTMF as RFC 4733 telephone-events (dtmf.go),
+// the audio it receives), sends DTMF as RFC 4733 telephone-events (dtmf.go),
 // and counts the packets it receives.
 //
 // Two goroutines run for the session's lifetime: a reader, and a ticker
@@ -26,7 +26,7 @@ type Mode string
 const (
 	Silence Mode = "silence"
 	Tone    Mode = "tone" // 1 kHz
-	Echo    Mode = "echo" // each received payload, under our own header
+	Echo    Mode = "echo" // each received payload of our payload type, under our own header
 )
 
 // Payload types siptwin can send.
@@ -258,7 +258,9 @@ func (s *Session) read() {
 			s.streams[ssrc] = in
 		}
 		in.update(seq)
-		if s.sending && s.mode == Echo {
+		// Echo only our own audio: not telephone-events, comfort noise or
+		// another codec, which would go out labelled as our codec.
+		if s.sending && s.mode == Echo && packet[1]&0x7F == s.pt {
 			s.sendAudioLocked(body)
 		}
 		s.mu.Unlock()

@@ -3,6 +3,7 @@ package rtp
 import (
 	"encoding/binary"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
 	"sync"
@@ -23,6 +24,48 @@ func newSession(t *testing.T, tap func(time.Time, netip.AddrPort, netip.AddrPort
 		t.Errorf("port %d is odd", s.Port())
 	}
 	return s
+}
+
+// Echo sends back only payloads of its own payload type: a
+// telephone-event, comfort noise or PCMU would go out labelled as PCMA.
+func TestEchoOnlyOwnPayloadType(t *testing.T) {
+	b := newSession(t, nil)
+	peer, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(loopback, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	b.Start(netip.MustParseAddrPort(peer.LocalAddr().String()), PCMA, 101, Echo)
+
+	bAddr := netip.AddrPortFrom(loopback, uint16(b.Port()))
+	for i, pt := range []uint8{101, 13, PCMU, PCMA} {
+		packet := make([]byte, 12+4)
+		packet[0] = 2 << 6
+		packet[1] = pt
+		binary.BigEndian.PutUint16(packet[2:], uint16(i))
+		binary.BigEndian.PutUint32(packet[8:], 1234)
+		if _, err := peer.WriteToUDPAddrPort(packet, bAddr); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	buf := make([]byte, 2048)
+	if err := peer.SetReadDeadline(time.Now().Add(200 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	var echoed []uint8
+	for {
+		n, err := peer.Read(buf)
+		if err != nil {
+			break
+		}
+		if n >= 12 {
+			echoed = append(echoed, buf[1]&0x7F)
+		}
+	}
+	if !slices.Equal(echoed, []uint8{PCMA}) || b.Stats().Received != 4 {
+		t.Errorf("echoed payload types %v of %d received, want only the PCMA one", echoed, b.Stats().Received)
+	}
 }
 
 func TestSilenceAndEcho(t *testing.T) {

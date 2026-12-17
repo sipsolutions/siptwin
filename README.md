@@ -251,7 +251,7 @@ password = secret
 $ siptwin run --vars lab1.vars first_call.lua
 ```
 
-`-v` values win over the file.
+`-v` values win over the file. Values in `vars` are strings. Numeric options accept them directly, so `expires = vars.expires` with `-v expires=0` unregisters. An invalid number raises a script error.
 
 
 ## Command line

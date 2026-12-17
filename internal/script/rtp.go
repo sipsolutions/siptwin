@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
-	"time"
 
 	lua "github.com/yuin/gopher-lua"
 
@@ -85,8 +84,8 @@ func (e *Env) rtpDTMF(L *lua.LState) int {
 	session := checkRTP(L, 1)
 	digits := L.CheckString(2)
 	opts := L.OptTable(3, L.NewTable())
-	duration := durationOption(opts, "duration", 100*time.Millisecond)
-	pause := durationOption(opts, "pause", 100*time.Millisecond)
+	duration := milliseconds(numberOption(L, opts, "duration", 100))
+	pause := milliseconds(numberOption(L, opts, "pause", 100))
 	done, err := session.DTMF(digits, duration, pause)
 	if err != nil {
 		L.RaiseError("rtp:dtmf: %v", err)

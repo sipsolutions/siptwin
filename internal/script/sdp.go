@@ -112,7 +112,7 @@ func sdpAnswer(L *lua.LState) int {
 	offer := checkSDP(L, 1)
 	opts := L.CheckTable(2)
 	ip := lua.LVAsString(opts.RawGetString("ip"))
-	port := int(lua.LVAsNumber(opts.RawGetString("port")))
+	port := int(numberOption(L, opts, "port", 0))
 	if ip == "" || port == 0 {
 		L.ArgError(2, "sdp.answer needs ip and port")
 	}

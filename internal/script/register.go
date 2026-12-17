@@ -3,7 +3,6 @@ package script
 import (
 	"fmt"
 	"strconv"
-	"time"
 
 	lua "github.com/yuin/gopher-lua"
 
@@ -36,15 +35,12 @@ func (e *Env) uaRegister(L *lua.LState) int {
 	if domain == "" {
 		domain = dst.Addr().String()
 	}
-	expires := 3600
-	if v, ok := opts.RawGetString("expires").(lua.LNumber); ok {
-		expires = int(v)
-	}
+	expires := int(numberOption(L, opts, "expires", 3600))
 	spec := ua.Spec{
 		Want:    []string{"200", "401", "407"},
 		Method:  "REGISTER",
 		Skip:    []string{"100"},
-		Timeout: durationOption(opts, "timeout", 5*time.Second),
+		Timeout: milliseconds(numberOption(L, opts, "timeout", 5000)),
 	}
 	if a.reg.callID == "" {
 		a.reg.callID, a.reg.tag = sip.NewID(), sip.NewID()

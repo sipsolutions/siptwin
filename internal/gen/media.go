@@ -97,7 +97,7 @@ func answeredRequest(s *step) *step {
 	m := s.msg.SIP
 	for _, r := range s.ua.flow.received() {
 		req := r.msg.SIP
-		if req.IsRequest() && req.CallID() == m.CallID() && req.Get("CSeq") == m.Get("CSeq") && req.Branch() == m.Branch() {
+		if req.IsRequest() && req.CallID() == m.CallID() && sameCSeq(req, m) && req.Branch() == m.Branch() {
 			return r
 		}
 	}
@@ -110,11 +110,19 @@ func sentRequest(s *step) *step {
 	m := s.msg.SIP
 	for _, p := range slices.Backward(s.ua.flow.history) {
 		req := p.msg.SIP
-		if p.sent && req.IsRequest() && req.CallID() == m.CallID() && req.Get("CSeq") == m.Get("CSeq") {
+		if p.sent && req.IsRequest() && req.CallID() == m.CallID() && sameCSeq(req, m) {
 			return p
 		}
 	}
 	return nil
+}
+
+// sameCSeq compares the parsed CSeq of two messages, so that the spacing
+// of "1   INVITE" does not matter.
+func sameCSeq(a, b *sip.Message) bool {
+	n, method := a.CSeq()
+	m, method2 := b.CSeq()
+	return n == m && method == method2
 }
 
 // audioOf returns the audio stream of a message's SDP, or nil.

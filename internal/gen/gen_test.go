@@ -219,6 +219,19 @@ func TestRTPUsesNegotiatedCodec(t *testing.T) {
 	}
 }
 
+// A response matches its request by the CSeq values, not the CSeq text.
+func TestCSeqSpacing(t *testing.T) {
+	ladder := slices.Clone(basicCall)
+	ladder[0].text = strings.Replace(ladder[0].text, "CSeq: 1 INVITE", "CSeq: 1   INVITE", 1)
+	code, err := Generate(readLadder(t, ladder), Options{SUT: []string{alice}}) // the UAS side
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(code, "alice:reply(alice_invite, 180") || strings.Contains(code, "z9hG4bK-a1") {
+		t.Errorf("the 180 must reply to the INVITE, not repeat its captured branch:\n%s", code)
+	}
+}
+
 func TestExtract(t *testing.T) {
 	msgs := Extract(readLadder(t, basicCall))
 	var summaries []string

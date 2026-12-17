@@ -128,12 +128,6 @@ func sendCode(s *step) string {
 	return s.ua.name + ":send " + longString(messageText(s, []string{literal(m.StartLine)}, nil, true))
 }
 
-// replyMakes lists the headers reply() can supply itself.
-var replyMakes = map[string]bool{
-	"via": true, "from": true, "to": true, "call-id": true, "cseq": true,
-	"record-route": true, "content-length": true, "content-type": true,
-}
-
 // replyCode writes reply(req, code, {reason, headers, remove, sdp, body}).
 func replyCode(s *step, req *step) string {
 	m := s.msg.SIP
@@ -143,18 +137,30 @@ func replyCode(s *step, req *step) string {
 		opts = append(opts, "reason = "+luaQuote(m.Reason()))
 	}
 
-	// reply() copies Record-Route only for dialog-forming responses.
-	// Override the copied routes when the capture changes or omits them.
-	built := sip.NewResponse(req.msg.SIP, code, "", "")
-	copied := built.Values("Record-Route")
-	captured := m.Values("Record-Route")
-	skip := maps.Clone(replyMakes)
-	skip["record-route"] = slices.Equal(captured, copied)
+	// Build what reply() sends by default, then write only what the
+	// capture changes (headers) or omits (remove) among the headers it
+	// may change: Record-Route and Contact. The sdp and body options set
+	// Content-Type.
+	built := sip.NewReply(req.msg.SIP, code, "", s.ua.flow.tag, s.ua.addr)
+	skip := maps.Clone(transactionHeaders)
+	skip["content-length"], skip["content-type"] = true, true
+	var remove []string
+	for _, h := range built.Headers {
+		canon := sip.CanonicalName(h.Name)
+		if _, done := skip[canon]; done {
+			continue
+		}
+		captured := m.Values(canon)
+		skip[canon] = slices.Equal(captured, built.Values(canon))
+		if len(captured) == 0 {
+			remove = append(remove, luaQuote(h.Name))
+		}
+	}
 	if headers := messageText(s, nil, skip, false); headers != "" {
 		opts = append(opts, "headers = "+longString(headers))
 	}
-	if len(copied) > 0 && len(captured) == 0 {
-		opts = append(opts, `remove = { "Record-Route" }`)
+	if len(remove) > 0 {
+		opts = append(opts, "remove = { "+strings.Join(remove, ", ")+" }")
 	}
 	switch {
 	case m.HasSDP():

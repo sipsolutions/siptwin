@@ -108,10 +108,7 @@ func (e *Env) uaReply(L *lua.LState) int {
 	opts := L.OptTable(4, L.NewTable())
 	r := e.newRenderer(L, a, nil)
 
-	resp := sip.NewResponse(req.msg, code, lua.LVAsString(opts.RawGetString("reason")), a.sip.Tag())
-	if sip.EstablishesDialog(req.msg, code) {
-		resp.Add("Contact", fmt.Sprintf("<sip:%s>", a.sip.LocalAddr()))
-	}
+	resp := sip.NewReply(req.msg, code, lua.LVAsString(opts.RawGetString("reason")), a.sip.Tag(), a.sip.LocalAddr())
 	applyOptions(L, r, resp, opts)
 
 	dst := req.src

@@ -138,16 +138,23 @@ func headerValue(s *step, h sip.Header) string {
 	return addresses(s, canon, literal(h.Value))
 }
 
+// transactionHeaders are the headers every response copies from its
+// request (sip.NewResponse): reply() always takes them from the live
+// request, never from the capture.
+var transactionHeaders = map[string]bool{
+	"via": true, "from": true, "to": true, "call-id": true, "cseq": true,
+}
+
 // uaWroteFirst reports whether this header value first appeared in a
 // message the UA wrote, such as the To of its INVITE repeated in its
 // CANCEL: the value is then the UA's own, even if the SUT echoed it
-// back since. A response only copies Via, From, To, Call-ID and CSeq from
-// its request, so those headers of the UA's responses do not count.
+// back since. The headers a response copies from its request (with
+// Record-Route) do not count in the UA's responses.
 func uaWroteFirst(s *step, name, value string) bool {
 	canon := sip.CanonicalName(name)
 	for _, p := range s.ua.flow.history {
 		m := p.msg.SIP
-		if p.sent && !m.IsRequest() && replyMakes[canon] {
+		if p.sent && !m.IsRequest() && (transactionHeaders[canon] || canon == "record-route") {
 			continue
 		}
 		if m.Get(name) == value {

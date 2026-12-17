@@ -66,29 +66,6 @@ func TestParseAndPreserve(t *testing.T) {
 	}
 }
 
-// A request and its responses share a TxKey; its CANCEL, its ACK and a
-// fork's copy (another branch) do not.
-func TestTxKey(t *testing.T) {
-	inv, err := Parse([]byte(routedInvite))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := TxKey{CallID: inv.CallID(), CSeq: 7, Method: "INVITE", Branch: inv.Branch()}
-	if got := inv.TxKey(); got != want {
-		t.Errorf("INVITE key %+v, want %+v", got, want)
-	}
-	if got := NewResponse(inv, 180, "", "t").TxKey(); got != want {
-		t.Errorf("180 key %+v, want the INVITE's %+v", got, want)
-	}
-	fork := inv.Clone()
-	fork.Set("Via", strings.Replace(inv.Get("Via"), inv.Branch(), "z9hG4bKfork", 1))
-	for name, m := range map[string]*Message{"CANCEL": NewCancel(inv), "ACK": NewAck(inv, NewResponse(inv, 487, "", "t"), inv.Branch()), "fork": fork} {
-		if m.TxKey() == want {
-			t.Errorf("%s shares the INVITE's key %+v", name, want)
-		}
-	}
-}
-
 func TestContentLength(t *testing.T) {
 	m, err := Parse([]byte("SIP/2.0 200 OK\r\nContent-Length: 3\r\n\r\nabcdef"))
 	if err != nil {

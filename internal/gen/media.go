@@ -2,7 +2,6 @@ package gen
 
 import (
 	"fmt"
-	"slices"
 
 	"siptwin/internal/sdp"
 	"siptwin/internal/sip"
@@ -55,15 +54,17 @@ func offerAnswered(s *step) *step {
 	m := s.msg.SIP
 	switch {
 	case s.sent && !m.IsRequest(): // the UA answers an offer in the SUT's request
-		if req := answeredRequest(s); req != nil && req.msg.SIP.HasSDP() {
+		if req := requestOf(s); req != nil && req.msg.SIP.HasSDP() {
 			return req
 		}
 	case s.sent && m.Method() == "ACK": // the UA answers an offer in the SUT's 2xx
-		if resp := finalResponse(s); resp != nil && resp.msg.SIP.HasSDP() {
-			return resp
+		if invite := inviteOf(s); invite != nil {
+			if resp := finalOf(invite); resp != nil && resp.msg.SIP.HasSDP() {
+				return resp
+			}
 		}
 	case !s.sent && !m.IsRequest(): // the SUT answers the UA's offer
-		if req := sentRequest(s); req != nil && req.msg.SIP.HasSDP() {
+		if req := requestOf(s); req != nil && req.msg.SIP.HasSDP() {
 			return s
 		}
 	case !s.sent && m.Method() == "ACK": // the SUT answers, in its ACK, the offer of the UA's 2xx
@@ -99,45 +100,8 @@ func endsMedia(s *step) bool {
 	if _, method := m.CSeq(); m.StatusCode() < 300 || method != "INVITE" {
 		return false
 	}
-	req := sentRequest(s)
-	if s.sent {
-		req = answeredRequest(s)
-	}
+	req := requestOf(s)
 	return req == nil || req.msg.SIP.ToTag() == ""
-}
-
-// answeredRequest returns the received request that the UA's response
-// s answers: same Call-ID, CSeq and top Via branch.
-func answeredRequest(s *step) *step {
-	m := s.msg.SIP
-	for _, r := range s.ua.flow.received() {
-		req := r.msg.SIP
-		if req.IsRequest() && req.CallID() == m.CallID() && sameCSeq(req, m) && req.Branch() == m.Branch() {
-			return r
-		}
-	}
-	return nil
-}
-
-// sentRequest returns the UA's request that the received response s
-// answers.
-func sentRequest(s *step) *step {
-	m := s.msg.SIP
-	for _, p := range slices.Backward(s.ua.flow.history) {
-		req := p.msg.SIP
-		if p.sent && req.IsRequest() && req.CallID() == m.CallID() && sameCSeq(req, m) {
-			return p
-		}
-	}
-	return nil
-}
-
-// sameCSeq compares the parsed CSeq of two messages, so that the spacing
-// of "1   INVITE" does not matter.
-func sameCSeq(a, b *sip.Message) bool {
-	n, method := a.CSeq()
-	m, method2 := b.CSeq()
-	return n == m && method == method2
 }
 
 // audioOf returns the audio stream of a message's SDP, or nil.

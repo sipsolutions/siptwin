@@ -121,7 +121,7 @@ func sendCode(s *step) string {
 		return s.ua.name + ":send " + longString(messageText(s, lines, nil, true))
 	}
 	learnResponse(s)
-	if req := answeredRequest(s); req != nil {
+	if req := requestOf(s); req != nil {
 		return replyCode(s, req)
 	}
 	// No request to answer in the capture: write the whole response.
@@ -183,7 +183,7 @@ func helperCode(s *step) (code string, ok bool) {
 	if method != "ACK" && method != "CANCEL" {
 		return "", false
 	}
-	invite := sentInvite(s)
+	invite := inviteOf(s)
 	if invite == nil {
 		return "", false
 	}
@@ -196,7 +196,7 @@ func helperCode(s *step) (code string, ok bool) {
 		}
 		built = sip.NewCancel(invite.msg.SIP)
 	} else {
-		resp = finalResponse(s)
+		resp = finalOf(invite)
 		if resp == nil || (len(m.Body) > 0 && !m.HasSDP()) {
 			return "", false
 		}
@@ -280,32 +280,6 @@ func findChallenge(s *step, status int, header, realm string) *step {
 			if _, params := sip.DigestParams(v); params["realm"] == realm {
 				return r
 			}
-		}
-	}
-	return nil
-}
-
-// sentInvite returns the UA's INVITE that the CANCEL or ACK of step s
-// refers to: the same Call-ID and CSeq number.
-func sentInvite(s *step) *step {
-	n, _ := s.msg.SIP.CSeq()
-	for _, p := range slices.Backward(s.ua.flow.history) {
-		m := p.msg.SIP
-		if pn, _ := m.CSeq(); p.sent && m.Method() == "INVITE" && m.CallID() == s.msg.SIP.CallID() && pn == n {
-			return p
-		}
-	}
-	return nil
-}
-
-// finalResponse returns the last final response the UA received to the
-// INVITE that the ACK of step s acknowledges.
-func finalResponse(s *step) *step {
-	n, _ := s.msg.SIP.CSeq()
-	for _, r := range s.ua.flow.received() {
-		m := r.msg.SIP
-		if rn, method := m.CSeq(); m.CallID() == s.msg.SIP.CallID() && rn == n && method == "INVITE" && m.StatusCode() >= 200 {
-			return r
 		}
 	}
 	return nil

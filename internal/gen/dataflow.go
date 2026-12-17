@@ -208,8 +208,12 @@ func ownTag(s *step, canon, value string) (string, bool) {
 }
 
 // findHeader looks for a received header (one of names) whose first value
-// is value, newest message first.
+// is value, newest message first. An empty value is not looked for: Get
+// returns "" for a header a message does not have, too.
 func findHeader(s *step, value string, names ...string) string {
+	if value == "" {
+		return ""
+	}
 	for _, r := range s.ua.flow.received() {
 		for _, name := range names {
 			if r.msg.SIP.Get(name) == value {

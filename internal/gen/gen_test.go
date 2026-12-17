@@ -219,6 +219,25 @@ func TestRTPUsesNegotiatedCodec(t *testing.T) {
 	}
 }
 
+// An empty header stays literal rather than read from a received message
+// that does not have it. On the UAS side, the INVITE it received has no
+// Subject, and its 180 has an empty one.
+func TestEmptyHeaderStaysLiteral(t *testing.T) {
+	ladder := slices.Clone(basicCall)
+	for i := range ladder {
+		if strings.HasPrefix(ladder[i].text, "SIP/2.0 180") {
+			ladder[i].text = strings.Replace(ladder[i].text, "Content-Length", "Subject: \nContent-Length", 1)
+		}
+	}
+	code, err := Generate(readLadder(t, ladder), Options{SUT: []string{alice}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(code, `header("Subject")`) || !strings.Contains(code, "Subject: \n") {
+		t.Errorf("the empty Subject must stay literal, not be read from the INVITE:\n%s", code)
+	}
+}
+
 // A response matches its request by the CSeq values, not the CSeq text.
 func TestCSeqSpacing(t *testing.T) {
 	ladder := slices.Clone(basicCall)

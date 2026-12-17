@@ -147,20 +147,33 @@ func (m *Media) Add(line string) {
 	m.Lines = append(m.Lines, parseLine(line))
 }
 
+func (l Line) isDirection() bool {
+	directions := []string{"sendrecv", "sendonly", "recvonly", "inactive"}
+	return l.Type == "a" && slices.Contains(directions, l.Value)
+}
+
 // SetAttr replaces the attribute a=name:value, or appends it. An empty
-// value gives a flag attribute "a=name".
+// value gives a flag attribute "a=name". Setting a direction replaces all
+// previous directions in this media section.
 func (m *Media) SetAttr(name, value string) {
-	text := name
+	attr := Line{Type: "a", Value: name}
 	if value != "" {
-		text += ":" + value
+		attr.Value += ":" + value
 	}
+	direction := attr.isDirection()
 	for i, l := range m.Lines {
+		if direction && l.isDirection() {
+			// Keep the first direction's position even if there were several.
+			m.Lines = slices.DeleteFunc(m.Lines, Line.isDirection)
+			m.Lines = slices.Insert(m.Lines, i, attr)
+			return
+		}
 		if n, _, _ := strings.Cut(l.Value, ":"); l.Type == "a" && n == name {
-			m.Lines[i].Value = text
+			m.Lines[i] = attr
 			return
 		}
 	}
-	m.Lines = append(m.Lines, Line{Type: "a", Value: text})
+	m.Lines = append(m.Lines, attr)
 }
 
 // RemoveAttr deletes every a=name line of the section.
@@ -324,14 +337,13 @@ func (s *SDP) Audio() (*Media, bool) {
 // Direction returns the direction attribute that applies to m
 // ("sendrecv", "sendonly", "recvonly" or "inactive").
 func (s *SDP) Direction(m *Media) string {
-	directions := []string{"sendrecv", "sendonly", "recvonly", "inactive"}
 	for _, l := range m.Lines {
-		if l.Type == "a" && slices.Contains(directions, l.Value) {
+		if l.isDirection() {
 			return l.Value
 		}
 	}
 	for _, l := range s.Session {
-		if l.Type == "a" && slices.Contains(directions, l.Value) {
+		if l.isDirection() {
 			return l.Value
 		}
 	}

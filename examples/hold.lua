@@ -26,6 +26,7 @@ s=-
 c=IN IP4 {{local_ip}}
 t=0 0
 m=audio {{rtp_port}} RTP/AVP 0
+a=sendrecv
 ]]
 
 local inv = bob:expect("INVITE")
@@ -57,6 +58,7 @@ reinvite = alice:send(reinvite)
 local reinv = bob:expect("INVITE")
 check(reinv.to_tag == bob.tag, "the re-INVITE is not in bob's dialog")
 check_body(reinv, "a=sendonly") -- the re-INVITE puts bob on hold
+check_no_body(reinv, "a=sendrecv")
 bob:reply(reinv, 200, { sdp = sdp.answer(reinv.sdp, { ip = bob.local_ip, port = bob.rtp_port }) })
 
 local held = alice:expect { 200, method = "INVITE" }

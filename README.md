@@ -357,7 +357,7 @@ All times are in milliseconds.
 | `sdp.parse(text)` | Reads an SDP. |
 | `sdp.answer(offer, {ip, port})` | Accepts the first audio stream with a non-zero port and PCMA or PCMU. Prefers PCMA on that stream, includes telephone-event when offered, and declines the other streams. |
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
-| `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | The same for one media section. |
+| `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | Edits one media section. Setting a direction with `set_attr` replaces any existing `sendrecv`, `sendonly`, `recvonly` or `inactive` in that section. |
 | `a.rtp:start{ to = sdp, codec, send }` | Selects the same audio stream as `sdp.answer`. Defaults to PCMA, then PCMU. Set `codec` to `"8"` (PCMA) or `"0"` (PCMU) to require that codec on the selected stream. `send` is `"silence"` (the default), `"tone"` or `"echo"`. |
 | `a.rtp:stop()`, `a.rtp:stats()` | Stops sending; returns `{sent, received, lost, src}`. |
 | `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"` or `"tone"`, to an SDP with telephone-event. |
@@ -374,6 +374,16 @@ All times are in milliseconds.
 | `check_no_header(m, name)` | The header is absent. |
 | `check_body(m [, line])` | The message has a body (with this exact line). |
 | `check_no_body(m [, line])` | The message has no body (or not this line). |
+
+Scripts can also use Lua's standard libraries, such as `io` to read data files and `os` to run commands.
+
+`require` loads Lua modules (not C modules) from `package.path`. The `LUA_PATH` environment variable sets it, and `;;` in it stands for the default, which starts with `./?.lua`: the directory siptwin runs from, not the script's. To load modules from a directory next to the script, set the path at the top of each file, since each file starts with a new Lua state:
+
+```lua
+local dir = debug.getinfo(1, "S").source:match("^(.*/)") or "./"
+package.path = dir .. "lib/?.lua;" .. package.path
+local helpers = require "helpers"   -- lib/helpers.lua
+```
 
 
 ## License

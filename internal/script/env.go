@@ -25,7 +25,6 @@ import (
 type Env struct {
 	Vars       map[string]string
 	OldCallIDs map[string]bool // Call-IDs of earlier files; read-only
-	NewID      func() string   // makes Call-IDs, tags and branches; random when nil
 	Tap        func(at time.Time, src, dst netip.AddrPort, datagram []byte)
 	OnEvent    func(ua.Event)
 	Log        func(text string) // receives log() output and check failures

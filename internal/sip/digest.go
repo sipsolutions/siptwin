@@ -2,7 +2,6 @@ package sip
 
 import (
 	"crypto/md5" // #nosec G501 -- SIP digest auth (RFC 3261) requires MD5
-	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -32,7 +31,7 @@ func Authorize(req, challenge *Message, user, password string) error {
 	}
 	for _, v := range values {
 		if c, ok := parseChallenge(v); ok {
-			req.Set(to, c.credentials(req.Method(), req.RequestURI(), user, password, newCNonce()))
+			req.Set(to, c.credentials(req.Method(), req.RequestURI(), user, password, NewID()))
 			return nil
 		}
 	}
@@ -119,11 +118,4 @@ func (c digestChallenge) response(method, uri, user, password, cnonce string) st
 func md5Hex(s string) string {
 	sum := md5.Sum([]byte(s)) // #nosec G401 -- SIP digest auth (RFC 3261) requires MD5
 	return hex.EncodeToString(sum[:])
-}
-
-// newCNonce returns a random client nonce of 16 hex digits.
-func newCNonce() string {
-	b := make([]byte, 8)
-	rand.Read(b)
-	return hex.EncodeToString(b)
 }

@@ -24,7 +24,6 @@ type Options struct {
 	Log     io.Writer         // where log lines go; io.Discard when nil
 	Verbose bool              // log full messages, not only first lines
 	Tap     func(at time.Time, src, dst netip.AddrPort, datagram []byte)
-	NewID   func() string // makes Call-IDs, tags and branches; random when nil
 }
 
 // Status is the outcome of one file.
@@ -79,7 +78,6 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 	env := &script.Env{
 		Vars:       r.opts.Vars,
 		OldCallIDs: r.oldCallIDs,
-		NewID:      r.opts.NewID,
 		Tap:        r.opts.Tap,
 		OnEvent:    func(ev ua.Event) { r.log.event(name, ev) },
 		Log:        func(text string) { r.log.line(name, text) },

@@ -64,7 +64,7 @@ func (r *renderer) builtin(key string) lua.LValue {
 	switch key {
 	case "branch":
 		if r.branch == "" {
-			r.branch = a.NewBranch()
+			r.branch = sip.NewBranch()
 		}
 		return lua.LString(r.branch)
 	case "remote_ip", "remote_port":

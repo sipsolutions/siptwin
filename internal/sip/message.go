@@ -7,12 +7,24 @@ package sip
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 )
+
+// NewID returns 16 random hex digits for a Call-ID, tag, branch or digest nonce.
+func NewID() string {
+	b := make([]byte, 8)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// NewBranch returns a Via branch with the SIP magic cookie.
+func NewBranch() string { return "z9hG4bK" + NewID() }
 
 // Message is a SIP request or response.
 type Message struct {

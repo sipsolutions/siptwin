@@ -16,14 +16,7 @@ import (
 func (e *Env) openRTP(L *lua.LState) {
 	rtpMethods := map[string]lua.LGFunction{"start": e.rtpStart, "stop": rtpStop, "stats": rtpStats, "dtmf": e.rtpDTMF}
 	rtpMT := L.NewTypeMetatable("rtp")
-	rtpMT.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
-		checkRTP(L, 1)
-		if fn, ok := rtpMethods[L.CheckString(2)]; ok {
-			L.Push(L.NewFunction(fn))
-			return 1
-		}
-		return 0
-	}))
+	rtpMT.RawSetString("__index", L.SetFuncs(L.NewTable(), rtpMethods))
 }
 
 func checkRTP(L *lua.LState, n int) *rtp.Session {

@@ -180,10 +180,10 @@ func (u *UA) end(c *call) {
 		u.sendBuilt(sip.NewResponse(c.invite, 487, "", u.tag), c.peer)
 	default:
 		if c.uac && !c.acked {
-			u.sendBuilt(sip.NewAck(c.invite, c.final, u.NewBranch()), c.peer)
+			u.sendBuilt(sip.NewAck(c.invite, c.final, sip.NewBranch()), c.peer)
 		}
 		if is2xx(c.final) {
-			via := fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", u.local, u.NewBranch())
+			via := fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", u.local, sip.NewBranch())
 			u.sendBuilt(sip.NewBye(c.invite, c.final, c.uac, via, c.cseq+1), c.peer)
 		}
 	}

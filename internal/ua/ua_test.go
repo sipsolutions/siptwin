@@ -3,62 +3,34 @@ package ua
 import (
 	"fmt"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"siptwin/internal/sip"
 )
 
-// counter returns an ID generator that makes repeatable IDs.
-func counter(prefix string) func() string {
-	var n atomic.Int64
-	return func() string { return fmt.Sprintf("%s%d", prefix, n.Add(1)) }
-}
-
-// events collects events from both UA goroutines.
-type events struct {
-	mu   sync.Mutex
-	list []Event
-}
-
-func (e *events) add(ev Event) { e.mu.Lock(); e.list = append(e.list, ev); e.mu.Unlock() }
-
-func (e *events) count(kind EventKind) int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	n := 0
-	for _, ev := range e.list {
-		if ev.Kind == kind {
-			n++
-		}
-	}
-	return n
-}
-
 // pair starts bob, then alice with bob as her remote, both with the
 // defaults of scripts.
-func pair(t *testing.T, log *events) (alice, bob *UA) {
+func pair(t *testing.T) (alice, bob *UA) {
 	t.Helper()
 	var err error
-	bob, err = New(Options{Name: "bob", Bind: "127.0.0.1:0", AutoOptions: true, AutoRetransmit: true, NewID: counter("b"), OnEvent: log.add})
+	bob, err = New(Options{Name: "bob", Bind: "127.0.0.1:0", AutoOptions: true, AutoRetransmit: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { bob.Close() })
-	alice, err = New(Options{Name: "alice", Bind: "127.0.0.1:0", Remote: bob.LocalAddr().String(), AutoOptions: true, AutoRetransmit: true, NewID: counter("a"), OnEvent: log.add})
+	t.Cleanup(bob.Close)
+	alice, err = New(Options{Name: "alice", Bind: "127.0.0.1:0", Remote: bob.LocalAddr().String(), AutoOptions: true, AutoRetransmit: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { alice.Close() })
+	t.Cleanup(alice.Close)
 	return alice, bob
 }
 
 func request(t *testing.T, a *UA, method string, cseq int, extra string) *sip.Message {
 	t.Helper()
 	text := fmt.Sprintf("%s sip:bob@example.com SIP/2.0\r\nVia: SIP/2.0/UDP %s;branch=%s\r\nFrom: <sip:alice@x>;tag=%s\r\nTo: <sip:bob@x>%s\r\nCall-ID: %s\r\nCSeq: %d %s\r\nContent-Length: 0\r\n\r\n",
-		method, a.LocalAddr(), a.NewBranch(), a.Tag(), extra, a.CallID(), cseq, method)
+		method, a.LocalAddr(), sip.NewBranch(), a.Tag(), extra, a.CallID(), cseq, method)
 	m, err := sip.Parse([]byte(text))
 	if err != nil {
 		t.Fatal(err)
@@ -120,8 +92,7 @@ func waitInbox(t *testing.T, a *UA) {
 }
 
 func TestHangupOfTheUAC(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
+	alice, bob := pair(t)
 
 	// A ringing INVITE is cancelled, and its 487 acknowledged.
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
@@ -157,8 +128,7 @@ func TestHangupOfTheUAC(t *testing.T) {
 }
 
 func TestHangupOfTheUAS(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
+	alice, bob := pair(t)
 
 	// A ringing INVITE gets a 487.
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
@@ -189,8 +159,7 @@ func TestHangupOfTheUAS(t *testing.T) {
 // A BYE the script took while it expected something else still gets its
 // 200 when the file fails.
 func TestHangupAnswersTakenBye(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
+	alice, bob := pair(t)
 	inv := request(t, alice, "INVITE", 1, "")
 	inv.Add("Contact", "<sip:alice@"+alice.LocalAddr().String()+">")
 	send(t, alice, inv)
@@ -200,7 +169,7 @@ func TestHangupAnswersTakenBye(t *testing.T) {
 	send(t, alice, request(t, alice, "ACK", 1, ";tag="+ok.ToTag()))
 	expect(t, bob, Spec{Want: []string{"ACK"}})
 
-	via := fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", bob.LocalAddr(), bob.NewBranch())
+	via := fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", bob.LocalAddr(), sip.NewBranch())
 	bye := sip.NewBye(got, ok, false, via, 1)
 	bye.UpdateContentLength()
 	if _, err := bob.Send(bye.Bytes(), bye, alice.LocalAddr()); err != nil {
@@ -226,8 +195,7 @@ func TestHangupAnswersTakenBye(t *testing.T) {
 // A CANCEL the script took while it expected something else gets its 200,
 // then the INVITE its 487.
 func TestHangupAnswersTakenCancel(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
+	alice, bob := pair(t)
 	inv := request(t, alice, "INVITE", 1, "")
 	send(t, alice, inv)
 	expect(t, bob, Spec{Want: []string{"INVITE"}})
@@ -245,8 +213,7 @@ func TestHangupAnswersTakenCancel(t *testing.T) {
 }
 
 func TestHangupDeadline(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
+	alice, bob := pair(t)
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	expect(t, bob, Spec{Want: []string{"INVITE"}})
 	start := time.Now()
@@ -258,8 +225,7 @@ func TestHangupDeadline(t *testing.T) {
 }
 
 func TestUnexpectedAndTimeout(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
+	alice, bob := pair(t)
 
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	r, err := bob.Expect(t.Context(), Spec{Want: []string{"BYE"}, Timeout: time.Second})
@@ -276,8 +242,7 @@ func TestUnexpectedAndTimeout(t *testing.T) {
 }
 
 func TestAlternatives(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
+	alice, bob := pair(t)
 
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
@@ -300,8 +265,7 @@ func TestAlternatives(t *testing.T) {
 }
 
 func TestSkipping100relFails(t *testing.T) {
-	var log events
-	alice, bob := pair(t, &log)
+	alice, bob := pair(t)
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
 	resp := sip.NewResponse(inv, 183, "", bob.Tag())

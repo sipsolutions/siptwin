@@ -114,18 +114,18 @@ func sendCode(s *step) string {
 		if code, ok := helperCode(s); ok {
 			return code
 		}
-		lines := []string{m.Method() + " " + requestURI(s) + " SIP/2.0"}
-		if code, ok := authorizeCode(s, lines); ok {
+		start := m.Method() + " " + requestURI(s) + " SIP/2.0"
+		if code, ok := authorizeCode(s, start); ok {
 			return code
 		}
-		return s.ua.name + ":send " + longString(messageText(s, lines, nil, true))
+		return s.ua.name + ":send " + longString(messageText(s, start, nil))
 	}
 	learnResponse(s)
 	if req := requestOf(s); req != nil {
 		return replyCode(s, req)
 	}
 	// No request to answer in the capture: write the whole response.
-	return s.ua.name + ":send " + longString(messageText(s, []string{literal(m.StartLine)}, nil, true))
+	return s.ua.name + ":send " + longString(messageText(s, literal(m.StartLine), nil))
 }
 
 // replyCode writes reply(req, code, {reason, headers, remove, sdp, body}).
@@ -156,7 +156,7 @@ func replyCode(s *step, req *step) string {
 			remove = append(remove, luaQuote(h.Name))
 		}
 	}
-	if headers := messageText(s, nil, skip, false); headers != "" {
+	if headers := headerText(s, skip); headers != "" {
 		opts = append(opts, "headers = "+longString(headers))
 	}
 	if len(remove) > 0 {
@@ -171,10 +171,7 @@ func replyCode(s *step, req *step) string {
 	}
 	req.used = true
 	call := fmt.Sprintf("%s:reply(%s, %d", s.ua.name, req.name, code)
-	if len(opts) == 0 {
-		return call + ")"
-	}
-	return call + ", {\n  " + strings.Join(opts, ",\n  ") + ",\n})"
+	return withOptions(call, opts)
 }
 
 // helperCode writes a CANCEL or an ACK as cancel(invite) or ack(invite,
@@ -232,17 +229,21 @@ func helperCode(s *step) (code string, ok bool) {
 	if m.HasSDP() {
 		makes["content-type"] = true // the sdp option sets it
 	}
-	if headers := messageText(s, nil, makes, false); headers != "" {
+	if headers := headerText(s, makes); headers != "" {
 		opts = append(opts, "headers = "+longString(headers))
 	}
 	if m.HasSDP() {
 		opts = append(opts, "sdp = "+longString(sdpText(s)))
 	}
 	call := fmt.Sprintf("%s:%s(%s", s.ua.name, strings.ToLower(method), args)
+	return withOptions(call, opts), true
+}
+
+func withOptions(call string, opts []string) string {
 	if len(opts) == 0 {
-		return call + ")", true
+		return call + ")"
 	}
-	return call + ", {\n  " + strings.Join(opts, ",\n  ") + ",\n})", true
+	return call + ", {\n  " + strings.Join(opts, ",\n  ") + ",\n})"
 }
 
 // authorizeCode writes a request whose credentials answer a 401 or 407
@@ -251,7 +252,7 @@ func helperCode(s *step) (code string, ok bool) {
 // request has no credentials, is an ACK or a CANCEL (never challenged), or
 // when no received challenge has the credentials' realm: the credentials
 // are then written as captured.
-func authorizeCode(s *step, start []string) (code string, ok bool) {
+func authorizeCode(s *step, start string) (code string, ok bool) {
 	m := s.msg.SIP
 	if m.Method() == "ACK" || m.Method() == "CANCEL" {
 		return "", false
@@ -269,7 +270,7 @@ func authorizeCode(s *step, start []string) (code string, ok bool) {
 		return "", false
 	}
 	s.used, challenge.used, s.ua.flow.authorizes = true, true, true
-	text := messageText(s, start, map[string]bool{sip.CanonicalName(header): true}, true)
+	text := messageText(s, start, map[string]bool{sip.CanonicalName(header): true})
 	a := s.ua.name
 	return fmt.Sprintf("%s:render %s\n%s:authorize(%s, %s, vars.password)\n%s:send(%s)",
 		a, longString(text), s.name, challenge.name, luaQuote(creds["username"]), a, s.name), true
@@ -291,12 +292,10 @@ func findChallenge(s *step, status int, header, realm string) *step {
 	return nil
 }
 
-// messageText writes the lines after start (the start line, if any): every
-// header except Content-Length and the skipped ones, then the body when
-// withBody is true. It returns "" when there is nothing to write.
-func messageText(s *step, start []string, skip map[string]bool, withBody bool) string {
+// headerText writes headers except Content-Length and those in skip.
+func headerText(s *step, skip map[string]bool) string {
 	m := s.msg.SIP
-	lines := start
+	var lines []string
 	routesDone := false
 	for _, h := range m.Headers {
 		canon := sip.CanonicalName(h.Name)
@@ -314,8 +313,14 @@ func messageText(s *step, start []string, skip map[string]bool, withBody bool) s
 	if len(lines) == 0 {
 		return ""
 	}
-	text := strings.Join(lines, "\n") + "\n"
-	if !withBody || len(m.Body) == 0 {
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// messageText writes a complete message template.
+func messageText(s *step, start string, skip map[string]bool) string {
+	m := s.msg.SIP
+	text := start + "\n" + headerText(s, skip)
+	if len(m.Body) == 0 {
 		return text
 	}
 	if m.HasSDP() {

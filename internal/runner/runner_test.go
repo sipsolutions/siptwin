@@ -10,15 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
-
-func counterIDs() func() string {
-	var n atomic.Int64
-	return func() string { return fmt.Sprintf("id%d", n.Add(1)) }
-}
 
 // runLua runs a script and returns its result and log.
 func runLua(t *testing.T, code string) (Result, string) {
@@ -28,7 +22,7 @@ func runLua(t *testing.T, code string) (Result, string) {
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	res := New(Options{Log: &log, NewID: counterIDs()}).Run(t.Context(), file)
+	res := New(Options{Log: &log}).Run(t.Context(), file)
 	return res, log.String()
 }
 
@@ -452,7 +446,7 @@ CSeq: 1 INVITE
 	}
 
 	var log bytes.Buffer
-	r := New(Options{Log: &log, NewID: counterIDs()})
+	r := New(Options{Log: &log})
 	for _, file := range files {
 		wantStatus(t, r.Run(t.Context(), file), log.String(), Pass)
 	}
@@ -488,7 +482,7 @@ func runWithRegistrar(t *testing.T, registrar, client string) (Result, Result, s
 		done <- New(Options{Vars: vars, Log: &regLog}).Run(t.Context(), files["registrar"])
 	}()
 	time.Sleep(200 * time.Millisecond) // the registrar binds first
-	res := New(Options{Vars: vars, Log: &clientLog, NewID: counterIDs()}).Run(t.Context(), files["client"])
+	res := New(Options{Vars: vars, Log: &clientLog}).Run(t.Context(), files["client"])
 	regRes := <-done
 	return res, regRes, clientLog.String() + "registrar:\n" + regLog.String()
 }

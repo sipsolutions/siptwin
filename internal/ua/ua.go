@@ -14,8 +14,6 @@ package ua
 
 import (
 	"bytes"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"maps"
 	"net"
@@ -37,7 +35,6 @@ type Options struct {
 	AutoRetransmit bool            // retransmit (retransmit.go); when off, copies of messages reach Expect
 	T1, T2         time.Duration   // retransmission timers; 500 ms and 4 s when zero
 	OldCallIDs     map[string]bool // Call-IDs of earlier test files; read-only
-	NewID          func() string   // makes Call-IDs, tags and branches; random when nil
 	Tap            func(at time.Time, src, dst netip.AddrPort, datagram []byte)
 	OnEvent        func(Event) // called from both goroutines; may be nil
 }
@@ -73,9 +70,6 @@ type Incoming struct {
 
 // New opens the UA's socket and starts its reader goroutine.
 func New(opts Options) (*UA, error) {
-	if opts.NewID == nil {
-		opts.NewID = randomID
-	}
 	if opts.T1 == 0 {
 		opts.T1 = 500 * time.Millisecond
 	}
@@ -103,7 +97,7 @@ func New(opts Options) (*UA, error) {
 		conn:       conn,
 		local:      netip.AddrPortFrom(localIP(bind.Addr(), remote), port),
 		remote:     remote,
-		optionsTag: opts.NewID(),
+		optionsTag: sip.NewID(),
 		inbox:      make(chan Incoming, 256),
 		done:       make(chan struct{}),
 		rt:         newRetransmissions(),
@@ -156,12 +150,6 @@ func localIP(bind netip.Addr, remote netip.AddrPort) netip.Addr {
 	return netip.AddrFrom4([4]byte{127, 0, 0, 1})
 }
 
-func randomID() string {
-	b := make([]byte, 8)
-	rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
 func (u *UA) Name() string { return u.opts.Name }
 
 // LocalAddr returns the address written in messages (local_ip, local_port).
@@ -181,15 +169,10 @@ func (u *UA) CallID() string { return u.callID }
 // Tag returns the UA's From tag as a UAC, or To tag as a UAS.
 func (u *UA) Tag() string { return u.tag }
 
-func (u *UA) NewBranch() string { return "z9hG4bK" + u.opts.NewID() }
-
-// NewID returns a new value for a Call-ID or a tag.
-func (u *UA) NewID() string { return u.opts.NewID() }
-
 // NewCall starts a new call: a new Call-ID and a new tag.
 func (u *UA) NewCall() {
-	u.callID = u.opts.NewID()
-	u.tag = u.opts.NewID()
+	u.callID = sip.NewID()
+	u.tag = sip.NewID()
 	u.known[u.callID] = true
 }
 

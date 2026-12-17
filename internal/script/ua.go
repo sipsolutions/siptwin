@@ -99,7 +99,6 @@ func (e *Env) newUA(L *lua.LState) int {
 		AutoOptions:    opts.RawGetString("auto_options") != lua.LFalse,
 		AutoRetransmit: opts.RawGetString("auto_retransmit") != lua.LFalse,
 		OldCallIDs:     e.OldCallIDs,
-		NewID:          e.NewID,
 		Tap:            e.Tap,
 		OnEvent:        e.OnEvent,
 	})

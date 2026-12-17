@@ -2,6 +2,7 @@ package ua
 
 import (
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,27 +26,26 @@ func newSUT(t *testing.T) *sut {
 	return &sut{t: t, conn: conn}
 }
 
-// read returns the next datagram that comes within d, and when it came;
-// nil when none came.
-func (s *sut) read(d time.Duration) (*sip.Message, time.Time) {
+// read returns the next message or nil if none arrives within d.
+func (s *sut) read(d time.Duration) *sip.Message {
 	s.t.Helper()
 	buf := make([]byte, 65536)
 	s.conn.SetReadDeadline(time.Now().Add(d))
 	n, err := s.conn.Read(buf)
 	if err != nil {
-		return nil, time.Time{}
+		return nil
 	}
 	m, err := sip.Parse(buf[:n])
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	return m, time.Now()
+	return m
 }
 
 // next returns the next datagram, which must be what: a method or a status.
 func (s *sut) next(what string) *sip.Message {
 	s.t.Helper()
-	m, _ := s.read(time.Second)
+	m := s.read(time.Second)
 	if m == nil {
 		s.t.Fatalf("no %s came", what)
 	}
@@ -58,7 +58,7 @@ func (s *sut) next(what string) *sip.Message {
 // none checks that no datagram comes within d.
 func (s *sut) none(d time.Duration, why string) {
 	s.t.Helper()
-	if m, _ := s.read(d); m != nil {
+	if m := s.read(d); m != nil {
 		s.t.Errorf("%s came: %s", m.Summary(), why)
 	}
 }
@@ -77,22 +77,32 @@ func response(req *sip.Message, code int) *sip.Message {
 	return resp
 }
 
-// newUA starts a UA whose remote is the SUT, with T1 = t1 and T2 = 4*t1.
-func newUA(t *testing.T, s *sut, autoRetransmit bool, t1 time.Duration) (*UA, *events) {
-	t.Helper()
-	log := &events{}
-	a, err := New(Options{Name: "alice", Bind: "127.0.0.1:0", Remote: s.conn.LocalAddr().String(),
-		AutoRetransmit: autoRetransmit, T1: t1, T2: 4 * t1, NewID: counter("a"), OnEvent: log.add})
+// newUA starts a UA that sends to the SUT, with T2 set to four times T1.
+func (s *sut) newUA(opts Options) *UA {
+	s.t.Helper()
+	opts.Name = "alice"
+	opts.Bind = "127.0.0.1:0"
+	opts.Remote = s.conn.LocalAddr().String()
+	opts.T2 = 4 * opts.T1
+	a, err := New(opts)
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
-	return a, log
+	s.t.Cleanup(a.Close)
+	return a
 }
 
 func TestRetransmitInvite(t *testing.T) {
 	s := newSUT(t)
-	alice, log := newUA(t, s, true, 20*time.Millisecond)
+	var repeats atomic.Int64
+	alice := s.newUA(Options{
+		AutoRetransmit: true, T1: 20 * time.Millisecond,
+		OnEvent: func(e Event) {
+			if e.Kind == Sent && e.Retransmitted {
+				repeats.Add(1)
+			}
+		},
+	})
 	start := time.Now()
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	inv := s.next("INVITE")
@@ -108,14 +118,14 @@ func TestRetransmitInvite(t *testing.T) {
 	s.send(response(inv, 100), alice)
 	s.none(400*time.Millisecond, "a response stops the repeats of an INVITE")
 
-	if got := log.countRetransmitted(Sent); got != 3 {
+	if got := repeats.Load(); got != 3 {
 		t.Errorf("%d sent events marked Retransmitted, want 3", got)
 	}
 }
 
 func TestRetransmitNonInvite(t *testing.T) {
 	s := newSUT(t)
-	alice, _ := newUA(t, s, true, 20*time.Millisecond)
+	alice := s.newUA(Options{AutoRetransmit: true, T1: 20 * time.Millisecond})
 	start := time.Now()
 	send(t, alice, request(t, alice, "BYE", 2, ";tag=x"))
 	bye := s.next("BYE")
@@ -136,14 +146,14 @@ func TestRetransmitNonInvite(t *testing.T) {
 
 func TestRetransmitGivesUp(t *testing.T) {
 	s := newSUT(t)
-	alice, _ := newUA(t, s, true, 5*time.Millisecond)
+	alice := s.newUA(Options{AutoRetransmit: true, T1: 5 * time.Millisecond})
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	s.next("INVITE")
 
 	// 64*T1 is 320 ms: copies at 5, 15, 35, 75, 155 and 315 ms, and none at
 	// 635 ms.
 	copies := 0
-	for m, _ := s.read(400 * time.Millisecond); m != nil; m, _ = s.read(400 * time.Millisecond) {
+	for s.read(400*time.Millisecond) != nil {
 		copies++
 	}
 	if copies < 4 || copies > 6 {
@@ -153,7 +163,7 @@ func TestRetransmitGivesUp(t *testing.T) {
 
 func TestRetransmitFinalResponse(t *testing.T) {
 	s := newSUT(t)
-	bob, _ := newUA(t, s, true, 20*time.Millisecond)
+	bob := s.newUA(Options{AutoRetransmit: true, T1: 20 * time.Millisecond})
 	inv := request(t, bob, "INVITE", 1, "")
 	s.send(inv, bob)
 	expect(t, bob, Spec{Want: []string{"INVITE"}})
@@ -165,7 +175,7 @@ func TestRetransmitFinalResponse(t *testing.T) {
 	for range 3 {
 		s.next("200")
 	}
-	s.send(sip.NewAck(inv, ok, bob.NewBranch()), bob)
+	s.send(sip.NewAck(inv, ok, sip.NewBranch()), bob)
 	s.none(300*time.Millisecond, "the ACK stops the repeats of the 200")
 }
 
@@ -174,7 +184,7 @@ func TestCopiesGetTheAnswerAgain(t *testing.T) {
 
 	// A copy of a request gets the last response again. T1 is long, so
 	// the UA repeats nothing on its own here.
-	bob, _ := newUA(t, s, true, time.Minute)
+	bob := s.newUA(Options{AutoRetransmit: true, T1: time.Minute})
 	inv := request(t, bob, "INVITE", 1, "")
 	s.send(inv, bob)
 	expect(t, bob, Spec{Want: []string{"INVITE"}})
@@ -195,7 +205,7 @@ func TestCopiesGetTheAnswerAgain(t *testing.T) {
 
 	// A copy of a final response gets the ACK again, and never reaches the
 	// script.
-	alice, _ := newUA(t, s, true, time.Minute)
+	alice := s.newUA(Options{AutoRetransmit: true, T1: time.Minute})
 	inv = request(t, alice, "INVITE", 1, "")
 	send(t, alice, inv)
 	s.next("INVITE")
@@ -211,22 +221,9 @@ func TestCopiesGetTheAnswerAgain(t *testing.T) {
 	}
 }
 
-// countRetransmitted counts the events of a kind marked Retransmitted.
-func (e *events) countRetransmitted(kind EventKind) int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	n := 0
-	for _, ev := range e.list {
-		if ev.Kind == kind && ev.Retransmitted {
-			n++
-		}
-	}
-	return n
-}
-
 func TestManualRetransmitSendsOnce(t *testing.T) {
 	s := newSUT(t)
-	alice, _ := newUA(t, s, false, 20*time.Millisecond)
+	alice := s.newUA(Options{AutoRetransmit: false, T1: 20 * time.Millisecond})
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	s.next("INVITE")
 	s.none(100*time.Millisecond, "a repeat with auto_retransmit disabled")

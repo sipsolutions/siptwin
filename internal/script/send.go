@@ -138,7 +138,7 @@ func (e *Env) uaAck(L *lua.LState) int {
 	if n != inviteN || resp.CallID() != invite.CallID() {
 		L.ArgError(3, fmt.Sprintf("ack: %s (CSeq %d) does not answer this INVITE (CSeq %d)", resp.Summary(), n, inviteN))
 	}
-	return e.sendBuilt(L, a, sip.NewAck(invite, resp, a.sip.NewBranch()), L.OptTable(4, L.NewTable()))
+	return e.sendBuilt(L, a, sip.NewAck(invite, resp, sip.NewBranch()), L.OptTable(4, L.NewTable()))
 }
 
 // checkInvite returns argument n, which must be an INVITE.

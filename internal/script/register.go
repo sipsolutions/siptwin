@@ -47,7 +47,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 		Timeout: durationOption(opts, "timeout", 5*time.Second),
 	}
 	if a.reg.callID == "" {
-		a.reg.callID, a.reg.tag = a.sip.NewID(), a.sip.NewID()
+		a.reg.callID, a.reg.tag = sip.NewID(), sip.NewID()
 	}
 
 	send := func(challenge *sip.Message) {
@@ -93,7 +93,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 func registerRequest(a *uaObj, user, domain string, expires int) *sip.Message {
 	local := a.sip.LocalAddr()
 	m := &sip.Message{StartLine: "REGISTER sip:" + domain + " SIP/2.0"}
-	m.Add("Via", fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", local, a.sip.NewBranch()))
+	m.Add("Via", fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", local, sip.NewBranch()))
 	m.Add("Max-Forwards", "70")
 	m.Add("From", fmt.Sprintf("<sip:%s@%s>;tag=%s", user, domain, a.reg.tag))
 	m.Add("To", fmt.Sprintf("<sip:%s@%s>", user, domain))

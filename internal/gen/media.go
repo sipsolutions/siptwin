@@ -64,15 +64,19 @@ func offerAnswered(s *step) *step {
 	return nil
 }
 
-// rtpStart writes the rtp:start call, or a warning when the SUT's SDP has
-// no PCMU/PCMA audio stream.
+// rtpStart writes the rtp:start call, or a warning when the negotiated SDP
+// has no PCMU/PCMA audio stream.
 func rtpStart(s *step, target *step) string {
-	media := audioOf(target.msg.SIP)
+	media := audioOf(s.msg.SIP)
 	if media == nil || media.G711() == "" {
-		return fmt.Sprintf("-- warning: frame %d has no PCMU/PCMA audio stream, so RTP is not started", target.msg.Frame)
+		return fmt.Sprintf("-- warning: frame %d has no negotiated PCMU/PCMA audio stream, so RTP is not started", s.msg.Frame)
 	}
 	s.ua.flow.rtpStarted = true
 	target.used = true
+	if s.sent {
+		// The peer's live offer may differ from the captured offer.
+		return fmt.Sprintf("%s.rtp:start { to = %s.sdp, send = \"silence\", codec = %s }", s.ua.name, target.name, luaQuote(media.G711()))
+	}
 	return fmt.Sprintf("%s.rtp:start { to = %s.sdp, send = \"silence\" }", s.ua.name, target.name)
 }
 

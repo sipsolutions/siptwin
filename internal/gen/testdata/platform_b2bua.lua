@@ -69,7 +69,7 @@ t=0 0
 m=audio {{rtp_port}} RTP/AVP 8 101
 ]],
 })
-alice.rtp:start { to = alice_invite.sdp, send = "silence" }
+alice.rtp:start { to = alice_invite.sdp, send = "silence", codec = "8" }
 
 -- #9 +1.512s sut -> alice  CANCEL sip:+33100000001@10.0.0.2:5060
 alice_cancel = alice:expect("CANCEL")

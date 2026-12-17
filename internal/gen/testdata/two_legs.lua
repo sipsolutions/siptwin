@@ -68,7 +68,7 @@ t=0 0
 m=audio {{rtp_port}} RTP/AVP 8
 ]],
 })
-bob.rtp:start { to = bob_invite.sdp, send = "silence" }
+bob.rtp:start { to = bob_invite.sdp, send = "silence", codec = "8" }
 
 -- #8 +3.102s sut -> bob  ACK sip:bob@10.0.0.3:5060
 bob_ack = bob:expect("ACK")

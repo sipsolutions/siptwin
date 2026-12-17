@@ -1,8 +1,10 @@
 package script
 
 import (
+	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"time"
 
@@ -32,7 +34,7 @@ func checkRTP(L *lua.LState, n int) *rtp.Session {
 	return nil
 }
 
-// a.rtp:start{ to = sdp, send = "silence" | "tone" | "echo" }
+// a.rtp:start{ to = sdp, codec?, send = "silence" | "tone" | "echo" }
 func (e *Env) rtpStart(L *lua.LState) int {
 	session := checkRTP(L, 1)
 	opts := L.CheckTable(2)
@@ -43,7 +45,7 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	s := checkSDPValue(L, to)
 	media, ok := s.Audio()
 	if !ok {
-		L.RaiseError("rtp:start: the SDP has no audio stream with a port")
+		e.failNow(L, "rtp:start: the peer SDP has no audio stream with a port")
 	}
 	addr := net.JoinHostPort(s.Connection(media), strconv.Itoa(media.Port()))
 	dst, err := netip.ParseAddrPort(addr)
@@ -51,13 +53,22 @@ func (e *Env) rtpStart(L *lua.LState) int {
 		L.RaiseError("rtp:start: the SDP audio address %q (from c= and m=) is not ip:port", addr)
 	}
 	var pt uint8
-	switch media.G711() {
+	codec := lua.LVAsString(opts.RawGetString("codec"))
+	if codec == "" {
+		codec = media.G711()
+	}
+	switch codec {
+	case "":
+		e.failNow(L, fmt.Sprintf("rtp:start: peer SDP audio formats %v include neither PCMU (0) nor PCMA (8)", media.Formats()))
 	case "0":
 		pt = rtp.PCMU
 	case "8":
 		pt = rtp.PCMA
 	default:
-		L.RaiseError("rtp:start: the SDP offers neither PCMU (0) nor PCMA (8)")
+		L.ArgError(2, "rtp:start: unsupported codec "+codec+" (expected 0 or 8)")
+	}
+	if formats := media.Formats(); !slices.Contains(formats, codec) {
+		e.failNow(L, fmt.Sprintf("rtp:start: selected payload type %s is missing from peer SDP audio formats %v", codec, formats))
 	}
 	var eventPT uint8
 	if n, err := strconv.ParseUint(media.TelephoneEvent(), 10, 7); err == nil {

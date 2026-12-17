@@ -35,7 +35,7 @@ t=0 0
 m=audio {{rtp_port}} RTP/AVP 8
 ]],
 })
-alice.rtp:start { to = alice_200_invite.sdp, send = "silence" }
+alice.rtp:start { to = alice_200_invite.sdp, send = "silence", codec = "8" }
 
 -- #4 +1.210s alice -> sut  BYE sip:x@10.0.0.2:5060
 sleep(1000)

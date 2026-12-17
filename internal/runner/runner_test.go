@@ -5,10 +5,12 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -791,6 +793,53 @@ alice.rtp:dtmf("1x")`: `rtp:dtmf: 'x' is not a DTMF digit`,
 		if !strings.Contains(res.Err, want) {
 			t.Errorf("error %q, want %q", res.Err, want)
 		}
+	}
+}
+
+func TestRTPStartUsesExplicitCodec(t *testing.T) {
+	const script = setup + `
+local target = sdp.parse("v=0\no=- 1 1 IN IP4 127.0.0.1\ns=-\nc=IN IP4 127.0.0.1\nt=0 0\nm=audio " ..
+  bob.rtp_port .. " RTP/AVP 0 8\n")
+alice.rtp:start { to = target, codec = "0" }
+sleep(80)
+alice.rtp:stop()
+`
+	var payloadTypes []byte
+	var payloadTypesMu sync.Mutex
+	var log bytes.Buffer
+	file := filepath.Join(t.TempDir(), "rtp.lua")
+	if err := os.WriteFile(file, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := New(Options{Log: &log, Tap: func(_ time.Time, _, _ netip.AddrPort, packet []byte) {
+		if len(packet) >= 12 && packet[0]>>6 == 2 {
+			payloadTypesMu.Lock()
+			payloadTypes = append(payloadTypes, packet[1]&0x7f)
+			payloadTypesMu.Unlock()
+		}
+	}}).Run(t.Context(), file)
+	wantStatus(t, res, log.String(), Pass)
+	payloadTypesMu.Lock()
+	defer payloadTypesMu.Unlock()
+	if len(payloadTypes) == 0 {
+		t.Fatal("no RTP packets were captured")
+	}
+	for _, pt := range payloadTypes {
+		if pt != 0 {
+			t.Errorf("RTP payload type %d, want negotiated PCMU (0)", pt)
+		}
+	}
+}
+
+func TestRTPStartRejectsUnmatchedCodec(t *testing.T) {
+	res, log := runLua(t, setup+`
+local offer = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP/AVP 8 101\n")
+alice.rtp:start { to = offer, codec = "0" }
+error("continued after codec mismatch")
+`)
+	wantStatus(t, res, log, Fail)
+	if !strings.Contains(log, "selected payload type 0 is missing from peer SDP audio formats [8 101]") {
+		t.Errorf("missing codec mismatch in failure log:\n%s", log)
 	}
 }
 

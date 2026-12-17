@@ -14,6 +14,7 @@ import (
 	lua "github.com/yuin/gopher-lua"
 
 	"siptwin/internal/capture"
+	"siptwin/internal/sip"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata")
@@ -201,6 +202,20 @@ func TestReplayAddresses(t *testing.T) {
 		if _, err := Generate(datagrams, Options{SUT: []string{"10.0.0.2"}, Replay: c.replay}); err == nil || err.Error() != c.want {
 			t.Errorf("replay %v: got %v, want %q", c.replay, err, c.want)
 		}
+	}
+}
+
+func TestRTPUsesNegotiatedCodec(t *testing.T) {
+	offer := &sip.Message{StartLine: "INVITE sip:bob@x SIP/2.0", Body: []byte("m=audio 4000 RTP/AVP 0\r\n")}
+	offer.Add("Content-Type", "application/sdp")
+	answer := &sip.Message{StartLine: "SIP/2.0 200 OK", Body: []byte("m=audio 5000 RTP/AVP 0\r\n")}
+	answer.Add("Content-Type", "application/sdp")
+	f := &flow{}
+	s := &step{sent: true, ua: &uaInfo{name: "alice", flow: f}, msg: Message{SIP: answer}}
+	target := &step{name: "invite", msg: Message{SIP: offer}}
+	code := rtpStart(s, target)
+	if !strings.Contains(code, "codec = \"0\"") {
+		t.Errorf("RTP did not use the codec selected by the answer: %s", code)
 	}
 }
 

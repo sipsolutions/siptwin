@@ -42,7 +42,7 @@ m=audio {{rtp_port}} RTP/AVP 0 101
 a=rtpmap:101 telephone-event/8000
 ]],
 })
-alice.rtp:start { to = alice_invite.sdp, send = "silence" }
+alice.rtp:start { to = alice_invite.sdp, send = "silence", codec = "0" }
 
 -- #6 +1.125s sut -> alice  ACK sip:sut-c1@10.0.0.2:5060
 alice:expect("ACK")

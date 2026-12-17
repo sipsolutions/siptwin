@@ -66,7 +66,7 @@ t=0 0
 m=audio {{rtp_port}} RTP/AVP 8 101
 ]],
 })
-bob.rtp:start { to = bob_invite.sdp, send = "silence" }
+bob.rtp:start { to = bob_invite.sdp, send = "silence", codec = "8" }
 
 -- #7 +0.510s sut -> alice  180 Ringing (INVITE)
 alice:expect { 180, method = "INVITE" }

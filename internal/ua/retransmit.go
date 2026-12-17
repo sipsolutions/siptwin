@@ -184,10 +184,9 @@ func (rt *retransmissions) receive(m *sip.Message, src netip.AddrPort) *sentMess
 
 // resend sends a message again, and logs it as a retransmission.
 func (u *UA) resend(s sentMessage) {
-	if _, err := u.conn.WriteToUDPAddrPort(s.datagram, s.dst); err != nil {
+	at, err := u.writeDatagram(s.datagram, s.dst)
+	if err != nil {
 		return
 	}
-	at := time.Now()
-	u.tap(at, u.local, s.dst, s.datagram)
 	u.event(Event{Time: at, Kind: Sent, Peer: s.dst, Msg: s.msg, Retransmitted: true})
 }

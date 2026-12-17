@@ -234,11 +234,10 @@ func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Tim
 	if m != nil && u.opts.AutoRetransmit {
 		u.record(datagram, m, dst)
 	}
-	if _, err := u.conn.WriteToUDPAddrPort(datagram, dst); err != nil {
+	at, err := u.writeDatagram(datagram, dst)
+	if err != nil {
 		return time.Time{}, fmt.Errorf("UA %s: send to %s: %w", u.opts.Name, dst, err)
 	}
-	at := time.Now()
-	u.tap(at, u.local, dst, datagram)
 	text := ""
 	if m != nil {
 		u.known[m.CallID()] = true
@@ -271,7 +270,11 @@ func (u *UA) read() {
 		at := time.Now()
 		src = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
 		datagram := bytes.Clone(buf[:n])
-		u.tap(at, src, u.local, datagram)
+		if u.opts.Tap != nil {
+			captureMu.Lock()
+			u.opts.Tap(at, src, u.local, datagram)
+			captureMu.Unlock()
+		}
 
 		if len(bytes.TrimSpace(datagram)) == 0 {
 			continue // CRLF keepalive
@@ -308,19 +311,33 @@ func (u *UA) read() {
 func (u *UA) answerOptions(req *sip.Message, src netip.AddrPort) {
 	resp := sip.NewResponse(req, 200, "", u.optionsTag)
 	resp.UpdateContentLength()
-	datagram := resp.Bytes()
-	if _, err := u.conn.WriteToUDPAddrPort(datagram, src); err != nil {
+	at, err := u.writeDatagram(resp.Bytes(), src)
+	if err != nil {
 		return
 	}
-	at := time.Now()
-	u.tap(at, u.local, src, datagram)
 	u.event(Event{Time: at, Kind: AutoAnswered, Peer: src, Msg: req})
 }
 
-func (u *UA) tap(at time.Time, src, dst netip.AddrPort, datagram []byte) {
+// captureMu orders UDP writes and their capture across all UAs: every UA
+// of a run taps the same pcap, and a datagram one UA sends can reach
+// another (through the SUT) before the sender has recorded it.
+var captureMu sync.Mutex
+
+// Hold the capture lock across the write so a fast answer cannot be
+// recorded first. Timestamp before the write and record only on success.
+func (u *UA) writeDatagram(datagram []byte, dst netip.AddrPort) (time.Time, error) {
 	if u.opts.Tap != nil {
-		u.opts.Tap(at, src, dst, datagram)
+		captureMu.Lock()
+		defer captureMu.Unlock()
 	}
+	at := time.Now()
+	if _, err := u.conn.WriteToUDPAddrPort(datagram, dst); err != nil {
+		return time.Time{}, err
+	}
+	if u.opts.Tap != nil {
+		u.opts.Tap(at, u.local, dst, datagram)
+	}
+	return at, nil
 }
 
 func (u *UA) event(e Event) {

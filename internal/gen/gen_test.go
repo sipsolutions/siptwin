@@ -251,6 +251,66 @@ func TestCSeqSpacing(t *testing.T) {
 	}
 }
 
+// reinviteCall is basicCall with a re-INVITE from alice before the BYE:
+// its offer, and the SUT's final response (code, and an answer when 200).
+func reinviteCall(offer string, code int, answer string) []packet {
+	head := `Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-r1;rport
+From: "Alice" <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=sut-tag
+Call-ID: call-1@10.0.0.1
+`
+	sdp := func(ip, body string) string {
+		return "Content-Type: application/sdp\nContent-Length: N\n\nv=0\no=x 1 2 IN IP4 " + ip + "\ns=-\nc=IN IP4 " + ip + "\nt=0 0\n" + body
+	}
+	response := fmt.Sprintf("SIP/2.0 %d %s\n%sCSeq: 3 INVITE\nContact: <sip:sut-c1@10.0.0.2:5060>\n", code, sip.ReasonPhrase(code), head)
+	if code == 200 {
+		response += sdp("10.0.0.2", answer)
+	} else {
+		response += "Content-Length: N\n\n"
+	}
+	var ladder []packet
+	for _, p := range basicCall {
+		if strings.HasPrefix(p.text, "BYE ") {
+			ladder = append(ladder,
+				packet{1700, alice, sut, "INVITE sip:sut-c1@10.0.0.2:5060 SIP/2.0\n" + head + "CSeq: 3 INVITE\nContact: <sip:alice@10.0.0.1:5060>\n" + sdp("10.0.0.1", offer)},
+				packet{1710, sut, alice, response},
+				packet{1720, alice, sut, "ACK sip:sut-c1@10.0.0.2:5060 SIP/2.0\n" + strings.Replace(head, "z9hG4bK-r1", "z9hG4bK-r2", 1) + "CSeq: 3 ACK\nContent-Length: N\n\n"})
+		}
+		p.text = strings.Replace(p.text, "CSeq: 2 BYE", "CSeq: 4 BYE", 1)
+		ladder = append(ladder, p)
+	}
+	return ladder
+}
+
+// A refused re-INVITE leaves the call and its RTP as they were: RTP stops
+// only before the BYE.
+func TestRefusedReinviteKeepsRTP(t *testing.T) {
+	ladder := reinviteCall("m=audio 40000 RTP/AVP 0\n", 488, "")
+	code, err := Generate(readLadder(t, ladder), Options{SUT: []string{sut}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, bye := strings.Index(code, "488 Not Acceptable Here"), strings.Index(code, "alice -> sut  BYE")
+	if refused < 0 || strings.Count(code, "alice.rtp:stop()") != 1 || strings.Index(code, "alice.rtp:stop()") < bye {
+		t.Errorf("RTP must stop only before the BYE, not at the 488:\n%s", code)
+	}
+}
+
+// A re-INVITE that turns audio off (port 0, as for T.38) stops RTP once
+// the SUT answers.
+func TestReinviteWithoutAudioStopsRTP(t *testing.T) {
+	ladder := reinviteCall("m=audio 0 RTP/AVP 0\nm=image 40002 udptl t38\n", 200, "m=audio 0 RTP/AVP 0\nm=image 50002 udptl t38\n")
+	code, err := Generate(readLadder(t, ladder), Options{SUT: []string{sut}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := strings.Index(code, "alice.rtp:stop()")
+	answered, acked := strings.LastIndex(code, "sut -> alice  200 OK (INVITE)"), strings.LastIndex(code, "alice -> sut  ACK")
+	if strings.Count(code, "alice.rtp:stop()") != 1 || stop < answered || stop > acked {
+		t.Errorf("RTP must stop once, when the SUT accepts the offer without audio:\n%s", code)
+	}
+}
+
 func TestExtract(t *testing.T) {
 	msgs := Extract(readLadder(t, basicCall))
 	var summaries []string

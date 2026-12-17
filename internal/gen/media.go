@@ -21,7 +21,9 @@ func rtpBefore(s *step) []string {
 }
 
 // rtpAfter returns the code to run after step s: RTP starts when s
-// completes an offer/answer exchange, and stops when s ends the call.
+// completes an offer/answer exchange with audio, stops when the exchange
+// turns audio off (port 0, as when a call switches to T.38), and stops
+// when s ends the call.
 func rtpAfter(s *step) []string {
 	f := s.ua.flow
 	m := s.msg.SIP
@@ -30,8 +32,14 @@ func rtpAfter(s *step) []string {
 		if s.sent {
 			f.audio = audioOf(m) != nil
 		}
-		if target := offerAnswered(s); target != nil && f.audio {
-			code = append(code, rtpStart(s, target))
+		if target := offerAnswered(s); target != nil {
+			switch {
+			case f.rtpStarted && (!f.audio || audioOf(m) == nil):
+				f.rtpStarted = false
+				code = append(code, s.ua.name+".rtp:stop()")
+			case f.audio:
+				code = append(code, rtpStart(s, target))
+			}
 		}
 	}
 	if f.rtpStarted && endsMedia(s) {
@@ -81,14 +89,21 @@ func rtpStart(s *step, target *step) string {
 }
 
 // endsMedia reports whether step s ends the UA's media: a BYE or
-// CANCEL it receives, or a final failure response to INVITE either way.
+// CANCEL it receives, or a final failure response to the initial INVITE
+// either way. A failed re-INVITE leaves the call and its media as they were.
 func endsMedia(s *step) bool {
 	m := s.msg.SIP
 	if !s.sent && (m.Method() == "BYE" || m.Method() == "CANCEL") {
 		return true
 	}
-	_, method := m.CSeq()
-	return m.StatusCode() >= 300 && method == "INVITE"
+	if _, method := m.CSeq(); m.StatusCode() < 300 || method != "INVITE" {
+		return false
+	}
+	req := sentRequest(s)
+	if s.sent {
+		req = answeredRequest(s)
+	}
+	return req == nil || req.msg.SIP.ToTag() == ""
 }
 
 // answeredRequest returns the received request that the UA's response

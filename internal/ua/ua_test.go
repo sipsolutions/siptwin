@@ -214,6 +214,64 @@ func TestHangupOfTheUAS(t *testing.T) {
 	}
 }
 
+// A BYE the script took while it expected something else still gets its
+// 200 when the file fails.
+func TestHangupAnswersTakenBye(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+	inv := request(t, alice, "INVITE", 1, "")
+	inv.Add("Contact", "<sip:alice@"+alice.LocalAddr().String()+">")
+	send(t, alice, inv)
+	got := expect(t, bob, Spec{Want: []string{"INVITE"}})
+	reply(t, bob, got, 200)
+	ok := expect(t, alice, Spec{Want: []string{"200"}, Method: "INVITE"})
+	send(t, alice, request(t, alice, "ACK", 1, ";tag="+ok.ToTag()))
+	expect(t, bob, Spec{Want: []string{"ACK"}})
+
+	via := fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", bob.LocalAddr(), bob.NewBranch())
+	bye := sip.NewBye(got, ok, false, via, 1)
+	bye.UpdateContentLength()
+	if _, err := bob.Send(bye.Bytes(), bye, alice.LocalAddr()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.Expect(t.Context(), Spec{Want: []string{"INFO"}, Timeout: time.Second}); err == nil {
+		t.Fatal("expect INFO took the BYE")
+	}
+	if !alice.CallsUp() {
+		t.Fatal("the call is up until the BYE is answered")
+	}
+	wait := hangup(alice)
+	expect(t, bob, Spec{Want: []string{"200"}, Method: "BYE"})
+	wait()
+	if alice.CallsUp() {
+		t.Error("the call ended with the 200 to the BYE")
+	}
+	if err := bob.ExpectNone(t.Context(), 50*time.Millisecond); err != nil {
+		t.Error(err)
+	}
+}
+
+// A CANCEL the script took while it expected something else gets its 200,
+// then the INVITE its 487.
+func TestHangupAnswersTakenCancel(t *testing.T) {
+	var log events
+	alice, bob := pair(t, &log)
+	inv := request(t, alice, "INVITE", 1, "")
+	send(t, alice, inv)
+	expect(t, bob, Spec{Want: []string{"INVITE"}})
+	send(t, alice, sip.NewCancel(inv))
+	if _, err := bob.Expect(t.Context(), Spec{Want: []string{"ACK"}, Timeout: time.Second}); err == nil {
+		t.Fatal("expect ACK took the CANCEL")
+	}
+	wait := hangup(bob)
+	expect(t, alice, Spec{Want: []string{"200"}, Method: "CANCEL"})
+	expect(t, alice, Spec{Want: []string{"487"}, Method: "INVITE"})
+	wait()
+	if bob.CallsUp() {
+		t.Error("the call ended with the 487")
+	}
+}
+
 func TestHangupDeadline(t *testing.T) {
 	var log events
 	alice, bob := pair(t, &log)

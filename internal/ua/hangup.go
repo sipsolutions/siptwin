@@ -14,21 +14,26 @@ import (
 // copies of the INVITE and its final response, because the script may
 // edit the messages it holds.
 type call struct {
-	invite   *sip.Message   // the initial INVITE, sent or received
-	uac      bool           // the UA sent the INVITE
-	peer     netip.AddrPort // where the INVITE went, or came from
-	final    *sip.Message   // the final response to the INVITE; nil while it rings
-	acked    bool           // the UA sent an ACK
-	canceled bool           // the UA sent a CANCEL
-	bye      int            // the CSeq number of the UA's BYE; 0 before
-	ended    bool           // a BYE came, or the UA's BYE was answered
-	cseq     int            // the highest CSeq number of the UA's requests
+	invite     *sip.Message   // the initial INVITE, sent or received
+	uac        bool           // the UA sent the INVITE
+	peer       netip.AddrPort // where the INVITE went, or came from
+	final      *sip.Message   // the final response to the INVITE; nil while it rings
+	acked      bool           // the UA sent an ACK
+	canceled   bool           // the UA sent a CANCEL
+	bye        int            // the CSeq number of the UA's BYE; 0 before
+	ended      bool           // the UA answered a BYE, or its BYE was answered
+	cseq       int            // the highest CSeq number of the UA's requests
+	unanswered *sip.Message   // a BYE or CANCEL of the SUT the UA did not answer yet
+	from       netip.AddrPort // where unanswered came from
 }
 
-// up reports whether the call is not over: it rings, the UA did not
-// acknowledge its final response, or it was answered and is not ended.
+// up reports whether the call is not over: the UA did not answer a BYE
+// or CANCEL, the call rings, the UA did not acknowledge its final
+// response, or it was answered and is not ended.
 func (c *call) up() bool {
 	switch {
+	case c.unanswered != nil:
+		return true
 	case c.ended:
 		return false
 	case c.final == nil:
@@ -66,14 +71,18 @@ func (u *UA) track(m *sip.Message, sent bool, peer netip.AddrPort) {
 			c.canceled = true
 		case method == "BYE" && sent:
 			c.bye = n
-		case method == "BYE":
-			c.ended = true
+		case method == "BYE" || method == "CANCEL":
+			c.unanswered, c.from = m.Clone(), peer
 		}
 		return
 	}
 
 	if m.StatusCode() < 200 {
 		return
+	}
+	if sent && c.unanswered != nil && method == c.unanswered.Method() {
+		c.unanswered = nil
+		c.ended = c.ended || method == "BYE"
 	}
 	inviteN, _ := c.invite.CSeq()
 	switch {
@@ -103,6 +112,8 @@ func (u *UA) CallsUp() bool {
 
 // Hangup ends the calls the UA left up, when a test file failed. In each
 // call it sends, once:
+//   - a 200 to a BYE or CANCEL of the SUT the script took but did not
+//     answer;
 //   - a CANCEL while the UA's INVITE rings;
 //   - a 487 while an INVITE the UA received rings;
 //   - the ACK of a final response to the UA's INVITE it did not
@@ -151,8 +162,12 @@ func (u *UA) take(r Incoming) {
 
 // end sends what the call needs next to be over (see Hangup). What it
 // sends is tracked like any message the UA sends, so a second call of end
-// does not send it again.
+// does not send it again. A BYE or CANCEL the script took but did not
+// answer gets its 200 first.
 func (u *UA) end(c *call) {
+	if c.unanswered != nil {
+		u.sendBuilt(sip.NewResponse(c.unanswered, 200, "", u.tag), c.from)
+	}
 	if c.ended || c.bye != 0 {
 		return
 	}

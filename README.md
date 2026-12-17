@@ -36,7 +36,7 @@ Ctrl-C and `--timeout` stop the file that runs, with ERROR `interrupted` or `run
 
 The exit code is 0 when all files pass, 1 when one fails, and 2 on an error, a file not run, or a bad command line.
 
-When a file fails, has an error or is stopped (Ctrl-C, `--timeout`) while a call is still up, siptwin ends the call before the next file, so the SUT keeps no half-open call. It logs `ending the calls left up`, then sends a CANCEL for an INVITE that still rings, a 487 for an INVITE it received and never answered, and a BYE in an answered call. It also ACKs the final responses the script did not, and answers the SUT's BYE or CANCEL with 200. It waits at most one second for the SUT's answers.
+When a file fails, has an error or is stopped (Ctrl-C, `--timeout`) while a call is still up, siptwin ends the call before the next file, so the SUT keeps no half-open call. It logs `ending the calls left up`, then sends a CANCEL for an INVITE that still rings, a 487 for an INVITE it received and never answered, and a BYE in an answered call. It also ACKs the final responses the script did not, and answers the SUT's BYE or CANCEL with 200, including one the script took but did not answer. It waits at most one second for the SUT's answers.
 
 ```
 $ siptwin run -v sut=10.0.0.2:5060 uac.lua

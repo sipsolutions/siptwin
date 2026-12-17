@@ -310,10 +310,11 @@ func (s *SDP) Connection(m *Media) string {
 	return addr
 }
 
-// Audio returns the first audio section with a non-zero port.
+// Audio selects the first audio stream with a non-zero port and a G.711
+// codec. The SDP answer and the RTP sender must use the same stream.
 func (s *SDP) Audio() (*Media, bool) {
 	for _, m := range s.Media {
-		if m.Kind() == "audio" && m.Port() != 0 {
+		if m.Kind() == "audio" && m.Port() != 0 && m.G711() != "" {
 			return m, true
 		}
 	}
@@ -340,21 +341,19 @@ func (s *SDP) Direction(m *Media) string {
 // Answer builds an answer to offer (RFC 3264) for siptwin's RTP:
 //
 //   - a new o= line, and c= set to ip;
-//   - the first audio stream gets port and PCMA (8), or PCMU (0) when PCMA
-//     is not offered, plus telephone-event when it is offered;
+//   - the stream selected by Audio gets port and PCMA (8) or PCMU (0),
+//     plus telephone-event when it is offered;
 //   - every other stream is declined with port 0;
 //   - the direction is mirrored: sendonly becomes recvonly and the reverse.
 func Answer(offer *SDP, ip string, port int) *SDP {
 	ans := Parse(fmt.Sprintf("v=0\no=siptwin 1 1 IN IP4 %s\ns=-\nc=IN IP4 %s\nt=0 0\n", ip, ip))
-	audioDone := false
+	audio, _ := offer.Audio()
 	for _, om := range offer.Media {
-		codec := om.G711()
-		if audioDone || om.Kind() != "audio" || om.Port() == 0 || codec == "" {
+		if om == audio {
+			ans.Media = append(ans.Media, answerAudio(offer, om, port))
+		} else {
 			ans.Media = append(ans.Media, declined(om))
-			continue
 		}
-		audioDone = true
-		ans.Media = append(ans.Media, answerAudio(offer, om, port, codec))
 	}
 	return ans
 }
@@ -367,7 +366,8 @@ func declined(om *Media) *Media {
 	return &Media{Lines: []Line{{Type: "m", Value: fmt.Sprintf("%s 0 %s %s", om.Kind(), om.Proto(), first)}}}
 }
 
-func answerAudio(offer *SDP, om *Media, port int, codec string) *Media {
+func answerAudio(offer *SDP, om *Media, port int) *Media {
+	codec := om.G711()
 	formats := []string{codec}
 	event := om.TelephoneEvent()
 	if event != "" {

@@ -570,11 +570,12 @@ alice.rtp:dtmf("1")
 
 func TestRTPStartUsesExplicitCodec(t *testing.T) {
 	const script = setup + `
-local target = sdp.parse("v=0\no=- 1 1 IN IP4 127.0.0.1\ns=-\nc=IN IP4 127.0.0.1\nt=0 0\nm=audio " ..
+local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio 4000 RTP/AVP 18\nm=audio " ..
   bob.rtp_port .. " RTP/AVP 0 8\n")
 alice.rtp:start { to = target, codec = "0" }
 sleep(80)
 alice.rtp:stop()
+check(bob.rtp:stats().received > 0, "bob got no RTP on the G.711 stream")
 `
 	var payloadTypes []byte
 	var payloadTypesMu sync.Mutex

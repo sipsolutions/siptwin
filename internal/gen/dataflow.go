@@ -16,7 +16,7 @@ type flow struct {
 	tag        string           // the UA's own From tag (UAC) or To tag (UAS)
 	branches   map[string]*step // a branch -> the UA's request that first used it
 	history    []*step          // the UA's earlier steps, oldest first
-	audio      bool             // the UA's latest SDP has an audio stream with a port
+	audio      bool             // the UA's latest SDP has a usable G.711 stream
 	rtpStarted bool             // the scenario has started the UA's RTP
 	authorizes bool             // the UA answers digest challenges with vars.password
 }

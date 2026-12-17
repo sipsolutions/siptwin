@@ -38,24 +38,26 @@ if answer == "early" then
 else
   bob:reply(inv, 180)
 end
+
+-- Bob sends one provisional response. A SUT may also send 100 Trying.
+-- With a 183, alice sends a tone and bob echoes it before answering.
+local progress = alice:expect { 180, 183, method = "INVITE", skip = { 100 } }
+if progress.status == 183 then
+  bob.rtp:start   { to = inv.sdp,      send = "echo" }
+  alice.rtp:start { to = progress.sdp, send = "tone" }
+  sleep(200)
+  alice.rtp:stop()
+  bob.rtp:stop()
+  check(alice.rtp:stats().received > 0, "alice heard no early media back")
+end
+
 if answer == "busy" then
   bob:reply(inv, 486)
 else
   bob:reply(inv, 200, { sdp = ans })
 end
 
--- alice takes the responses as they come, until a final one: a 183
--- brings early media, so she starts sending to its SDP. Bob sends no
--- 100 Trying, but a SUT in between usually does: skip lets it through.
-local resp
-repeat
-  resp = alice:expect { 180, 183, 200, 486, method = "INVITE", skip = { 100 } }
-  if resp.status == 183 then
-    alice.rtp:start { to = resp.sdp }
-  end
-until resp.status >= 200
-alice.rtp:stop()
-
+local resp = alice:expect { 200, 486, method = "INVITE" }
 alice:ack(invite, resp)
 bob:expect("ACK")
 

@@ -25,7 +25,7 @@ import (
 
 // Keep replies to identical requests from different UDP peers separate.
 type responseKey struct {
-	transaction transactionKey
+	transaction sip.TxKey
 	peer        netip.AddrPort
 }
 
@@ -63,15 +63,15 @@ func matchACK[V any](ack *sip.Message, finals map[ackKey]V) ackKey {
 // all use it.
 type retransmissions struct {
 	mu        sync.Mutex
-	requests  map[transactionKey]chan struct{} // requests being repeated
-	finals    map[ackKey]chan struct{}         // final responses to INVITEs being repeated
-	responses map[responseKey]*sentMessage     // the last response to each request received
-	acks      map[ackKey]*sentMessage          // received INVITE finals, nil until we send the ACK
+	requests  map[sip.TxKey]chan struct{}  // requests being repeated
+	finals    map[ackKey]chan struct{}     // final responses to INVITEs being repeated
+	responses map[responseKey]*sentMessage // the last response to each request received
+	acks      map[ackKey]*sentMessage      // received INVITE finals, nil until we send the ACK
 }
 
 func newRetransmissions() *retransmissions {
 	return &retransmissions{
-		requests:  make(map[transactionKey]chan struct{}),
+		requests:  make(map[sip.TxKey]chan struct{}),
 		finals:    make(map[ackKey]chan struct{}),
 		responses: make(map[responseKey]*sentMessage),
 		acks:      make(map[ackKey]*sentMessage),
@@ -102,11 +102,11 @@ func (u *UA) record(datagram []byte, m *sip.Message, dst netip.AddrPort) {
 			rt.acks[key] = &s
 		}
 	case m.IsRequest():
-		startRepeat(u, rt.requests, requestKey(m), s, m.Method() != "INVITE")
+		startRepeat(u, rt.requests, m.TxKey(), s, m.Method() != "INVITE")
 	default:
-		key := requestKey(m)
+		key := m.TxKey()
 		rt.responses[responseKey{key, dst}] = &s
-		if key.method == "INVITE" && m.StatusCode() >= 200 {
+		if key.Method == "INVITE" && m.StatusCode() >= 200 {
 			startRepeat(u, rt.finals, ackKeyFor(m), s, true)
 		}
 	}
@@ -160,16 +160,16 @@ func (rt *retransmissions) receive(m *sip.Message, src netip.AddrPort) *sentMess
 		stopRepeat(rt.finals, matchACK(m, rt.finals))
 		return nil
 	}
-	key := requestKey(m)
+	key := m.TxKey()
 	if m.IsRequest() {
 		return rt.responses[responseKey{key, src}]
 	}
 
 	final := m.StatusCode() >= 200
-	if key.method == "INVITE" || final {
+	if key.Method == "INVITE" || final {
 		stopRepeat(rt.requests, key)
 	}
-	if key.method != "INVITE" || !final {
+	if key.Method != "INVITE" || !final {
 		return nil
 	}
 

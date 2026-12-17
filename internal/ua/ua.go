@@ -58,9 +58,9 @@ type UA struct {
 	// Script goroutine only.
 	callID     string
 	tag        string
-	known      map[string]bool                   // Call-IDs that belong to this test
-	requestSrc map[transactionKey]netip.AddrPort // source of each received request
-	calls      []*call                           // INVITE calls, for Hangup (hangup.go)
+	known      map[string]bool              // Call-IDs that belong to this test
+	requestSrc map[sip.TxKey]netip.AddrPort // source of each received request
+	calls      []*call                      // INVITE calls, for Hangup (hangup.go)
 }
 
 // Incoming is a message taken from the network.
@@ -108,7 +108,7 @@ func New(opts Options) (*UA, error) {
 		done:       make(chan struct{}),
 		rt:         newRetransmissions(),
 		known:      make(map[string]bool),
-		requestSrc: make(map[transactionKey]netip.AddrPort),
+		requestSrc: make(map[sip.TxKey]netip.AddrPort),
 	}
 	u.NewCall()
 	u.wg.Go(u.read)
@@ -203,7 +203,7 @@ func (u *UA) KnownCallIDs() []string {
 // is not SIP (m is nil), goes to the remote.
 func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 	if m != nil && !m.IsRequest() {
-		if src, ok := u.requestSrc[requestKey(m)]; ok {
+		if src, ok := u.requestSrc[m.TxKey()]; ok {
 			return src, nil
 		}
 	}
@@ -211,20 +211,6 @@ func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 		return netip.AddrPort{}, fmt.Errorf("UA %s has no remote (pass -v sut=host:port)", u.opts.Name)
 	}
 	return u.remote, nil
-}
-
-type transactionKey struct {
-	callID string
-	cseq   int
-	method string
-	branch string
-}
-
-// requestKey identifies a request and its responses. Forks can share
-// Call-ID and CSeq, but each has its own top Via branch.
-func requestKey(m *sip.Message) transactionKey {
-	n, method := m.CSeq()
-	return transactionKey{callID: m.CallID(), cseq: n, method: method, branch: m.Branch()}
 }
 
 // Send writes datagram to dst, and returns when it was sent. m is the

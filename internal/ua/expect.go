@@ -184,7 +184,7 @@ func (u *UA) isStray(m *sip.Message) bool {
 func (u *UA) remember(r Incoming) {
 	u.known[r.Msg.CallID()] = true
 	if r.Msg.IsRequest() {
-		u.requestSrc[requestKey(r.Msg)] = r.Src
+		u.requestSrc[r.Msg.TxKey()] = r.Src
 	}
 	if !r.Retransmitted {
 		u.track(r.Msg, false, r.Src)

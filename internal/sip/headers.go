@@ -151,6 +151,20 @@ func (m *Message) Branch() string {
 	return branch
 }
 
+// TxKey names a transaction: a request and its responses share it. Forks
+// can share Call-ID and CSeq, but each has its own top Via branch.
+type TxKey struct {
+	CallID string
+	CSeq   int
+	Method string // the CSeq method
+	Branch string
+}
+
+func (m *Message) TxKey() TxKey {
+	n, method := m.CSeq()
+	return TxKey{CallID: m.CallID(), CSeq: n, Method: method, Branch: m.Branch()}
+}
+
 // ContactURI returns the URI of the first Contact.
 func (m *Message) ContactURI() string {
 	return AddrURI(m.Get("Contact"))

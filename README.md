@@ -205,7 +205,7 @@ until resp.status >= 200
 
 `skip` names the messages that may arrive in the meantime and that the script does not care about: they are logged with `(skipped)`, and `expect` keeps waiting. Any message neither listed nor skipped fails the test. Here the SUT's 100 Trying is skipped, while 180 and 183 are listed because the script acts on them. `skip` takes methods too, as in `skip = { "OPTIONS" }`.
 
-See [examples/branch.lua](examples/branch.lua).
+Run `siptwin run -v answer=early examples/branch.lua` to see [Alice send a tone and check Bob's echo](examples/branch.lua) between the 183 and the 200.
 
 
 ### Add or change headers and SDP
@@ -355,10 +355,10 @@ All times are in milliseconds.
 | Call | What it does |
 |---|---|
 | `sdp.parse(text)` | Reads an SDP. |
-| `sdp.answer(offer, {ip, port})` | Answers with PCMA, or PCMU when PCMA is not offered (plus telephone-event), and declines the other streams. |
+| `sdp.answer(offer, {ip, port})` | Accepts the first audio stream with a non-zero port and PCMA or PCMU. Prefers PCMA on that stream, includes telephone-event when offered, and declines the other streams. |
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
 | `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | The same for one media section. |
-| `a.rtp:start{ to = sdp, codec, send }` | Sends RTP to the audio address of `sdp`. `codec` is `"8"` (PCMA, the default) or `"0"` (PCMU, the default when the SDP has no PCMA). The file fails if the SDP does not list that codec. `send` is `"silence"` (the default), `"tone"` or `"echo"`. |
+| `a.rtp:start{ to = sdp, codec, send }` | Selects the same audio stream as `sdp.answer`. Defaults to PCMA, then PCMU. Set `codec` to `"8"` (PCMA) or `"0"` (PCMU) to require that codec on the selected stream. `send` is `"silence"` (the default), `"tone"` or `"echo"`. |
 | `a.rtp:stop()`, `a.rtp:stats()` | Stops sending; returns `{sent, received, lost, src}`. |
 | `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"` or `"tone"`, to an SDP with telephone-event. |
 

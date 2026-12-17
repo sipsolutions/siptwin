@@ -37,7 +37,7 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	s := checkSDPValue(L, to)
 	media, ok := s.Audio()
 	if !ok {
-		e.failNow(L, "rtp:start: the peer SDP has no audio stream with a port")
+		e.failNow(L, "rtp:start: the peer SDP has no audio stream with a non-zero port and PCMU (0) or PCMA (8): "+s.Summary())
 	}
 	addr := net.JoinHostPort(s.Connection(media), strconv.Itoa(media.Port()))
 	dst, err := netip.ParseAddrPort(addr)
@@ -50,8 +50,6 @@ func (e *Env) rtpStart(L *lua.LState) int {
 		codec = media.G711()
 	}
 	switch codec {
-	case "":
-		e.failNow(L, fmt.Sprintf("rtp:start: peer SDP audio formats %v include neither PCMU (0) nor PCMA (8)", media.Formats()))
 	case "0":
 		pt = rtp.PCMU
 	case "8":

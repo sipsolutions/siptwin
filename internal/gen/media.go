@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"siptwin/internal/sdp"
-	"siptwin/internal/sip"
 )
 
 // rtpBefore returns the code to run before the UA sends step s: RTP
@@ -28,16 +27,17 @@ func rtpAfter(s *step) []string {
 	m := s.msg.SIP
 	var code []string
 	if m.HasSDP() {
+		media, _ := sdp.Parse(string(m.Body)).Audio()
 		if s.sent {
-			f.audio = audioOf(m) != nil
+			f.audio = media != nil
 		}
 		if target := offerAnswered(s); target != nil {
 			switch {
-			case f.rtpStarted && (!f.audio || audioOf(m) == nil):
+			case f.rtpStarted && (!f.audio || media == nil):
 				f.rtpStarted = false
 				code = append(code, s.ua.name+".rtp:stop()")
 			case f.audio:
-				code = append(code, rtpStart(s, target))
+				code = append(code, rtpStart(s, target, media))
 			}
 		}
 	}
@@ -75,9 +75,8 @@ func offerAnswered(s *step) *step {
 
 // rtpStart writes the rtp:start call, or a warning when the negotiated SDP
 // has no PCMU/PCMA audio stream.
-func rtpStart(s *step, target *step) string {
-	media := audioOf(s.msg.SIP)
-	if media == nil || media.G711() == "" {
+func rtpStart(s, target *step, media *sdp.Media) string {
+	if media == nil {
 		return fmt.Sprintf("-- warning: frame %d has no negotiated PCMU/PCMA audio stream, so RTP is not started", s.msg.Frame)
 	}
 	s.ua.flow.rtpStarted = true
@@ -102,13 +101,4 @@ func endsMedia(s *step) bool {
 	}
 	req := requestOf(s)
 	return req == nil || req.msg.SIP.ToTag() == ""
-}
-
-// audioOf returns the audio stream of a message's SDP, or nil.
-func audioOf(m *sip.Message) *sdp.Media {
-	if !m.HasSDP() {
-		return nil
-	}
-	media, _ := sdp.Parse(string(m.Body)).Audio()
-	return media
 }

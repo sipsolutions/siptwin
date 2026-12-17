@@ -84,6 +84,8 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 	}
 	env.Open(ctx, L)
 	err := L.DoFile(file)
+	// A timeout or interruption during cleanup must not mask the script's failure.
+	ctxErr := ctx.Err()
 	if err != nil || len(env.Failures) > 0 {
 		env.Hangup()
 	}
@@ -94,9 +96,9 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 
 	res := Result{File: file, Failures: env.Failures, Duration: time.Since(start)}
 	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case errors.Is(ctxErr, context.DeadlineExceeded):
 		res.Status, res.Err = Error, "run timeout"
-	case ctx.Err() != nil:
+	case ctxErr != nil:
 		res.Status, res.Err = Error, "interrupted"
 	case err != nil && !env.IsStop(err):
 		res.Status, res.Err = Error, errorText(err)

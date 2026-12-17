@@ -295,7 +295,7 @@ The top of the file lists the addresses that `-v` can change: `a` and `b` for th
 - **Destination.** Requests are sent to the UA's `remote`, whatever their Request-URI and Route headers; responses are sent to the source address of the request they answer. The `to = "ip[:port]"` option overrides the destination.
 - **Retransmissions.** The UAs resend requests and INVITE final responses over UDP, so one lost packet does not fail a test. The UA answers copies sent by the SUT, and they never reach the script. The log marks resent messages with `(retransmission)`. A UA created with `auto_retransmit = false` sends each message once, and the SUT's copies reach `expect` with `m.retransmission` set: this tests the SUT's own retransmissions.
 - **Stray messages.** Late messages that belong to no test, such as those of an earlier file, are logged and ignored.
-- **Calls left up.** When a file fails or stops with a call still up, siptwin ends it before the next file (CANCEL, 487, BYE, and the missing ACKs), so the SUT keeps no half-open call.
+- **Calls left up.** When a file fails or stops with a call still up, siptwin ends it before the next file (CANCEL, 487, BYE, and the missing ACKs). It sends CANCEL for a pending outgoing INVITE only after a provisional response such as 100 Trying or 180 Ringing. If no response arrived, it moves on without waiting.
 
 
 ## API reference

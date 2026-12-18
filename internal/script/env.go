@@ -161,6 +161,17 @@ func numberOption(L *lua.LState, opts *lua.LTable, name string, fallback lua.LNu
 	return lua.LNumber(n)
 }
 
+// boolOption accepts only true and false; an omitted option is false. A
+// string from vars is an error, because "false" would count as true.
+func boolOption(L *lua.LState, opts *lua.LTable, name string) bool {
+	v := opts.RawGetString(name)
+	b, ok := v.(lua.LBool)
+	if !ok && v != lua.LNil {
+		L.RaiseError("%s must be true or false, got %q", name, v.String())
+	}
+	return bool(b)
+}
+
 // sleep(ms)
 func (e *Env) sleep(L *lua.LState) int {
 	ms := L.CheckNumber(1)

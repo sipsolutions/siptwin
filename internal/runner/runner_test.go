@@ -331,6 +331,40 @@ log("not reached")
 	}
 }
 
+func TestOptionalExpect(t *testing.T) {
+	res, log := runLua(t, setup+`
+check(bob:expect { "MESSAGE", timeout = 50, optional = true } == nil, "a timeout must return nil")
+alice:send [[
+MESSAGE sip:bob@x SIP/2.0
+Call-ID: {{call_id}}
+CSeq: 1 MESSAGE
+]]
+local m = bob:expect { "MESSAGE", optional = true }
+check(m and m.cseq == 1, "expect must return the matching message")
+bob:reply(m, 200)
+alice:expect { 486, optional = true }
+log("not reached")
+`)
+	wantStatus(t, res, log, Fail)
+	if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Msg, "expect 486: unexpected 200") {
+		t.Errorf("an unexpected message must still fail, failures %+v", res.Failures)
+	}
+	if !strings.Contains(log, "bob  expect MESSAGE: timeout after 50 ms (optional)") {
+		t.Errorf("the timeout must be logged:\n%s", log)
+	}
+	if strings.Contains(log, "not reached") {
+		t.Error("an unexpected message must stop the file")
+	}
+}
+
+func TestOptionalExpectRejectsString(t *testing.T) {
+	res, log := runLua(t, setup+`bob:expect { "MESSAGE", timeout = 0, optional = "false" }`)
+	wantStatus(t, res, log, Error)
+	if !strings.Contains(res.Err, `optional must be true or false, got "false"`) {
+		t.Errorf("unexpected error: %s", res.Err)
+	}
+}
+
 const outgoingCall = setup + `
 local inv = alice:send [[
 INVITE sip:bob@{{remote_ip}} SIP/2.0

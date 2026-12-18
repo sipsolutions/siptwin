@@ -207,6 +207,15 @@ until resp.status >= 200
 
 Run `siptwin run -v answer=early examples/branch.lua` to see [Alice send a tone and check Bob's echo](examples/branch.lua) between the 183 and the 200.
 
+With `optional = true`, `expect` returns `nil` on timeout. Unexpected messages still fail the test.
+
+```lua
+local notify = bob:expect { "NOTIFY", timeout = 2000, optional = true }
+if notify then
+  bob:reply(notify, 200)
+end
+```
+
 
 ### Add or change headers and SDP
 
@@ -251,7 +260,7 @@ password = secret
 $ siptwin run --vars lab1.vars first_call.lua
 ```
 
-`-v` values win over the file. Values in `vars` are strings. Numeric options accept them directly, so `expires = vars.expires` with `-v expires=0` unregisters. An invalid number raises a script error.
+`-v` values win over the file. Values in `vars` are strings. Numeric options accept them directly, so `expires = vars.expires` with `-v expires=0` unregisters. An invalid number raises a script error. `optional` requires a boolean, so use `optional = vars.optional == "true"`.
 
 
 ## Command line
@@ -330,7 +339,7 @@ All times are in milliseconds.
 | Call | What it does |
 |---|---|
 | `a:expect("BYE")`, `a:expect(200)` | Waits for this request or response, and returns it. |
-| `a:expect{ 200, 486, "BYE", method = "INVITE", skip = {100, 180}, timeout = 10000 }` | Waits for any of the messages listed and returns the first. `method` is the method the responses answer, `skip` the messages to let by, `timeout` defaults to 5000. |
+| `a:expect{ 200, 486, "BYE", method = "INVITE", skip = {100, 180}, timeout = 10000, optional = true }` | Waits for any of the messages listed and returns the first. `method` is the method the responses answer, `skip` the messages to let by, `timeout` defaults to 5000. With `optional = true`, `expect` returns `nil` on timeout. |
 | `a:expect_none(ms)` | Fails if a message arrives within `ms`. |
 
 

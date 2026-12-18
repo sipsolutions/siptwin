@@ -184,14 +184,21 @@ func (m *Message) RouteSet() []string {
 
 // Requires reports whether the Require header lists the option tag.
 func (m *Message) Requires(option string) bool {
-	for _, v := range m.Values("Require") {
+	return slices.Contains(m.OptionTags("Require"), strings.ToLower(option))
+}
+
+// OptionTags returns the option tags a header such as Require or
+// Supported lists, in lower case.
+func (m *Message) OptionTags(name string) []string {
+	var tags []string
+	for _, v := range m.Values(name) {
 		for tag := range strings.SplitSeq(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(tag), option) {
-				return true
+			if tag = strings.ToLower(strings.TrimSpace(tag)); tag != "" {
+				tags = append(tags, tag)
 			}
 		}
 	}
-	return false
+	return tags
 }
 
 // splitValues splits a header value at commas that are outside quotes

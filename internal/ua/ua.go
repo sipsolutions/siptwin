@@ -3,7 +3,7 @@
 //
 // Goroutines that touch a UA:
 //   - the reader goroutine drops keepalives and unparseable datagrams,
-//     answers out-of-dialog OPTIONS, handles retransmissions
+//     answers some requests by itself (answer.go), handles retransmissions
 //     (retransmit.go), and queues the rest;
 //   - the script goroutine calls every exported method. Hangup, which
 //     runs once the script has ended, may run on a goroutine of its own;
@@ -32,6 +32,7 @@ type Options struct {
 	Bind           string          // "ip:port", ":port", "ip", or "" for any free port
 	Remote         string          // "ip:port" or "ip" (port 5060) requests are sent to; may be empty
 	AutoOptions    bool            // answer out-of-dialog OPTIONS with 200 OK
+	AutoAnswer     bool            // answer INFO, NOTIFY, OPTIONS and UPDATE in active dialogs with 200 OK (answer.go)
 	AutoRetransmit bool            // retransmit (retransmit.go); when off, copies of messages reach Expect
 	T1, T2         time.Duration   // retransmission timers; 500 ms and 4 s when zero
 	OldCallIDs     map[string]bool // Call-IDs of earlier test files; read-only
@@ -51,6 +52,7 @@ type UA struct {
 	closeOnce  sync.Once
 	wg         sync.WaitGroup
 	rt         *retransmissions
+	dialogs    *dialogs // only when AutoAnswer is enabled (answer.go)
 
 	// Script goroutine only.
 	callID     string
@@ -103,6 +105,9 @@ func New(opts Options) (*UA, error) {
 		rt:         newRetransmissions(),
 		known:      make(map[string]bool),
 		requestSrc: make(map[sip.TxKey]netip.AddrPort),
+	}
+	if opts.AutoAnswer {
+		u.dialogs = newDialogs()
 	}
 	u.NewCall()
 	u.wg.Go(u.read)
@@ -197,11 +202,18 @@ func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 }
 
 // Send writes datagram to dst, and returns when it was sent. m is the
-// parsed datagram, used for logs and to learn the Call-IDs of the test; it
-// is nil when the datagram is not valid SIP (a raw send).
+// parsed datagram, used for logs and to follow the test's calls and
+// dialogs; it is nil when the datagram is not valid SIP (a raw send). The
+// reader learns what m changes before the datagram leaves, so that the
+// SUT's answer cannot come first.
 func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
-	if m != nil && u.opts.AutoRetransmit {
-		u.record(datagram, m, dst)
+	if m != nil {
+		if u.dialogs != nil {
+			u.dialogs.track(m, true)
+		}
+		if u.opts.AutoRetransmit {
+			u.record(datagram, m, dst)
+		}
 	}
 	at, err := u.writeDatagram(datagram, dst)
 	if err != nil {
@@ -254,10 +266,6 @@ func (u *UA) read() {
 			continue
 		}
 		copied := dups.Seen(src.String(), datagram)
-		if u.opts.AutoOptions && m.Method() == "OPTIONS" && m.ToTag() == "" {
-			u.answerOptions(m, src)
-			continue
-		}
 		if u.opts.AutoRetransmit {
 			answer := u.rt.receive(m, src)
 			if copied {
@@ -268,23 +276,19 @@ func (u *UA) read() {
 				continue
 			}
 		}
+		if resp := u.autoAnswer(m); resp != nil {
+			u.answer(m, resp, src)
+			continue
+		}
+		if u.dialogs != nil && !copied {
+			u.dialogs.track(m, false)
+		}
 		select {
 		case u.inbox <- Incoming{Msg: m, Src: src, At: at, Retransmitted: copied}:
 		case <-u.done:
 			return
 		}
 	}
-}
-
-// answerOptions answers a keepalive OPTIONS so the SUT keeps the UA up.
-func (u *UA) answerOptions(req *sip.Message, src netip.AddrPort) {
-	resp := sip.NewResponse(req, 200, "", u.optionsTag)
-	resp.UpdateContentLength()
-	at, err := u.writeDatagram(resp.Bytes(), src)
-	if err != nil {
-		return
-	}
-	u.event(Event{Time: at, Kind: AutoAnswered, Peer: src, Msg: req})
 }
 
 // captureMu orders UDP writes and their capture across all UAs: every UA

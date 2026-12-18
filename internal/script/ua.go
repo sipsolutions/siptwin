@@ -85,7 +85,7 @@ func checkUA(L *lua.LState, n int) *uaObj {
 	return nil
 }
 
-// ua{ name, bind?, remote?, rtp_port?, auto_options?, auto_retransmit? }
+// ua{ name, bind?, remote?, rtp_port?, auto_options?, auto_answer?, auto_retransmit? }
 func (e *Env) newUA(L *lua.LState) int {
 	opts := L.CheckTable(1)
 	name := lua.LVAsString(opts.RawGetString("name"))
@@ -98,6 +98,7 @@ func (e *Env) newUA(L *lua.LState) int {
 		Bind:           lua.LVAsString(opts.RawGetString("bind")),
 		Remote:         lua.LVAsString(opts.RawGetString("remote")),
 		AutoOptions:    opts.RawGetString("auto_options") != lua.LFalse,
+		AutoAnswer:     boolOption(L, opts, "auto_answer"),
 		AutoRetransmit: opts.RawGetString("auto_retransmit") != lua.LFalse,
 		OldCallIDs:     e.OldCallIDs,
 		Tap:            e.Tap,

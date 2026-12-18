@@ -282,6 +282,76 @@ func TestSkipping100relFails(t *testing.T) {
 	}
 }
 
+func TestAutoAnswerContact(t *testing.T) {
+	s := newSUT(t)
+	alice := s.newUA(Options{AutoAnswer: true})
+	inv := request(t, alice, "INVITE", 1, "")
+	inv.Add("Contact", "<sip:alice@example.com>")
+	send(t, alice, inv)
+	s.next("INVITE")
+	ok := response(inv, 200)
+	s.send(ok, alice)
+	expect(t, alice, Spec{Want: []string{"200"}})
+
+	// A successful target refresh changes the advertised Contact only
+	// for its own dialog. A rejected one leaves it alone.
+	for i, code := range []int{200, 403} {
+		update := request(t, alice, "UPDATE", i+2, ";tag=sut")
+		update.Add("Contact", fmt.Sprintf("<sip:alice%d@example.com>", i))
+		send(t, alice, update)
+		s.send(response(s.next("UPDATE"), code), alice)
+		expect(t, alice, Spec{Want: []string{fmt.Sprint(code)}})
+	}
+	fork := sip.NewResponse(inv, 200, "", "other")
+	s.send(fork, alice)
+	expect(t, alice, Spec{Want: []string{"200"}})
+	for tag, want := range map[string]string{"sut": "<sip:alice0@example.com>", "other": inv.Get("Contact")} {
+		refresh := request(t, alice, "UPDATE", 1, "")
+		refresh.Set("From", "<sip:bob@example.com>;tag="+tag)
+		refresh.Set("To", inv.Get("From"))
+		s.send(refresh, alice)
+		if got := s.next("200").Get("Contact"); got != want {
+			t.Errorf("dialog %s returned Contact %q, want %q", tag, got, want)
+		}
+	}
+}
+
+func TestAutoAnswerAfterBYE(t *testing.T) {
+	s := newSUT(t)
+	bob := s.newUA(Options{AutoAnswer: true, AutoRetransmit: true, T1: time.Minute})
+	inv := request(t, bob, "INVITE", 1, "")
+	s.send(inv, bob)
+	expect(t, bob, Spec{Want: []string{"INVITE"}})
+	send(t, bob, response(inv, 200))
+	ok := s.next("200")
+	s.send(sip.NewAck(inv, ok, sip.NewBranch()), bob)
+	expect(t, bob, Spec{Want: []string{"ACK"}})
+
+	tag := ";tag=" + ok.ToTag()
+	info := request(t, bob, "INFO", 2, tag)
+	s.send(info, bob)
+	first := s.next("200")
+
+	// The BYE completes while a re-INVITE is still pending.
+	s.send(request(t, bob, "INVITE", 3, tag), bob)
+	reinvite := expect(t, bob, Spec{Want: []string{"INVITE"}})
+	s.send(request(t, bob, "BYE", 4, tag), bob)
+	reply(t, bob, expect(t, bob, Spec{Want: []string{"BYE"}}), 200)
+	s.next("200")
+
+	// A retransmission still gets the original response.
+	s.send(info, bob)
+	if got := s.next("200"); got.String() != first.String() {
+		t.Errorf("retransmitted INFO got a different response: %s", got)
+	}
+
+	// A late 200 to the re-INVITE must not restart automatic answers.
+	reply(t, bob, reinvite, 200)
+	s.next("200")
+	s.send(request(t, bob, "INFO", 5, tag), bob)
+	expect(t, bob, Spec{Want: []string{"INFO"}})
+}
+
 func TestAddresses(t *testing.T) {
 	a, err := New(Options{Name: "a", Bind: ":0", Remote: "127.0.0.1:5999"})
 	if err != nil {

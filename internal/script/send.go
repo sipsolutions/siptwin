@@ -23,7 +23,7 @@ func optSendOptions(L *lua.LState, n int) sendOptions {
 	if t == nil {
 		return sendOptions{}
 	}
-	return sendOptions{raw: lua.LVAsBool(t.RawGetString("raw")), to: lua.LVAsString(t.RawGetString("to"))}
+	return sendOptions{raw: boolOption(L, t, "raw", false), to: lua.LVAsString(t.RawGetString("to"))}
 }
 
 // a:send(template_or_message [, vars [, opts]]) -> the sent message

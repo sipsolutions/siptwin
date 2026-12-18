@@ -56,7 +56,7 @@ func parseSpec(L *lua.LState, n int) ua.Spec {
 	}
 	spec.Method = lua.LVAsString(t.RawGetString("method"))
 	spec.Timeout = milliseconds(numberOption(L, t, "timeout", 5000))
-	spec.Optional = boolOption(L, t, "optional")
+	spec.Optional = boolOption(L, t, "optional", false)
 	if skip, ok := t.RawGetString("skip").(*lua.LTable); ok {
 		skip.ForEach(func(_, s lua.LValue) { spec.Skip = append(spec.Skip, s.String()) })
 	}

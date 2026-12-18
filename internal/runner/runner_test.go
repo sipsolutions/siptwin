@@ -365,6 +365,18 @@ func TestOptionalExpectRejectsString(t *testing.T) {
 	}
 }
 
+func TestUABooleanOptionsRejectStrings(t *testing.T) {
+	for _, name := range []string{"auto_options", "auto_answer", "auto_retransmit"} {
+		t.Run(name, func(t *testing.T) {
+			res, log := runLua(t, fmt.Sprintf(`ua { name = "bob", %s = "false" }`, name))
+			wantStatus(t, res, log, Error)
+			if !strings.Contains(res.Err, name+` must be true or false, got "false"`) {
+				t.Errorf("unexpected error: %s", res.Err)
+			}
+		})
+	}
+}
+
 func TestAutoAnswer(t *testing.T) {
 	res, log := runLua(t, `
 local bob   = ua { name = "bob",   bind = "127.0.0.1:0", auto_answer = true }

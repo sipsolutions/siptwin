@@ -260,7 +260,9 @@ password = secret
 $ siptwin run --vars lab1.vars first_call.lua
 ```
 
-`-v` values win over the file. Values in `vars` are strings. Numeric options accept them directly, so `expires = vars.expires` with `-v expires=0` unregisters. An invalid number raises a script error. `optional` and `auto_answer` require a boolean, so use `optional = vars.optional == "true"`.
+`-v` values win over the file. Values in `vars` are strings. Numeric options accept them directly, so `expires = vars.expires` with `-v expires=0` unregisters. An invalid number raises a script error.
+
+`auto_options`, `auto_answer`, `auto_retransmit` and `optional` require booleans. To keep the default when a variable is absent, use `optional = vars.optional == "true"` or `auto_options = vars.auto_options ~= "false"`.
 
 
 ## Command line

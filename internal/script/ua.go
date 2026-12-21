@@ -93,7 +93,7 @@ func (e *Env) newUA(L *lua.LState) int {
 	if name == "" {
 		L.ArgError(1, "ua{} needs a name")
 	}
-	rtpPort := int(numberOption(L, opts, "rtp_port", 0))
+	rtpPort := intOption(L, opts, "rtp_port", 0)
 	a, err := ua.New(ua.Options{
 		Name:           name,
 		Bind:           stringOption(L, opts, "bind"),

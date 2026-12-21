@@ -403,6 +403,7 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"content_type", `alice:reply(req, 200, {body = "ok", content_type = false})`, "content_type must be a string"},
 		{"domain", `alice:register { user = "a", domain = false, timeout = 0 }`, "domain must be a string"},
 		{"password", `alice:register { user = "a", password = false, timeout = 0 }`, "password must be a string"},
+		{"expires", `alice:register { user = "a", expires = 0.5, timeout = 0 }`, "expires must be a whole number, got 0.5"},
 		{"ip", `sdp.answer(target, {ip = false, port = 4000})`, "ip must be a string"},
 		{"codec", `alice.rtp:start { to = target, codec = false }`, "codec must be a string or number"},
 		{"send", `alice.rtp:start { to = target, send = false }`, "send must be a string"},

@@ -171,6 +171,15 @@ func numberOption(L *lua.LState, opts *lua.LTable, name string, fallback lua.LNu
 	return lua.LNumber(n)
 }
 
+// intOption is numberOption for whole numbers: 0.5 is an error, not 0.
+func intOption(L *lua.LState, opts *lua.LTable, name string, fallback int) int {
+	n := float64(numberOption(L, opts, name, lua.LNumber(fallback)))
+	if n != math.Trunc(n) {
+		L.RaiseError("%s must be a whole number, got %v", name, n)
+	}
+	return int(n)
+}
+
 // boolOption accepts only booleans. Lua treats the string "false" as true.
 func boolOption(L *lua.LState, opts *lua.LTable, name string, fallback bool) bool {
 	v := opts.RawGetString(name)

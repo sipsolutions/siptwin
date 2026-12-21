@@ -60,6 +60,7 @@ func (e *Env) Open(ctx context.Context, L *lua.LState) {
 	L.SetGlobal("check_no_header", L.NewFunction(e.checkNoHeader))
 	L.SetGlobal("check_body", L.NewFunction(e.checkBody))
 	L.SetGlobal("check_no_body", L.NewFunction(e.checkNoBody))
+	L.SetGlobal("check_auth", L.NewFunction(e.checkAuth))
 	L.SetGlobal("fail", L.NewFunction(e.fail))
 
 	vars := L.NewTable()

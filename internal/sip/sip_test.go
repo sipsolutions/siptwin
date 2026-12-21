@@ -55,6 +55,9 @@ func TestParseAndPreserve(t *testing.T) {
 		{"first From (folded)", m.Get("From"), `"J Rosenberg \\\"" <sip:jdrosen@example.com> ; tag = 98asjd8`},
 		{"From tag", m.FromTag(), "98asjd8"},
 		{"user in quoted name", URIUser(AddrURI(m.Values("f")[1])), "john"},
+		{"host of the request URI", URIHost(m.RequestURI()), "chair-dnrc.example.com"},
+		{"host without its port", URIHost("sip:bob@10.0.0.2:5060;transport=udp"), "10.0.0.2"},
+		{"host without a user", URIHost("sip:example.com"), "example.com"},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -184,7 +187,7 @@ func TestDigestResponse(t *testing.T) {
 		{"RFC 7616 section 3.9.1 inputs, SHA-512-256 from Python's hashlib", digestChallenge{realm: rfc7616Realm, nonce: rfc7616Nonce, qop: true, algorithm: "SHA-512-256"},
 			"Circle of Life", rfc7616Cnonce, "430d05014cecc49cab6fbe03176d41a1da86cbfe24a16580e22aaad928d960d0"},
 	} {
-		if got := c.challenge.response("GET", "/dir/index.html", "Mufasa", c.password, c.cnonce); got != c.want {
+		if got := c.challenge.response("GET", "/dir/index.html", "Mufasa", c.password, "00000001", c.cnonce); got != c.want {
 			t.Errorf("%s: response %s, want %s", c.name, got, c.want)
 		}
 	}
@@ -219,6 +222,128 @@ func TestParseChallenge(t *testing.T) {
 	}
 }
 
+// TestVerify checks the credentials of a request against the challenge
+// it answers. Authorize, which the RFC examples check, writes right
+// credentials; each case then edits them, and Verify must name what is
+// wrong. A case without challenge headers answers a SHA-256 challenge of
+// Challenge.
+func TestVerify(t *testing.T) {
+	invite := func() *Message {
+		m, _ := Parse([]byte(routedInvite))
+		return m
+	}
+	challenge := func(code int, headers string) *Message {
+		resp := NewResponse(invite(), code, "", "t1")
+		if headers == "" {
+			if err := Challenge(resp, "lab", "SHA-256"); err != nil {
+				t.Fatal(err)
+			}
+			return resp
+		}
+		for line := range strings.SplitSeq(strings.TrimSpace(headers), "\n") {
+			resp.Add("WWW-Authenticate", line)
+		}
+		return resp
+	}
+
+	for _, code := range []int{401, 407} {
+		for _, algorithm := range []string{"MD5", "SHA-256", "sha-512-256"} {
+			ch := NewResponse(invite(), code, "", "t1")
+			if err := Challenge(ch, "lab", algorithm); err != nil {
+				t.Fatal(err)
+			}
+			req := invite()
+			if err := Authorize(req, ch, "alice", "secret"); err != nil {
+				t.Fatal(err)
+			}
+			if err := Verify(req, ch, "alice", "secret"); err != nil {
+				t.Errorf("%d %s: %v", code, algorithm, err)
+			}
+		}
+	}
+
+	for _, c := range []struct {
+		name, headers, old, new, password, want string
+	}{
+		{"right", "", "", "", "secret", ""},
+		{"MD5 without qop", `Digest realm="lab", nonce="n1"`, "", "", "secret", ""},
+		{"after a challenge siptwin cannot answer", "Digest realm=\"lab\", nonce=\"n0\", algorithm=AKAv1-MD5\nDigest realm=\"lab\", nonce=\"n1\"", "", "", "secret", ""},
+		{"same nonce, other algorithm", "Digest realm=\"lab\", nonce=\"n1\", algorithm=SHA-256-sess\nDigest realm=\"lab\", nonce=\"n1\"", "", "", "secret", ""},
+		{"password", "", "", "", "other", "Authorization: the response does not match the password of alice"},
+		{"username", "", `username="alice"`, `username="bob"`, "secret", `Authorization: username "bob", want "alice"`},
+		{"realm", "", `realm="lab"`, `realm="other"`, "secret", `Authorization: realm "other", want "lab"`},
+		{"algorithm", "", "algorithm=SHA-256", "algorithm=MD5", "secret", "Authorization: algorithm MD5, want SHA-256"},
+		{"qop", "", "qop=auth,", "qop=auth-int,", "secret", `Authorization: qop "auth-int", want auth`},
+		{"nc", "", "nc=00000001", "nc=1", "secret", `Authorization: nc "1", want 8 lower-case hex digits`},
+		{"qop without offer", `Digest realm="lab", nonce="n1"`, "algorithm=MD5", `algorithm=MD5, qop=auth`, "secret", `Authorization: qop "auth", but the challenge offers none`},
+		{"uri", "", "uri=", "url=", "secret", "Authorization: no uri parameter"},
+		{"empty nonce and opaque", `Digest realm="lab", nonce="", opaque=""`, "", "", "secret", ""},
+		{"empty nonce after missing nonce", "Digest realm=\"lab\"\nDigest realm=\"lab\", nonce=\"\"", "", "", "secret", ""},
+		{"missing nonce", `Digest realm="lab", nonce=""`, `, nonce=""`, "", "secret", "Authorization: no nonce parameter"},
+		{"missing opaque", `Digest realm="lab", nonce="n1", opaque=""`, `, opaque=""`, "", "secret", "Authorization: no opaque parameter"},
+		{"opaque", `Digest realm="lab", nonce="n1", opaque="o1", qop="auth"`, `opaque="o1"`, `opaque="o2"`, "secret", `Authorization: opaque "o2", want "o1"`},
+		{"nonce", `Digest realm="lab", nonce="n1", qop="auth"`, `nonce="n1"`, `nonce="n2"`, "secret", `Authorization: no challenge has the nonce "n2"`},
+		{"no credentials", "", "Digest", "Basic", "secret", "Authorization has no Digest credentials"},
+	} {
+		ch := challenge(401, c.headers)
+		req := invite()
+		if err := Authorize(req, ch, "alice", "secret"); err != nil {
+			t.Fatal(err)
+		}
+		if c.old != "" {
+			req.Set("Authorization", strings.Replace(req.Get("Authorization"), c.old, c.new, 1))
+		}
+		err := Verify(req, ch, "alice", c.password)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: error %v, want %q", c.name, err, c.want)
+		}
+	}
+
+	req := invite()
+	if err := Verify(req, challenge(401, ""), "alice", "secret"); err == nil || err.Error() != "no Authorization header" {
+		t.Errorf("no credentials: error %v", err)
+	}
+	if err := Challenge(NewResponse(req, 200, "", "t1"), "lab", "MD5"); err == nil {
+		t.Error("Challenge accepted a 200")
+	}
+	if err := Challenge(NewResponse(req, 401, "", "t1"), "lab", "SHA-256-sess"); err == nil {
+		t.Error("Challenge accepted SHA-256-sess")
+	}
+	if err := Challenge(NewResponse(req, 401, "", "t1"), `a"b`, "MD5"); err == nil {
+		t.Error("Challenge accepted a realm with a quote")
+	}
+}
+
+func TestVerifyMultipleRealms(t *testing.T) {
+	req := &Message{StartLine: "INVITE sip:bob@example.com SIP/2.0"}
+	challenge := NewResponse(req, 407, "", "t1")
+	// A forking proxy combines both challenges in one 407. The retry
+	// carries one set of credentials for each realm.
+	for _, user := range []string{"alice", "bob"} {
+		ch := NewResponse(req, 407, "", "t1")
+		if err := Challenge(ch, user+".example.com", "SHA-256"); err != nil {
+			t.Fatal(err)
+		}
+		retry := req.Clone()
+		if err := Authorize(retry, ch, user, "secret"); err != nil {
+			t.Fatal(err)
+		}
+		challenge.Add("Proxy-Authenticate", ch.Get("Proxy-Authenticate"))
+		req.Add("Proxy-Authorization", retry.Get("Proxy-Authorization"))
+	}
+	for _, user := range []string{"alice", "bob"} {
+		if err := Verify(req, challenge, user, "secret"); err != nil {
+			t.Errorf("%s: %v", user, err)
+		}
+	}
+	if err := Verify(req, challenge, "bob", "wrong"); err == nil || !strings.Contains(err.Error(), "password of bob") {
+		t.Errorf("wrong password for bob: %v", err)
+	}
+}
+
 func TestAuthorize(t *testing.T) {
 	invite := func() *Message {
 		m, _ := Parse([]byte(routedInvite))
@@ -243,7 +368,7 @@ func TestAuthorize(t *testing.T) {
 	cnonce, _, _ := strings.Cut(after, `"`)
 	parsed := digestChallenge{realm: "biloxi.example.com", nonce: "n1", qop: true, algorithm: "MD5"}
 	want := fmt.Sprintf(`Digest username="alice", realm="biloxi.example.com", nonce="n1", uri="sip:bob@biloxi.example.com", response="%s", algorithm=MD5, opaque="o1", qop=auth, nc=00000001, cnonce="%s"`,
-		parsed.response("INVITE", "sip:bob@biloxi.example.com", "alice", "secret", cnonce), cnonce)
+		parsed.response("INVITE", "sip:bob@biloxi.example.com", "alice", "secret", "00000001", cnonce), cnonce)
 	if got != want || len(cnonce) != 16 {
 		t.Errorf("Proxy-Authorization:\n got %s\nwant %s", got, want)
 	}
@@ -281,7 +406,7 @@ func TestAuthorize(t *testing.T) {
 		}
 		_, after, _ := strings.Cut(got[0], `cnonce="`)
 		cnonce, _, _ := strings.Cut(after, `"`)
-		response := c.answered.response("INVITE", uri, "alice", "secret", cnonce)
+		response := c.answered.response("INVITE", uri, "alice", "secret", "00000001", cnonce)
 		if want := strings.NewReplacer("{response}", response, "{cnonce}", cnonce).Replace(c.want); got[0] != want {
 			t.Errorf("%s: Authorization:\n got %s\nwant %s", c.name, got[0], want)
 		}

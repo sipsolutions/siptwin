@@ -19,6 +19,7 @@ func (e *Env) openUA(L *lua.LState) {
 		"send":        e.uaSend,
 		"render":      e.uaRender,
 		"reply":       e.uaReply,
+		"challenge":   e.uaChallenge,
 		"cancel":      e.uaCancel,
 		"ack":         e.uaAck,
 		"expect":      e.uaExpect,

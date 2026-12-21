@@ -351,6 +351,20 @@ func paramValue(params, name string) (string, bool) {
 	return "", false
 }
 
+// URIHost returns the host of a sip: or sips: URI, without its port:
+// "10.0.0.2" for sip:bob@10.0.0.2:5060;transport=udp.
+func URIHost(uri string) string {
+	_, rest, _ := strings.Cut(uri, ":")
+	if _, hostport, ok := strings.Cut(rest, "@"); ok {
+		rest = hostport
+	}
+	end := strings.IndexAny(rest, ":;?")
+	if end < 0 {
+		return rest
+	}
+	return rest[:end]
+}
+
 // URIUser returns the user part of a sip:, sips: or tel: URI.
 func URIUser(uri string) string {
 	_, rest, ok := strings.Cut(uri, ":")

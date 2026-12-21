@@ -11,6 +11,8 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 	"github.com/yuin/gopher-lua/pm"
+
+	"siptwin/internal/sip"
 )
 
 // check_header(m, name [, text]): the header is present and, with text,
@@ -90,6 +92,21 @@ func (e *Env) checkNoBody(L *lua.LState) int {
 		e.checkFailed(L, fmt.Sprintf("%s: unexpected body (%s, %d bytes)", m.Summary(), kind, len(m.Body)))
 	case line != "" && slices.Contains(bodyLines(m.Body), line):
 		e.checkFailed(L, fmt.Sprintf("%s: unexpected body line %q", m.Summary(), line))
+	}
+	return 0
+}
+
+// check_auth(m, challenge, user, password): m has the digest credentials
+// of user with password that answer challenge, the 401 or 407 sent for
+// it.
+func (e *Env) checkAuth(L *lua.LState) int {
+	m := checkMessage(L, 1).msg
+	challenge := checkMessage(L, 2).msg
+	if code := challenge.StatusCode(); code != 401 && code != 407 {
+		L.ArgError(2, "check_auth: want the 401 or 407, got "+challenge.Summary())
+	}
+	if err := sip.Verify(m, challenge, L.CheckString(3), L.CheckString(4)); err != nil {
+		e.checkFailed(L, m.Summary()+": "+err.Error())
 	}
 	return 0
 }

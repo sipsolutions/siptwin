@@ -410,6 +410,10 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"unknown ua option", `ua { name = "carol", auto_anwer = true }`, `ua: unknown option "auto_anwer"`},
 		{"unknown expect option", `bob:expect { 200, "BYE", methdo = "INVITE", optional = true, timeout = 0 }`, `expect: unknown option "methdo"`},
 		{"unknown reply option", `alice:reply(req, 200, {header = "X-Test: 1"})`, `reply: unknown option "header"`},
+		{"challenge ACK", `alice:challenge(alice:render("ACK sip:bob@x SIP/2.0\n"))`, "challenge: ACK and CANCEL are never challenged"},
+		{"challenge code", `alice:challenge(req, {code = 403})`, "challenge: 403 Forbidden"},
+		{"challenge algorithm", `alice:challenge(req, {algorithm = "SHA-256-sess"})`, `challenge: algorithm "SHA-256-SESS" is not MD5, SHA-256 or SHA-512-256`},
+		{"challenge realm", `alice:challenge(req, {realm = 'a"b'})`, `challenge: realm "a\"b" has a quote, a backslash or a line break`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res, log := runLua(t, prelude+c.script)
@@ -450,6 +454,46 @@ check(alice.rtp:stats().src == nil, "stats before any packet")
 				t.Errorf("error %q, want %q", res.Err, c.want)
 			}
 		})
+	}
+}
+
+// TestChallenge checks a:challenge and check_auth: bob asks alice to
+// authenticate her INVITE, with a 407 by default, and checks the
+// credentials she answers with against the password bob expects.
+func TestChallenge(t *testing.T) {
+	const script = setup + `
+local invite = [[
+INVITE sip:bob@{{remote_ip}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: {{call_id}}
+CSeq: {{cseq}} INVITE
+Contact: <sip:alice@{{local_ip}}:{{local_port}}>
+]]
+local inv = alice:send(invite, { cseq = 1 })
+local challenge = bob:challenge(bob:expect("INVITE"), { algorithm = "SHA-256" })
+check(challenge.status == 407, "challenge sent " .. challenge.status)
+check_header(challenge, "Proxy-Authenticate", 'realm="127.0.0.1", ')
+local got = alice:expect { 407, method = "INVITE" }
+alice:ack(inv, got)
+bob:expect("ACK")
+local again = alice:render(invite, { cseq = 2 })
+again:authorize(got, "alice", "secret")
+again = alice:send(again)
+local second = bob:expect("INVITE")
+check_auth(second, challenge, "alice", %q)
+bob:reply(second, 486)
+alice:ack(again, alice:expect { 486, method = "INVITE" })
+bob:expect("ACK")
+`
+	res, log := runLua(t, fmt.Sprintf(script, "secret"))
+	wantStatus(t, res, log, Pass)
+
+	res, log = runLua(t, fmt.Sprintf(script, "other"))
+	wantStatus(t, res, log, Fail)
+	if len(res.Failures) != 1 || !strings.HasSuffix(res.Failures[0].Msg, "Proxy-Authorization: the response does not match the password of alice") {
+		t.Errorf("failures %v, want a wrong password\n%s", res.Failures, log)
 	}
 }
 

@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
+	"strconv"
 	"strings"
 )
 
@@ -20,13 +22,8 @@ import (
 // section 2.4): the algorithm MD5 (or none), SHA-256 or SHA-512-256, and
 // the qop auth (or none).
 func Authorize(req, challenge *Message, user, password string) error {
-	var from, to string
-	switch challenge.StatusCode() {
-	case 401:
-		from, to = "WWW-Authenticate", "Authorization"
-	case 407:
-		from, to = "Proxy-Authenticate", "Proxy-Authorization"
-	default:
+	from, to, ok := authHeaders(challenge)
+	if !ok {
 		return fmt.Errorf("authorize: %s is not a 401 or 407 challenge", challenge.Summary())
 	}
 	values := challenge.Values(from)
@@ -35,12 +32,170 @@ func Authorize(req, challenge *Message, user, password string) error {
 	}
 	for _, v := range values {
 		if c, ok := parseChallenge(v); ok {
-			req.Set(to, c.credentials(req.Method(), req.RequestURI(), user, password, NewID()))
+			req.Set(to, c.credentials(req.Method(), req.RequestURI(), user, password))
 			return nil
 		}
 	}
 	return fmt.Errorf("authorize: no Digest challenge with algorithm MD5, SHA-256 or SHA-512-256, and qop auth or none in %s: %s",
 		from, strings.Join(values, " | "))
+}
+
+// authHeaders returns the header that carries the challenges of a 401 or
+// 407, and the header of the credentials that answer them.
+func authHeaders(challenge *Message) (from, to string, ok bool) {
+	switch challenge.StatusCode() {
+	case 401:
+		return "WWW-Authenticate", "Authorization", true
+	case 407:
+		return "Proxy-Authenticate", "Proxy-Authorization", true
+	}
+	return "", "", false
+}
+
+// Challenge adds a Digest challenge to resp, a 401 or 407 that siptwin
+// sends: realm, a new nonce, algorithm (MD5, SHA-256 or SHA-512-256) and
+// qop auth, which RFC 8760 section 2.6 requires. The realm is written as
+// a quoted string without escapes, so it cannot hold a quote, a
+// backslash or a line break.
+func Challenge(resp *Message, realm, algorithm string) error {
+	from, _, ok := authHeaders(resp)
+	if !ok {
+		return fmt.Errorf("challenge: %s is not a 401 or 407", resp.Summary())
+	}
+	if strings.ContainsAny(realm, "\"\\\r\n") {
+		return fmt.Errorf("challenge: realm %q has a quote, a backslash or a line break", realm)
+	}
+	algorithm = strings.ToUpper(algorithm)
+	if _, ok := digestHashes[algorithm]; !ok {
+		return fmt.Errorf("challenge: algorithm %q is not MD5, SHA-256 or SHA-512-256", algorithm)
+	}
+	resp.Add(from, fmt.Sprintf(`Digest realm="%s", nonce="%s", algorithm=%s, qop="auth"`, realm, NewID(), algorithm))
+	return nil
+}
+
+// Verify succeeds if any of req's Digest credentials answer the 401 or
+// 407 challenge with the given user and password. A request can carry
+// credentials for several realms (RFC 3261 section 22.3).
+//
+// Use the URI from the credentials because forwarding can change the
+// Request-URI (RFC 8760 section 2.6). Keep full credentials out of errors
+// since failures appear in the log even without --verbose.
+func Verify(req, challenge *Message, user, password string) error {
+	from, to, ok := authHeaders(challenge)
+	if !ok {
+		return fmt.Errorf("%s is not a 401 or 407 challenge", challenge.Summary())
+	}
+	values := req.Values(to)
+	if len(values) == 0 {
+		return fmt.Errorf("no %s header", to)
+	}
+	challenges := challenge.Values(from)
+	var mismatch error
+	var nonces []string
+	for _, v := range values {
+		scheme, creds := DigestParams(v)
+		if !strings.EqualFold(scheme, "Digest") {
+			continue
+		}
+		var err error
+		if nonce, present := creds["nonce"]; !present {
+			err = errors.New("no nonce parameter")
+		} else if offered, ok := answered(challenges, creds); ok {
+			err = verify(req.Method(), creds, offered, user, password)
+		} else {
+			nonces = append(nonces, strconv.Quote(nonce))
+			continue
+		}
+		if err == nil {
+			return nil
+		}
+		// Prefer a failure for the requested user over an unrelated one.
+		if mismatch == nil || creds["username"] == user {
+			mismatch = err
+		}
+	}
+	if mismatch != nil {
+		return fmt.Errorf("%s: %w", to, mismatch)
+	}
+	if len(nonces) == 0 {
+		return fmt.Errorf("%s has no Digest credentials", to)
+	}
+	return fmt.Errorf("%s: no challenge has the nonce %s", to, strings.Join(nonces, ", "))
+}
+
+// answered returns the challenge that creds answer: the one with their
+// nonce, realm and algorithm, since a 401 or 407 may offer one nonce
+// with several algorithms (RFC 8760 section 2.3). Failing that, it
+// returns the first with their nonce, for verify to say what differs.
+func answered(challenges []string, creds map[string]string) (offered string, ok bool) {
+	for _, v := range challenges {
+		_, params := DigestParams(v)
+		if nonce, present := params["nonce"]; !present || nonce != creds["nonce"] {
+			continue
+		}
+		if params["realm"] == creds["realm"] && digestAlgorithm(params) == digestAlgorithm(creds) {
+			return v, true
+		}
+		if !ok {
+			offered, ok = v, true
+		}
+	}
+	return offered, ok
+}
+
+// verify checks the credentials creds of a request against the challenge
+// offered, that has their nonce.
+func verify(method string, creds map[string]string, offered, user, password string) error {
+	c, ok := parseChallenge(offered)
+	if !ok {
+		return fmt.Errorf("the challenge %q is not one siptwin can verify", offered)
+	}
+	required := []string{"username", "realm", "uri", "response"}
+	if c.hasOpaque {
+		required = append(required, "opaque")
+	}
+	for _, name := range required {
+		if _, ok := creds[name]; !ok {
+			return fmt.Errorf("no %s parameter", name)
+		}
+	}
+	switch algorithm := digestAlgorithm(creds); {
+	case creds["username"] != user:
+		return fmt.Errorf("username %q, want %q", creds["username"], user)
+	case creds["realm"] != c.realm:
+		return fmt.Errorf("realm %q, want %q", creds["realm"], c.realm)
+	case algorithm != c.algorithm:
+		return fmt.Errorf("algorithm %s, want %s", algorithm, c.algorithm)
+	case c.hasOpaque && creds["opaque"] != c.opaque:
+		return fmt.Errorf("opaque %q, want %q", creds["opaque"], c.opaque)
+	case c.qop && !strings.EqualFold(creds["qop"], "auth"):
+		return fmt.Errorf("qop %q, want auth", creds["qop"])
+	case c.qop && !isNonceCount(creds["nc"]):
+		return fmt.Errorf("nc %q, want 8 lower-case hex digits (RFC 3261 section 25.1)", creds["nc"])
+	case c.qop && creds["cnonce"] == "":
+		return errors.New("qop auth without a cnonce")
+	case !c.qop && creds["qop"] != "":
+		return fmt.Errorf("qop %q, but the challenge offers none", creds["qop"])
+	case !strings.EqualFold(creds["response"], c.response(method, creds["uri"], user, password, creds["nc"], creds["cnonce"])):
+		return fmt.Errorf("the response does not match the password of %s", user)
+	}
+	return nil
+}
+
+// isNonceCount reports whether nc is a nonce count: 8 lower-case hex
+// digits.
+func isNonceCount(nc string) bool {
+	return len(nc) == 8 && strings.Trim(nc, "0123456789abcdef") == ""
+}
+
+// digestAlgorithm returns the algorithm of a challenge or of credentials,
+// in upper case: MD5 when they have no algorithm parameter.
+func digestAlgorithm(params map[string]string) string {
+	algorithm, present := params["algorithm"]
+	if !present {
+		return "MD5"
+	}
+	return strings.ToUpper(algorithm)
 }
 
 // digestHashes are the digest algorithms siptwin answers, by upper-case
@@ -74,10 +229,7 @@ func parseChallenge(v string) (c digestChallenge, ok bool) {
 	if !strings.EqualFold(scheme, "Digest") {
 		return c, false
 	}
-	c.algorithm = "MD5"
-	if algorithm, present := params["algorithm"]; present {
-		c.algorithm = strings.ToUpper(algorithm)
-	}
+	c.algorithm = digestAlgorithm(params)
 	if _, ok := digestHashes[c.algorithm]; !ok {
 		return c, false
 	}
@@ -141,19 +293,20 @@ func digestValue(s string) (string, bool) {
 	return "", false
 }
 
-// nc is the nonce count: each challenge is answered once.
-const nc = "00000001"
+// firstNC is the nonce count siptwin sends: it answers each challenge once.
+const firstNC = "00000001"
 
 // credentials writes the value of an Authorization or Proxy-Authorization
-// header.
-func (c digestChallenge) credentials(method, uri, user, password, cnonce string) string {
+// header, with a new cnonce.
+func (c digestChallenge) credentials(method, uri, user, password string) string {
+	cnonce := NewID()
 	v := fmt.Sprintf(`Digest username="%s", realm="%s", nonce="%s", uri="%s", response="%s", algorithm=%s`,
-		user, c.realm, c.nonce, uri, c.response(method, uri, user, password, cnonce), c.algorithm)
+		user, c.realm, c.nonce, uri, c.response(method, uri, user, password, firstNC, cnonce), c.algorithm)
 	if c.hasOpaque {
 		v += fmt.Sprintf(`, opaque="%s"`, c.opaque)
 	}
 	if c.qop {
-		v += fmt.Sprintf(`, qop=auth, nc=%s, cnonce="%s"`, nc, cnonce)
+		v += fmt.Sprintf(`, qop=auth, nc=%s, cnonce="%s"`, firstNC, cnonce)
 	}
 	return v
 }
@@ -161,7 +314,7 @@ func (c digestChallenge) credentials(method, uri, user, password, cnonce string)
 // response computes the digest response: H(HA1:nonce:HA2), or with qop
 // H(HA1:nonce:nc:cnonce:auth:HA2), where H is the challenge's algorithm,
 // HA1 = H(user:realm:password) and HA2 = H(method:uri).
-func (c digestChallenge) response(method, uri, user, password, cnonce string) string {
+func (c digestChallenge) response(method, uri, user, password, nc, cnonce string) string {
 	ha1 := c.h(user + ":" + c.realm + ":" + password)
 	ha2 := c.h(method + ":" + uri)
 	if !c.qop {

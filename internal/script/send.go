@@ -104,7 +104,46 @@ func (e *Env) uaReply(L *lua.LState) int {
 	reason := stringOption(L, opts, "reason")
 	resp := sip.NewReply(req.msg, code, reason, a.sip.Tag(), a.sip.LocalAddr())
 	applyOptions(L, r, resp, opts)
+	return a.sendReply(L, req, resp)
+}
 
+// a:challenge(req [, {code, realm, algorithm}]) -> the sent 401 or 407
+//
+// The default code is 401 for a REGISTER, as a registrar answers, and 407
+// for any other request, as a proxy does (RFC 3261 section 22.1).
+func (e *Env) uaChallenge(L *lua.LState) int {
+	a := checkUA(L, 1)
+	req := checkMessage(L, 2)
+	switch method := req.msg.Method(); {
+	case !req.msg.IsRequest():
+		L.ArgError(2, "challenge: want a request, got "+req.msg.Summary())
+	case method == "ACK" || method == "CANCEL":
+		L.ArgError(2, "challenge: ACK and CANCEL are never challenged (RFC 3261 section 22.1), got "+req.msg.Summary())
+	}
+	opts := L.OptTable(3, L.NewTable())
+	checkOptions(L, opts, "challenge", "code", "realm", "algorithm")
+	code := 407
+	if req.msg.Method() == "REGISTER" {
+		code = 401
+	}
+	realm, ok := lookupStringOption(L, opts, "realm")
+	if !ok {
+		realm = sip.URIHost(req.msg.RequestURI())
+	}
+	algorithm := stringOption(L, opts, "algorithm")
+	if algorithm == "" {
+		algorithm = "MD5"
+	}
+	resp := sip.NewResponse(req.msg, intOption(L, opts, "code", code), "", a.sip.Tag())
+	if err := sip.Challenge(resp, realm, algorithm); err != nil {
+		L.RaiseError("%v", err)
+	}
+	resp.UpdateContentLength()
+	return a.sendReply(L, req, resp)
+}
+
+// sendReply sends resp, the answer to req, where req came from.
+func (a *uaObj) sendReply(L *lua.LState, req *messageObj, resp *sip.Message) int {
 	dst := req.src
 	if !dst.IsValid() { // a request built by the script itself
 		dst = a.destination(L, resp, "")

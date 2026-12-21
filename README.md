@@ -249,6 +249,16 @@ bob:register { user = "1001", password = vars.password }
 
 When the SUT answers 401 or 407, `register` sends the REGISTER again with digest credentials: MD5, SHA-256 or SHA-512-256 (RFC 8760), from the first challenge that offers one of them. For other requests, the script answers the challenge with `m:authorize(challenge, user, password)`, as [examples/register.lua](examples/register.lua) does.
 
+To play the registrar or the carrier of a SUT that authenticates, challenge its request and check the credentials of the next one:
+
+```lua
+local first = registrar:expect("REGISTER")
+local challenge = registrar:challenge(first)   -- a 401 with a Digest challenge
+local reg = registrar:expect("REGISTER")
+check_auth(reg, challenge, "1001", vars.password)
+registrar:reply(reg, 200)
+```
+
 
 ### Keep settings in a file
 
@@ -332,6 +342,7 @@ All times are in milliseconds. Omit an option or set it to `nil` to use its defa
 | `a:send(tpl [, vars [, {raw, to}]])` | Sends a template or a message, and returns the message. With `raw = true`, line endings and Content-Length are sent as written. |
 | `a:render(tpl [, vars [, {raw}]])` | Builds a message without sending it: edit it, then `a:send(m)`. |
 | `a:reply(req, code [, opts])` | Answers a request. Options: `reason`, `headers`, `remove`, `sdp`, `body`, `content_type`. |
+| `a:challenge(req [, {code, realm, algorithm}])` | Answers a request with a digest challenge, and returns it: a 401 for a REGISTER, a 407 for other requests, unless `code` says otherwise. `realm` defaults to the host of the Request-URI, `algorithm` to `"MD5"` (or `"SHA-256"`, `"SHA-512-256"`). The challenge offers qop auth. ACK and CANCEL are never challenged. |
 | `a:cancel(invite [, opts])`, `a:ack(invite, resp [, opts])` | Sends the CANCEL or the ACK of an INVITE. Options: `headers`, `remove`, `sdp`, `body`, `content_type`, `to`. |
 | `a:register{ user, password, domain, expires, timeout, to, headers, remove, sdp, body, content_type }` | Registers, answering a 401 or 407, and returns the 200. `domain` defaults to the SUT's IP, `expires` to 3600; `expires = 0` unregisters. |
 
@@ -392,6 +403,7 @@ Use `sdp` for an SDP object or template, or `body` for a string with an optional
 | `check_no_header(m, name)` | The header is absent. |
 | `check_body(m [, line])` | The message has a body (with this exact line). |
 | `check_no_body(m [, line])` | The message has no body (or not this line). |
+| `check_auth(m, challenge, user, password)` | The message has the digest credentials of `user` with `password` that answer `challenge`, the 401 or 407 sent for it. |
 
 Scripts can also use Lua's standard libraries, such as `io` to read data files and `os` to run commands.
 

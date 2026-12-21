@@ -1,7 +1,8 @@
 // Package rtp is siptwin's "level 1" media: one UDP socket that sends a
 // 20 ms G.711 packet every 20 ms (silence, a 1 kHz tone, or an echo of
 // the audio it receives), sends DTMF as RFC 4733 telephone-events (dtmf.go),
-// and counts the packets it receives.
+// counts the packets it receives per payload type, and decodes the DTMF
+// digits among them.
 //
 // Two goroutines run for the session's lifetime: a reader, and a ticker
 // that sends silence, tone or DTMF while the session sends them. A mutex guards
@@ -14,6 +15,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"sync"
@@ -67,6 +69,8 @@ type Session struct {
 	sent      uint64
 	lastSrc   netip.AddrPort
 	streams   map[uint32]*stream // receive statistics per SSRC
+	types     map[uint8]uint64   // packets received per payload type
+	events    []receivedEvent    // received DTMF in timestamp order per SSRC
 	dtmf      []dtmfStep         // what the next ticks send while digits are queued
 	dtmfDone  chan struct{}      // closed when the last step of dtmf is sent
 	eventTS   uint32             // the timestamp of the telephone-event being sent
@@ -95,6 +99,7 @@ func New(opts Options) (*Session, error) {
 		seq:       binary.BigEndian.Uint16(r[4:]),
 		timestamp: binary.BigEndian.Uint32(r[6:]),
 		streams:   make(map[uint32]*stream),
+		types:     make(map[uint8]uint64),
 	}
 	s.wg.Go(s.read)
 	s.wg.Go(s.tick)
@@ -165,12 +170,17 @@ type Stats struct {
 	Received uint64
 	Lost     uint64         // packets missing, per SSRC as in RFC 3550 A.3
 	Source   netip.AddrPort // where the last packet came from
+	// PayloadTypes counts the packets received per payload type.
+	PayloadTypes map[uint8]uint64
+	// Digits are the DTMF digits received as telephone-events of the
+	// payload type Start was given.
+	Digits string
 }
 
 func (s *Session) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Stats{Sent: s.sent, Source: s.lastSrc}
+	st := Stats{Sent: s.sent, Source: s.lastSrc, PayloadTypes: maps.Clone(s.types), Digits: s.digitsLocked()}
 	for _, in := range s.streams {
 		st.Received += in.received
 		st.Lost += in.lost()
@@ -242,41 +252,54 @@ func (s *Session) read() {
 			return // the socket was closed
 		}
 		src = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
-		packet := buf[:n]
+		datagram := buf[:n]
 		if s.tap != nil {
-			s.tap(time.Now(), src, s.local, bytes.Clone(packet))
+			s.tap(time.Now(), src, s.local, bytes.Clone(datagram))
 		}
-		seq, ssrc, body, ok := parsePacket(packet)
+		p, ok := parsePacket(datagram)
 		if !ok {
 			continue
 		}
 		s.mu.Lock()
 		s.lastSrc = src
-		in := s.streams[ssrc]
+		in := s.streams[p.ssrc]
 		if in == nil {
 			in = &stream{}
-			s.streams[ssrc] = in
+			s.streams[p.ssrc] = in
 		}
-		in.update(seq)
+		in.update(p.seq)
+		s.types[p.pt]++
+		if s.eventPT != 0 && p.pt == s.eventPT {
+			s.receiveEventLocked(p)
+		}
 		// Echo only our own audio: not telephone-events, comfort noise or
 		// another codec, which would go out labelled as our codec.
-		if s.sending && s.mode == Echo && packet[1]&0x7F == s.pt {
-			s.sendAudioLocked(body)
+		if s.sending && s.mode == Echo && p.pt == s.pt {
+			s.sendAudioLocked(p.payload)
 		}
 		s.mu.Unlock()
 	}
 }
 
-// parsePacket returns the sequence number, SSRC and payload of an RTP
-// packet. ok is false when the datagram is not RTP version 2.
-func parsePacket(b []byte) (seq uint16, ssrc uint32, body []byte, ok bool) {
+// packet is a received RTP packet.
+type packet struct {
+	pt        uint8
+	seq       uint16
+	timestamp uint32
+	ssrc      uint32
+	payload   []byte
+}
+
+// parsePacket reads an RTP packet. ok is false when the datagram is not
+// RTP version 2.
+func parsePacket(b []byte) (p packet, ok bool) {
 	if len(b) < 12 || b[0]>>6 != 2 {
-		return 0, 0, nil, false
+		return p, false
 	}
 	start := 12 + 4*int(b[0]&0x0F) // CSRC list
 	if b[0]&0x10 != 0 {            // header extension
 		if len(b) < start+4 {
-			return 0, 0, nil, false
+			return p, false
 		}
 		start += 4 + 4*int(binary.BigEndian.Uint16(b[start+2:]))
 	}
@@ -285,9 +308,15 @@ func parsePacket(b []byte) (seq uint16, ssrc uint32, body []byte, ok bool) {
 		end -= int(b[len(b)-1])
 	}
 	if start > end {
-		return 0, 0, nil, false
+		return p, false
 	}
-	return binary.BigEndian.Uint16(b[2:]), binary.BigEndian.Uint32(b[8:]), b[start:end], true
+	return packet{
+		pt:        b[1] & 0x7F,
+		seq:       binary.BigEndian.Uint16(b[2:]),
+		timestamp: binary.BigEndian.Uint32(b[4:]),
+		ssrc:      binary.BigEndian.Uint32(b[8:]),
+		payload:   b[start:end],
+	}, true
 }
 
 // stream holds the receive statistics of one SSRC (RFC 3550 A.1 and A.3,

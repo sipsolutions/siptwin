@@ -440,6 +440,8 @@ check(alice.rtp:stats().src == nil, "stats before any packet")
 		{"media", `local x = target.media[1].prot`, `media section has no field "prot"`},
 		{"rtp", `local x = alice.rtp.src`, `rtp has no field "src"`},
 		{"stats", `local x = alice.rtp:stats().recieved`, `rtp:stats() has no field "recieved"`},
+		{"payload type name", `local x = alice.rtp:stats().payload_types.pcma`, `payload_types is indexed by a payload type from 0 to 127, got "pcma"`},
+		{"payload type range", `local x = alice.rtp:stats().payload_types[128]`, `payload_types is indexed by a payload type from 0 to 127, got "128"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res, log := runLua(t, prelude+c.script)
@@ -775,20 +777,28 @@ bob:register { user = "1001", password = "" }
 }
 
 // TestDTMF checks a.rtp:dtmf: it returns once the last digit is sent, and
-// refuses an SDP without telephone-event.
+// refuses an SDP without telephone-event. The receiver decodes the digits,
+// and counts the packets per payload type: each 40 ms digit is 2 event
+// packets, and its end packet twice more.
 func TestDTMF(t *testing.T) {
 	const offer = setup + `
-local function offer(formats, rtpmap)
+local function offer(port, formats, rtpmap)
   return sdp.parse("v=0\no=- 1 1 IN IP4 127.0.0.1\ns=-\nc=IN IP4 127.0.0.1\nt=0 0\n" ..
-                   "m=audio " .. bob.rtp_port .. " RTP/AVP " .. formats .. "\n" .. rtpmap)
+                   "m=audio " .. port .. " RTP/AVP " .. formats .. "\n" .. rtpmap)
 end
+local event = "a=rtpmap:101 telephone-event/8000\n"
 `
 	res, log := runLua(t, offer+`
-alice.rtp:start { to = offer("0 101", "a=rtpmap:101 telephone-event/8000\n") }
+bob.rtp:start { to = offer(alice.rtp_port, "0 101", event) }
+alice.rtp:start { to = offer(bob.rtp_port, "0 101", event) }
 alice.rtp:dtmf("12", { duration = 40, pause = 200 })
 alice.rtp:stop()
 sleep(50)
-check(bob.rtp:stats().received >= 8, "bob got " .. bob.rtp:stats().received .. " packets")
+local st = bob.rtp:stats()
+check(st.digits == "12", "bob got digits " .. st.digits)
+check(st.payload_types[101] == 8, "bob got " .. st.payload_types[101] .. " events")
+check(st.payload_types[0] > 0 and st.payload_types[8] == 0, "bob got the wrong audio")
+check(st.received == st.payload_types[0] + st.payload_types[101], "bob got other packets")
 `)
 	wantStatus(t, res, log, Pass)
 	if res.Duration < 280*time.Millisecond {
@@ -796,7 +806,7 @@ check(bob.rtp:stats().received >= 8, "bob got " .. bob.rtp:stats().received .. "
 	}
 
 	res, log = runLua(t, offer+`
-alice.rtp:start { to = offer("0", "") }
+alice.rtp:start { to = offer(bob.rtp_port, "0", "") }
 alice.rtp:dtmf("1")
 `)
 	wantStatus(t, res, log, Error)

@@ -2,6 +2,7 @@ package script
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"slices"
@@ -32,6 +33,8 @@ func (e *Env) openRTP(L *lua.LState) {
 
 	statsMT := L.NewTypeMetatable("rtp.stats")
 	statsMT.RawSetString("__index", L.NewFunction(statsIndex))
+	typesMT := L.NewTypeMetatable("rtp.payload_types")
+	typesMT.RawSetString("__index", L.NewFunction(payloadTypesIndex))
 }
 
 // statsIndex runs for the fields a stats table lacks: src is nil until a
@@ -41,6 +44,17 @@ func statsIndex(L *lua.LState) int {
 		L.RaiseError("rtp:stats() has no field %q", key)
 	}
 	return 0
+}
+
+// payloadTypesIndex runs for the payload types that never arrived: they
+// count 0, so that a test compares counts without testing for nil.
+func payloadTypesIndex(L *lua.LState) int {
+	key := L.Get(2)
+	if n, ok := key.(lua.LNumber); !ok || float64(n) != math.Trunc(float64(n)) || n < 0 || n > 127 {
+		L.RaiseError("payload_types is indexed by a payload type from 0 to 127, got %q", key.String())
+	}
+	L.Push(lua.LNumber(0))
+	return 1
 }
 
 func checkRTP(L *lua.LState, n int) *rtp.Session {
@@ -129,7 +143,7 @@ func rtpStop(L *lua.LState) int {
 	return 0
 }
 
-// a.rtp:stats() -> {sent, received, lost, src}
+// a.rtp:stats() -> {sent, received, lost, src, payload_types, digits}
 func rtpStats(L *lua.LState) int {
 	st := checkRTP(L, 1).Stats()
 	t := L.NewTable()
@@ -139,6 +153,13 @@ func rtpStats(L *lua.LState) int {
 	if st.Source.IsValid() {
 		t.RawSetString("src", lua.LString(st.Source.String()))
 	}
+	types := L.NewTable()
+	for pt, n := range st.PayloadTypes {
+		types.RawSet(lua.LNumber(pt), lua.LNumber(n))
+	}
+	L.SetMetatable(types, L.GetTypeMetatable("rtp.payload_types"))
+	t.RawSetString("payload_types", types)
+	t.RawSetString("digits", lua.LString(st.Digits))
 	L.SetMetatable(t, L.GetTypeMetatable("rtp.stats"))
 	L.Push(t)
 	return 1

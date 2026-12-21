@@ -4,15 +4,15 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 	"unicode"
 )
 
-// eventCodes are the RFC 4733 event codes of the DTMF digits (section 3.2).
-var eventCodes = map[rune]byte{
-	'0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9,
-	'*': 10, '#': 11, 'A': 12, 'B': 13, 'C': 14, 'D': 15,
-}
+// dtmfDigits are the DTMF digits in the order of their RFC 4733 event
+// codes (section 3.2): the code of a digit is its index.
+const dtmfDigits = "0123456789*#ABCD"
 
 // maxDigit is the longest digit: the duration of a telephone-event counts
 // samples on 16 bits, at most 65535 samples (8.19 s).
@@ -51,14 +51,14 @@ func (s *Session) DTMF(digits string, duration, pause time.Duration) (<-chan str
 	pauseAudio := make([]dtmfStep, max(ticks(pause)-endRepeats, 0))
 	var steps []dtmfStep
 	for i, d := range digits {
-		code, ok := eventCodes[unicode.ToUpper(d)]
-		if !ok {
+		code := strings.IndexRune(dtmfDigits, unicode.ToUpper(d))
+		if code < 0 {
 			return nil, fmt.Errorf("%q is not a DTMF digit (0-9, *, #, A-D)", d)
 		}
 		if i > 0 {
 			steps = append(steps, pauseAudio...)
 		}
-		steps = append(steps, digitSteps(code, ticks(duration))...)
+		steps = append(steps, digitSteps(byte(code), ticks(duration))...) // #nosec G115 -- an index in dtmfDigits, below 16
 	}
 	s.dtmf = steps
 	s.dtmfDone = make(chan struct{})
@@ -112,6 +112,56 @@ func eventPayload(code byte, end bool, duration uint16) []byte {
 	}
 	binary.BigEndian.PutUint16(b[2:], duration)
 	return b
+}
+
+// A telephone-event's reports share its start timestamp (RFC 4733 section 2.2.1).
+type receivedEvent struct {
+	ssrc, timestamp uint32
+	digit           byte
+}
+
+// receiveEventLocked records each digit once, in timestamp order per SSRC.
+// Ignore incomplete payloads, non-DTMF events and zero-duration reports.
+//
+// Two rare cases are not decoded as sent: a digit longer than 8.19 s
+// comes in segments with their own timestamps (section 2.5.1.3) and
+// counts once per segment, and a packet that packs several events
+// (section 2.5.1.5) counts only its first.
+func (s *Session) receiveEventLocked(p packet) {
+	if len(p.payload) == 0 || len(p.payload)%4 != 0 {
+		return
+	}
+	code, duration := p.payload[0], binary.BigEndian.Uint16(p.payload[2:])
+	if int(code) >= len(dtmfDigits) || duration == 0 {
+		return
+	}
+
+	// Most packets update the last event or start the next one. Only
+	// compare timestamps from the same source, allowing for wraparound.
+	at := len(s.events)
+	for i := len(s.events) - 1; i >= 0; i-- {
+		prev := s.events[i]
+		if prev.ssrc != p.ssrc {
+			continue
+		}
+		if prev.timestamp == p.timestamp {
+			return
+		}
+		if p.timestamp-prev.timestamp < 1<<31 {
+			break
+		}
+		at = i
+	}
+	s.events = slices.Insert(s.events, at, receivedEvent{p.ssrc, p.timestamp, dtmfDigits[code]})
+}
+
+func (s *Session) digitsLocked() string {
+	var digits strings.Builder
+	digits.Grow(len(s.events))
+	for _, event := range s.events {
+		digits.WriteByte(event.digit)
+	}
+	return digits.String()
 }
 
 // ticks returns how many 20 ms ticks d lasts, rounded up.

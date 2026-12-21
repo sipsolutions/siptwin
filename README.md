@@ -374,8 +374,11 @@ Use `sdp` for an SDP object or template, or `body` for a string with an optional
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
 | `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | Edits one media section. Setting a direction with `set_attr` replaces any existing `sendrecv`, `sendonly`, `recvonly` or `inactive` in that section. |
 | `a.rtp:start{ to = sdp, codec, send }` | Selects the same audio stream as `sdp.answer`. Defaults to PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default), `"tone"` or `"echo"`. |
-| `a.rtp:stop()`, `a.rtp:stats()` | Stops sending; returns `{sent, received, lost, src}`. |
+| `a.rtp:stop()` | Stops sending. Receiving and counting continue. |
+| `a.rtp:stats()` | Returns `{sent, received, lost, src, payload_types, digits}`. `payload_types[8]` counts received PCMA packets. A payload type that never arrived counts as 0. |
 | `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"` or `"tone"`, to an SDP with telephone-event. |
+
+`digits` lists received DTMF digits such as `"12#"` in RTP timestamp order within each source. A late packet can insert a digit before one already reported. Only complete reports matching the telephone-event payload type in the SDP passed to `start` contribute digits. Packets received before `start` or with a different payload type still count in `payload_types`.
 
 
 ### Helpers

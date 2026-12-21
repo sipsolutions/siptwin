@@ -90,6 +90,36 @@ func TestDTMF(t *testing.T) {
 	}
 }
 
+func TestReceiveDTMF(t *testing.T) {
+	event := func(ssrc, timestamp uint32, code byte) packet {
+		return packet{ssrc: ssrc, timestamp: timestamp, payload: eventPayload(code, true, 320)}
+	}
+	for _, c := range []struct {
+		name    string
+		packets []packet
+		want    string
+	}{
+		{"empty", []packet{{}}, ""},
+		{"partial report", []packet{{payload: append(eventPayload(5, true, 320), 3)}}, ""},
+		{"zero duration", []packet{{payload: eventPayload(5, true, 0)}}, ""},
+		{"reordered", []packet{event(1, 960, 2), event(1, 0, 1)}, "12"},
+		{"late middle digit", []packet{event(1, 0, 1), event(1, 1920, 3), event(1, 960, 2)}, "123"},
+		{"late duplicate", []packet{event(1, 0, 1), event(1, 960, 2), event(1, 0, 1)}, "12"},
+		{"timestamp wrap", []packet{event(1, 480, 2), event(1, 1<<32-480, 1)}, "12"},
+		{"independent sources", []packet{event(1, 960, 1), event(2, 0, 2), event(2, 960, 3)}, "123"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var s Session
+			for _, p := range c.packets {
+				s.receiveEventLocked(p)
+			}
+			if got := s.Stats().Digits; got != c.want {
+				t.Errorf("got digits %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // describe describes an RTP packet as TestDTMF lists them: "audio" or the
 // event code and duration, the E and marker bits, and the timestamp in
 // ticks from start.

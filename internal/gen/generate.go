@@ -265,7 +265,11 @@ func authorizeCode(s *step, start string) (code string, ok bool) {
 		return "", false
 	}
 	_, creds := sip.DigestParams(m.Get(header))
-	challenge := findChallenge(s, status, challengeHeader, creds["realm"])
+	realm, ok := creds["realm"]
+	if !ok {
+		return "", false
+	}
+	challenge := findChallenge(s, status, challengeHeader, realm)
 	if challenge == nil {
 		return "", false
 	}
@@ -284,7 +288,8 @@ func findChallenge(s *step, status int, header, realm string) *step {
 			continue
 		}
 		for _, v := range r.msg.SIP.Values(header) {
-			if _, params := sip.DigestParams(v); params["realm"] == realm {
+			_, params := sip.DigestParams(v)
+			if got, ok := params["realm"]; ok && got == realm {
 				return r
 			}
 		}

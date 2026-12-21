@@ -247,7 +247,7 @@ local bob = ua { name = "bob", bind = ":5070", remote = vars.sut }
 bob:register { user = "1001", password = vars.password }
 ```
 
-When the SUT answers 401 or 407, `register` sends the REGISTER again with digest credentials. For other requests, the script answers the challenge with `m:authorize(challenge, user, password)`, as [examples/register.lua](examples/register.lua) does.
+When the SUT answers 401 or 407, `register` sends the REGISTER again with digest credentials: MD5, SHA-256 or SHA-512-256 (RFC 8760), from the first challenge that offers one of them. For other requests, the script answers the challenge with `m:authorize(challenge, user, password)`, as [examples/register.lua](examples/register.lua) does.
 
 
 ### Keep settings in a file
@@ -362,7 +362,7 @@ Use `sdp` for an SDP object or template, or `body` for a string with an optional
 | `m:param(name, p)`, `m:uri_param(name, p)` | A parameter of the header, or of the URI in it. |
 | `m:contact_uri()`, `m:branch()`, `m:route_set()` | The Contact URI, the top Via branch, the Route lines for the next requests of the dialog. |
 | `m:set(name, v)`, `m:add(name, v)`, `m:remove(name)`, `m.body = text` | Edits headers and the body. |
-| `m:authorize(challenge, user, password)` | Adds the digest credentials that answer a 401 or 407. |
+| `m:authorize(challenge, user, password)` | Adds the digest credentials that answer a 401 or 407, for the first challenge with MD5, SHA-256 or SHA-512-256. |
 
 
 ### SDP and RTP

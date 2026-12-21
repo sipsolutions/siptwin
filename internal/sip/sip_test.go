@@ -161,6 +161,12 @@ func TestCallRequests(t *testing.T) {
 	}
 }
 
+const (
+	rfc7616Realm  = "http-auth@example.org"
+	rfc7616Nonce  = "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v"
+	rfc7616Cnonce = "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ"
+)
+
 func TestDigestResponse(t *testing.T) {
 	for _, c := range []struct {
 		name      string
@@ -169,14 +175,47 @@ func TestDigestResponse(t *testing.T) {
 		cnonce    string
 		want      string
 	}{
-		{"RFC 2617 section 3.5", digestChallenge{realm: "testrealm@host.com", nonce: "dcd98b7102dd2f0e8b11d0f600bfb0c093", qop: true},
+		{"RFC 2617 section 3.5", digestChallenge{realm: "testrealm@host.com", nonce: "dcd98b7102dd2f0e8b11d0f600bfb0c093", qop: true, algorithm: "MD5"},
 			"Circle Of Life", "0a4f113b", "6629fae49393a05397450978507c4ef1"},
-		{"RFC 7616 section 3.9.1, MD5", digestChallenge{realm: "http-auth@example.org", nonce: "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v", qop: true},
-			"Circle of Life", "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ", "8ca523f5e9506fed4657c9700eebdbec"},
+		{"RFC 7616 section 3.9.1, MD5", digestChallenge{realm: rfc7616Realm, nonce: rfc7616Nonce, qop: true, algorithm: "MD5"},
+			"Circle of Life", rfc7616Cnonce, "8ca523f5e9506fed4657c9700eebdbec"},
+		{"RFC 7616 section 3.9.1, SHA-256", digestChallenge{realm: rfc7616Realm, nonce: rfc7616Nonce, qop: true, algorithm: "SHA-256"},
+			"Circle of Life", rfc7616Cnonce, "753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1"},
+		{"RFC 7616 section 3.9.1 inputs, SHA-512-256 from Python's hashlib", digestChallenge{realm: rfc7616Realm, nonce: rfc7616Nonce, qop: true, algorithm: "SHA-512-256"},
+			"Circle of Life", rfc7616Cnonce, "430d05014cecc49cab6fbe03176d41a1da86cbfe24a16580e22aaad928d960d0"},
 	} {
 		if got := c.challenge.response("GET", "/dir/index.html", "Mufasa", c.password, c.cnonce); got != c.want {
 			t.Errorf("%s: response %s, want %s", c.name, got, c.want)
 		}
+	}
+}
+
+func TestParseChallenge(t *testing.T) {
+	for _, params := range []string{
+		`realm="r"`,
+		`nonce="n"`,
+		`realm, nonce="n"`,
+		`realm="r", nonce`,
+		`realm="r", nonce= `,
+		`realm="r", nonce="n`,
+		`realm="r", nonce="n\"`,
+		`realm="r", nonce="n"extra`,
+		`realm="r", nonce="n", algorithm=`,
+		`realm="r", nonce="n", algorithm=""`,
+		`realm="r", nonce="n", qop="auth-int"`,
+	} {
+		if _, ok := parseChallenge("Digest " + params); ok {
+			t.Errorf("accepted Digest %s", params)
+		}
+	}
+
+	c, ok := parseChallenge(`Digest realm="", nonce="", opaque=""`)
+	if !ok || c.realm != "" || c.nonce != "" || !c.hasOpaque || c.opaque != "" {
+		t.Errorf("quoted empty values: got %+v, ok=%t", c, ok)
+	}
+	c, ok = parseChallenge(`Digest realm="r", nonce="n", opaque="a\",b"`)
+	if !ok || c.opaque != `a\",b` {
+		t.Errorf("quoted opaque: got %q, ok=%t", c.opaque, ok)
 	}
 }
 
@@ -202,30 +241,53 @@ func TestAuthorize(t *testing.T) {
 	got := req.Get("Proxy-Authorization")
 	_, after, _ := strings.Cut(got, `cnonce="`)
 	cnonce, _, _ := strings.Cut(after, `"`)
-	parsed := digestChallenge{realm: "biloxi.example.com", nonce: "n1", qop: true}
+	parsed := digestChallenge{realm: "biloxi.example.com", nonce: "n1", qop: true, algorithm: "MD5"}
 	want := fmt.Sprintf(`Digest username="alice", realm="biloxi.example.com", nonce="n1", uri="sip:bob@biloxi.example.com", response="%s", algorithm=MD5, opaque="o1", qop=auth, nc=00000001, cnonce="%s"`,
 		parsed.response("INVITE", "sip:bob@biloxi.example.com", "alice", "secret", cnonce), cnonce)
 	if got != want || len(cnonce) != 16 {
 		t.Errorf("Proxy-Authorization:\n got %s\nwant %s", got, want)
 	}
 
-	// A 401 without qop or algorithm: Authorization, which replaces the
-	// earlier one; the first supported challenge wins, after SHA-256 (RFC
-	// 8760) and AKA ones.
-	c401 := challenge("401 Unauthorized", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", algorithm=SHA-256\n"+
-		"WWW-Authenticate: Digest realm=\"r\", nonce=\"n2\", algorithm=AKAv1-MD5\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n3\"\n")
-	req.Set("Authorization", "old")
-	if err := Authorize(req, c401, "alice", "secret"); err != nil {
-		t.Fatal(err)
-	}
-	plain := digestChallenge{realm: "r", nonce: "n3"}
-	want = fmt.Sprintf(`Digest username="alice", realm="r", nonce="n3", uri="sip:bob@biloxi.example.com", response="%s", algorithm=MD5`,
-		plain.response("INVITE", "sip:bob@biloxi.example.com", "alice", "secret", ""))
-	if got := req.Values("Authorization"); len(got) != 1 || got[0] != want {
-		t.Errorf("Authorization:\n got %q\nwant %s", got, want)
+	// 401s: Authorization, which replaces the earlier one. The topmost
+	// supported challenge wins (RFC 8760 section 2.4); no algorithm is MD5,
+	// and a SHA challenge without qop is answered with qop auth (section 2.6).
+	// The expected response comes from response(), which TestDigestResponse
+	// checks against the RFC examples.
+	const uri = "sip:bob@biloxi.example.com"
+	for _, c := range []struct {
+		name, headers string
+		answered      digestChallenge
+		want          string
+	}{
+		{"after AKA, SHA-256 without qop", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", algorithm=AKAv1-MD5\n" +
+			"WWW-Authenticate: Digest realm=\"r\", nonce=\"n2\", algorithm=SHA-256\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n3\"\n",
+			digestChallenge{realm: "r", nonce: "n2", algorithm: "SHA-256", qop: true},
+			`Digest username="alice", realm="r", nonce="n2", uri="` + uri + `", response="{response}", algorithm=SHA-256, qop=auth, nc=00000001, cnonce="{cnonce}"`},
+		{"no algorithm, no qop", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n3\"\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n2\", algorithm=SHA-256\n",
+			digestChallenge{realm: "r", nonce: "n3", algorithm: "MD5"},
+			`Digest username="alice", realm="r", nonce="n3", uri="` + uri + `", response="{response}", algorithm=MD5`},
+		{"after malformed challenge", "WWW-Authenticate: Digest realm=\"r\", nonce, algorithm=SHA-256\n" +
+			"WWW-Authenticate: Digest\trealm=\"r\", nonce=\"n4\", algorithm=sha-512-256, qop=\"auth-int, AUTH\"\n",
+			digestChallenge{realm: "r", nonce: "n4", algorithm: "SHA-512-256", qop: true},
+			`Digest username="alice", realm="r", nonce="n4", uri="` + uri + `", response="{response}", algorithm=SHA-512-256, qop=auth, nc=00000001, cnonce="{cnonce}"`},
+	} {
+		req.Set("Authorization", "old")
+		if err := Authorize(req, challenge("401 Unauthorized", c.headers), "alice", "secret"); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		got := req.Values("Authorization")
+		if len(got) != 1 {
+			t.Fatalf("%s: Authorization %q, want one value", c.name, got)
+		}
+		_, after, _ := strings.Cut(got[0], `cnonce="`)
+		cnonce, _, _ := strings.Cut(after, `"`)
+		response := c.answered.response("INVITE", uri, "alice", "secret", cnonce)
+		if want := strings.NewReplacer("{response}", response, "{cnonce}", cnonce).Replace(c.want); got[0] != want {
+			t.Errorf("%s: Authorization:\n got %s\nwant %s", c.name, got[0], want)
+		}
 	}
 
-	unsupported := challenge("401 Unauthorized", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256\n")
+	unsupported := challenge("401 Unauthorized", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256-sess\n")
 	if err := Authorize(invite(), unsupported, "alice", "secret"); err == nil {
 		t.Error("authorize accepted a challenge without supported digest credentials")
 	}

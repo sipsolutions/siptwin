@@ -88,6 +88,33 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+func TestGenerateDigestRealm(t *testing.T) {
+	for _, c := range []struct {
+		challenge, credentials string
+		wantAuthorize          bool
+	}{
+		{`realm=""`, `realm=""`, true},
+		{`realm`, `realm=""`, false},
+		{`realm=""`, `realm=`, false},
+	} {
+		ladder := slices.Clone(authenticatedCall)
+		for i := range ladder {
+			realm := c.credentials
+			if strings.Contains(ladder[i].text, "Proxy-Authenticate:") {
+				realm = c.challenge
+			}
+			ladder[i].text = strings.ReplaceAll(ladder[i].text, `realm="sut.example"`, realm)
+		}
+		got, err := Generate(ladderDatagrams(ladder), Options{SUT: []string{sut}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(got, ":authorize(") != c.wantAuthorize {
+			t.Errorf("challenge %q, credentials %q: want authorize=%t", c.challenge, c.credentials, c.wantAuthorize)
+		}
+	}
+}
+
 func TestExtract(t *testing.T) {
 	msgs := Extract(ladderDatagrams(basicCall))
 	var frames []int

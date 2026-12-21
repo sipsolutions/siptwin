@@ -30,6 +30,7 @@ func checkRTP(L *lua.LState, n int) *rtp.Session {
 func (e *Env) rtpStart(L *lua.LState) int {
 	session := checkRTP(L, 1)
 	opts := L.CheckTable(2)
+	checkOptions(L, opts, "rtp:start", "to", "codec", "send")
 	to, ok := opts.RawGetString("to").(*lua.LUserData)
 	if !ok {
 		L.ArgError(2, "rtp:start needs to = <sdp>")
@@ -82,6 +83,7 @@ func (e *Env) rtpDTMF(L *lua.LState) int {
 	session := checkRTP(L, 1)
 	digits := L.CheckString(2)
 	opts := L.OptTable(3, L.NewTable())
+	checkOptions(L, opts, "rtp:dtmf", "duration", "pause")
 	duration := milliseconds(numberOption(L, opts, "duration", 100))
 	pause := milliseconds(numberOption(L, opts, "pause", 100))
 	done, err := session.DTMF(digits, duration, pause)

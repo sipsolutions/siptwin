@@ -88,6 +88,7 @@ func checkUA(L *lua.LState, n int) *uaObj {
 // ua{ name, bind?, remote?, rtp_port?, auto_options?, auto_answer?, auto_retransmit? }
 func (e *Env) newUA(L *lua.LState) int {
 	opts := L.CheckTable(1)
+	checkOptions(L, opts, "ua", "name", "bind", "remote", "rtp_port", "auto_options", "auto_answer", "auto_retransmit")
 	name := stringOption(L, opts, "name")
 	if name == "" {
 		L.ArgError(1, "ua{} needs a name")

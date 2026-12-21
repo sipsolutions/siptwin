@@ -54,6 +54,7 @@ func parseSpec(L *lua.LState, n int) ua.Spec {
 		t = L.NewTable()
 		t.Append(L.Get(n))
 	}
+	checkOptions(L, t, "expect", "method", "timeout", "optional", "skip")
 	spec.Method = stringOption(L, t, "method")
 	spec.Timeout = milliseconds(numberOption(L, t, "timeout", 5000))
 	spec.Optional = boolOption(L, t, "optional", false)

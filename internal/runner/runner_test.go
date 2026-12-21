@@ -379,7 +379,7 @@ func TestUABooleanOptionsRejectStrings(t *testing.T) {
 	}
 }
 
-func TestInvalidOptionTypes(t *testing.T) {
+func TestInvalidOptions(t *testing.T) {
 	const prelude = setup + `
 local tpl = "MESSAGE sip:bob@x SIP/2.0\n"
 local req = alice:render(tpl)
@@ -406,6 +406,9 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"ip", `sdp.answer(target, {ip = false, port = 4000})`, "ip must be a string"},
 		{"codec", `alice.rtp:start { to = target, codec = false }`, "codec must be a string or number"},
 		{"send", `alice.rtp:start { to = target, send = false }`, "send must be a string"},
+		{"unknown ua option", `ua { name = "carol", auto_anwer = true }`, `ua: unknown option "auto_anwer"`},
+		{"unknown expect option", `bob:expect { 200, "BYE", methdo = "INVITE", optional = true, timeout = 0 }`, `expect: unknown option "methdo"`},
+		{"unknown reply option", `alice:reply(req, 200, {header = "X-Test: 1"})`, `reply: unknown option "header"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res, log := runLua(t, prelude+c.script)

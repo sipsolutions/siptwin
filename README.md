@@ -313,7 +313,7 @@ The top of the file lists the addresses that `-v` can change: `a` and `b` for th
 
 ## API reference
 
-All times are in milliseconds. Omit an option or set it to `nil` to use its default. Passing the wrong type raises a script error.
+All times are in milliseconds. Omit an option or set it to `nil` to use its default. An unknown option or a value of the wrong type raises a script error.
 
 
 ### User agents
@@ -333,7 +333,7 @@ All times are in milliseconds. Omit an option or set it to `nil` to use its defa
 | `a:render(tpl [, vars [, {raw}]])` | Builds a message without sending it: edit it, then `a:send(m)`. |
 | `a:reply(req, code [, opts])` | Answers a request. Options: `reason`, `headers`, `remove`, `sdp`, `body`, `content_type`. |
 | `a:cancel(invite [, opts])`, `a:ack(invite, resp [, opts])` | Sends the CANCEL or the ACK of an INVITE. Options: `headers`, `remove`, `sdp`, `body`, `content_type`, `to`. |
-| `a:register{ user, password, domain, expires, timeout, headers, to }` | Registers, answering a 401 or 407, and returns the 200. `domain` defaults to the SUT's IP, `expires` to 3600; `expires = 0` unregisters. |
+| `a:register{ user, password, domain, expires, timeout, to, headers, remove, sdp, body, content_type }` | Registers, answering a 401 or 407, and returns the 200. `domain` defaults to the SUT's IP, `expires` to 3600; `expires = 0` unregisters. |
 
 `headers` is a table `{Name = value}`, or text with one header per line (a template, kept in order). Each header replaces any header of the same name. `remove` takes a list of header names, such as `{"Record-Route"}`.
 

@@ -12,39 +12,26 @@ import (
 	"siptwin/internal/ua"
 )
 
-// sendOptions are the opts of send and render.
-type sendOptions struct {
-	raw bool
-	to  string
-}
-
-func optSendOptions(L *lua.LState, n int) sendOptions {
-	t := L.OptTable(n, nil)
-	if t == nil {
-		return sendOptions{}
-	}
-	return sendOptions{
-		raw: boolOption(L, t, "raw", false),
-		to:  stringOption(L, t, "to"),
-	}
-}
-
 // a:send(template_or_message [, vars [, opts]]) -> the sent message
 func (e *Env) uaSend(L *lua.LState) int {
 	a := checkUA(L, 1)
-	opts := optSendOptions(L, 4)
+	opts := L.OptTable(4, L.NewTable())
+	checkOptions(L, opts, "send", "raw", "to")
+	raw := boolOption(L, opts, "raw", false)
+	to := stringOption(L, opts, "to")
+
 	var datagram []byte
 	var m *sip.Message
 	if _, isMessage := L.Get(2).(*lua.LUserData); isMessage {
 		m = checkMessage(L, 2).msg.Clone()
-		if !opts.raw {
+		if !raw {
 			m.UpdateContentLength()
 		}
 		datagram = m.Bytes()
 	} else {
 		r := e.newRenderer(L, a, L.OptTable(3, nil))
 		tpl := L.CheckString(2)
-		if opts.raw {
+		if raw {
 			datagram = []byte(r.expand(tpl))
 			m, _ = sip.ParseText(datagram) // only for logs; nil when not valid SIP
 		} else {
@@ -53,7 +40,7 @@ func (e *Env) uaSend(L *lua.LState) int {
 		}
 	}
 
-	dst := a.destination(L, m, opts.to)
+	dst := a.destination(L, m, to)
 	return a.send(L, datagram, m, dst)
 }
 
@@ -89,10 +76,12 @@ func (a *uaObj) destination(L *lua.LState, m *sip.Message, to string) netip.Addr
 // a:render(template [, vars [, opts]]) -> a message, not sent
 func (e *Env) uaRender(L *lua.LState) int {
 	a := checkUA(L, 1)
+	opts := L.OptTable(4, L.NewTable())
+	checkOptions(L, opts, "render", "raw")
 	r := e.newRenderer(L, a, L.OptTable(3, nil))
 	tpl := L.CheckString(2)
 	var m *sip.Message
-	if optSendOptions(L, 4).raw {
+	if boolOption(L, opts, "raw", false) {
 		var err error
 		if m, err = sip.ParseText([]byte(r.expand(tpl))); err != nil {
 			L.RaiseError("render: %v", err)
@@ -109,6 +98,7 @@ func (e *Env) uaReply(L *lua.LState) int {
 	req := checkMessage(L, 2)
 	code := L.CheckInt(3)
 	opts := L.OptTable(4, L.NewTable())
+	checkOptions(L, opts, "reply", "reason", "headers", "remove", "sdp", "body", "content_type")
 	r := e.newRenderer(L, a, nil)
 
 	reason := stringOption(L, opts, "reason")
@@ -125,13 +115,17 @@ func (e *Env) uaReply(L *lua.LState) int {
 // a:cancel(invite [, opts]) -> the sent CANCEL
 func (e *Env) uaCancel(L *lua.LState) int {
 	a := checkUA(L, 1)
+	opts := L.OptTable(3, L.NewTable())
+	checkOptions(L, opts, "cancel", "to", "headers", "remove", "sdp", "body", "content_type")
 	invite := checkInvite(L, 2, "cancel")
-	return e.sendBuilt(L, a, sip.NewCancel(invite), L.OptTable(3, L.NewTable()))
+	return e.sendBuilt(L, a, sip.NewCancel(invite), opts)
 }
 
 // a:ack(invite, response [, opts]) -> the sent ACK
 func (e *Env) uaAck(L *lua.LState) int {
 	a := checkUA(L, 1)
+	opts := L.OptTable(4, L.NewTable())
+	checkOptions(L, opts, "ack", "to", "headers", "remove", "sdp", "body", "content_type")
 	invite := checkInvite(L, 2, "ack")
 	resp := checkMessage(L, 3).msg
 	n, method := resp.CSeq()
@@ -142,7 +136,7 @@ func (e *Env) uaAck(L *lua.LState) int {
 	if n != inviteN || resp.CallID() != invite.CallID() {
 		L.ArgError(3, fmt.Sprintf("ack: %s (CSeq %d) does not answer this INVITE (CSeq %d)", resp.Summary(), n, inviteN))
 	}
-	return e.sendBuilt(L, a, sip.NewAck(invite, resp, sip.NewBranch()), L.OptTable(4, L.NewTable()))
+	return e.sendBuilt(L, a, sip.NewAck(invite, resp, sip.NewBranch()), opts)
 }
 
 // checkInvite returns argument n, which must be an INVITE.
@@ -162,9 +156,9 @@ func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTabl
 	return a.send(L, m.Bytes(), m, dst)
 }
 
-// applyOptions applies the options of reply, cancel and ack to a message
-// siptwin built: headers, remove, then the body (sdp, or body with
-// content_type). It sets Content-Length.
+// applyOptions applies the options of reply, cancel, ack and register to
+// a message siptwin built: headers, remove, then the body (sdp, or body
+// with content_type). It sets Content-Length.
 func applyOptions(L *lua.LState, r *renderer, m *sip.Message, opts *lua.LTable) {
 	applyHeaders(L, r, m, opts.RawGetString("headers"))
 	if remove := tableOption(L, opts, "remove"); remove != nil {

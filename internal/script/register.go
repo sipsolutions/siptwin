@@ -19,13 +19,15 @@ type registration struct {
 }
 
 // a:register{ user, password?, domain?, expires?, timeout?, to?, headers?,
-// remove? } -> the 200 OK
+// remove?, sdp?, body?, content_type? } -> the 200 OK
 //
 // It sends a REGISTER and waits for the 200. When the registrar answers
 // with a 401 or 407, it sends the REGISTER again with digest credentials.
 func (e *Env) uaRegister(L *lua.LState) int {
 	a := checkUA(L, 1)
 	opts := L.CheckTable(2)
+	checkOptions(L, opts, "register", "user", "password", "domain", "expires", "timeout", "to",
+		"headers", "remove", "sdp", "body", "content_type")
 	user := stringOrNumberOption(L, opts, "user")
 	if user == "" {
 		L.ArgError(2, "register{} needs a user")

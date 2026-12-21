@@ -141,6 +141,16 @@ func milliseconds(ms lua.LNumber) time.Duration {
 	return time.Duration(float64(ms) * float64(time.Millisecond))
 }
 
+// checkOptions catches misspelled options before they silently select a default.
+// It leaves list entries, such as the statuses of expect, to the caller.
+func checkOptions(L *lua.LState, opts *lua.LTable, call string, names ...string) {
+	opts.ForEach(func(key, _ lua.LValue) {
+		if k, ok := key.(lua.LString); ok && !slices.Contains(names, string(k)) {
+			L.RaiseError("%s: unknown option %q", call, string(k))
+		}
+	})
+}
+
 // numberOption accepts Lua numbers and numeric strings from vars.
 // Only an omitted option gets the default.
 func numberOption(L *lua.LState, opts *lua.LTable, name string, fallback lua.LNumber) lua.LNumber {

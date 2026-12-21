@@ -50,7 +50,7 @@ func openSDP(L *lua.LState) {
 			return 1
 		}
 		if key != "media" {
-			return 0
+			L.RaiseError("sdp has no field %q", key)
 		}
 		// s.media[i] are views into s: editing them edits s.
 		list := L.NewTable()
@@ -86,7 +86,7 @@ func openSDP(L *lua.LState) {
 		default:
 			fn, ok := mediaMethods[key]
 			if !ok {
-				return 0
+				L.RaiseError("media section has no field %q", key)
 			}
 			L.Push(L.NewFunction(fn))
 		}

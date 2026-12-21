@@ -127,6 +127,8 @@ func messageField(L *lua.LState, obj *messageObj, key string) lua.LValue {
 		}
 	case "retransmission":
 		return lua.LBool(obj.retransmitted)
+	default:
+		L.RaiseError("message has no field %q", key)
 	}
 	return lua.LNil
 }

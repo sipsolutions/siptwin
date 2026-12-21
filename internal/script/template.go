@@ -72,7 +72,8 @@ func (r *renderer) builtin(key string) lua.LValue {
 			r.L.RaiseError("UA %s has no remote (pass -v sut=host:port)", a.Name())
 		}
 	}
-	return uaField(r.L, r.ua, key)
+	v, _ := uaField(r.L, r.ua, key)
+	return v
 }
 
 // expand replaces every {{ expression }} with its value. The first "}}"

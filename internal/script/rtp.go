@@ -13,9 +13,34 @@ import (
 )
 
 func (e *Env) openRTP(L *lua.LState) {
-	rtpMethods := map[string]lua.LGFunction{"start": e.rtpStart, "stop": rtpStop, "stats": rtpStats, "dtmf": e.rtpDTMF}
+	methods := L.SetFuncs(L.NewTable(), map[string]lua.LGFunction{
+		"start": e.rtpStart,
+		"stop":  rtpStop,
+		"stats": rtpStats,
+		"dtmf":  e.rtpDTMF,
+	})
 	rtpMT := L.NewTypeMetatable("rtp")
-	rtpMT.RawSetString("__index", L.SetFuncs(L.NewTable(), rtpMethods))
+	rtpMT.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
+		key := L.CheckString(2)
+		fn := methods.RawGetString(key)
+		if fn == lua.LNil {
+			L.RaiseError("rtp has no field %q", key)
+		}
+		L.Push(fn)
+		return 1
+	}))
+
+	statsMT := L.NewTypeMetatable("rtp.stats")
+	statsMT.RawSetString("__index", L.NewFunction(statsIndex))
+}
+
+// statsIndex runs for the fields a stats table lacks: src is nil until a
+// packet arrives, and any other name is a mistake.
+func statsIndex(L *lua.LState) int {
+	if key := L.CheckString(2); key != "src" {
+		L.RaiseError("rtp:stats() has no field %q", key)
+	}
+	return 0
 }
 
 func checkRTP(L *lua.LState, n int) *rtp.Session {
@@ -114,6 +139,7 @@ func rtpStats(L *lua.LState) int {
 	if st.Source.IsValid() {
 		t.RawSetString("src", lua.LString(st.Source.String()))
 	}
+	L.SetMetatable(t, L.GetTypeMetatable("rtp.stats"))
 	L.Push(t)
 	return 1
 }

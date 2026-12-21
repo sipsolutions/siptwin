@@ -421,6 +421,36 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 	}
 }
 
+func TestUnknownFields(t *testing.T) {
+	const prelude = setup + `
+local req = alice:render("MESSAGE sip:bob@x SIP/2.0\n")
+local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio 4000 RTP/AVP 0 8\n")
+`
+	res, log := runLua(t, prelude+`
+check(req.status == nil and req.src == nil and req.time == nil and req.sdp == nil, "request fields")
+check(bob.remote_ip == nil and bob.remote_port == nil, "UA without a remote")
+check(alice.rtp:stats().src == nil, "stats before any packet")
+`)
+	wantStatus(t, res, log, Pass)
+
+	for _, c := range []struct{ name, script, want string }{
+		{"message", `local x = req.reasn`, `message has no field "reasn"`},
+		{"ua", `local x = alice.locl_ip`, `ua has no field "locl_ip"`},
+		{"sdp", `local x = target.medias`, `sdp has no field "medias"`},
+		{"media", `local x = target.media[1].prot`, `media section has no field "prot"`},
+		{"rtp", `local x = alice.rtp.src`, `rtp has no field "src"`},
+		{"stats", `local x = alice.rtp:stats().recieved`, `rtp:stats() has no field "recieved"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, log := runLua(t, prelude+c.script)
+			wantStatus(t, res, log, Error)
+			if !strings.Contains(res.Err, c.want) {
+				t.Errorf("error %q, want %q", res.Err, c.want)
+			}
+		})
+	}
+}
+
 func TestAutoAnswer(t *testing.T) {
 	res, log := runLua(t, `
 local bob   = ua { name = "bob",   bind = "127.0.0.1:0", auto_answer = true }

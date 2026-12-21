@@ -34,7 +34,11 @@ func (e *Env) openUA(L *lua.LState) {
 			L.Push(L.NewFunction(fn))
 			return 1
 		}
-		L.Push(uaField(L, a, key))
+		v, ok := uaField(L, a, key)
+		if !ok {
+			L.RaiseError("ua has no field %q", key)
+		}
+		L.Push(v)
 		return 1
 	}))
 	mt.RawSetString("__tostring", L.NewFunction(func(L *lua.LState) int {
@@ -43,38 +47,40 @@ func (e *Env) openUA(L *lua.LState) {
 	}))
 }
 
-// uaField returns the read-only fields of a UA.
-func uaField(L *lua.LState, a *uaObj, key string) lua.LValue {
+// uaField returns the read-only fields of a UA. ok is false when the UA
+// has no field of that name; a field it has can still be nil, as
+// remote_ip is without a remote.
+func uaField(L *lua.LState, a *uaObj, key string) (v lua.LValue, ok bool) {
 	local := a.sip.LocalAddr()
 	switch key {
 	case "name":
-		return lua.LString(a.sip.Name())
+		return lua.LString(a.sip.Name()), true
 	case "local_ip":
-		return lua.LString(local.Addr().String())
+		return lua.LString(local.Addr().String()), true
 	case "local_port":
-		return lua.LNumber(local.Port())
+		return lua.LNumber(local.Port()), true
 	case "remote_ip", "remote_port":
 		remote := a.sip.Remote()
 		if !remote.IsValid() {
-			return lua.LNil
+			return lua.LNil, true
 		}
 		if key == "remote_ip" {
-			return lua.LString(remote.Addr().String())
+			return lua.LString(remote.Addr().String()), true
 		}
-		return lua.LNumber(remote.Port())
+		return lua.LNumber(remote.Port()), true
 	case "rtp_port":
-		return lua.LNumber(a.rtp.Port())
+		return lua.LNumber(a.rtp.Port()), true
 	case "call_id":
-		return lua.LString(a.sip.CallID())
+		return lua.LString(a.sip.CallID()), true
 	case "tag":
-		return lua.LString(a.sip.Tag())
+		return lua.LString(a.sip.Tag()), true
 	case "rtp":
 		ud := L.NewUserData()
 		ud.Value = a.rtp
 		L.SetMetatable(ud, L.GetTypeMetatable("rtp"))
-		return ud
+		return ud, true
 	}
-	return lua.LNil
+	return lua.LNil, false
 }
 
 func checkUA(L *lua.LState, n int) *uaObj {

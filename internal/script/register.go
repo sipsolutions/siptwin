@@ -26,12 +26,13 @@ type registration struct {
 func (e *Env) uaRegister(L *lua.LState) int {
 	a := checkUA(L, 1)
 	opts := L.CheckTable(2)
-	user := lua.LVAsString(opts.RawGetString("user"))
+	user := stringOrNumberOption(L, opts, "user")
 	if user == "" {
 		L.ArgError(2, "register{} needs a user")
 	}
-	dst := a.destination(L, nil, lua.LVAsString(opts.RawGetString("to")))
-	domain := lua.LVAsString(opts.RawGetString("domain"))
+	password, hasPassword := lookupStringOption(L, opts, "password")
+	dst := a.destination(L, nil, stringOption(L, opts, "to"))
+	domain := stringOption(L, opts, "domain")
 	if domain == "" {
 		domain = dst.Addr().String()
 	}
@@ -51,11 +52,10 @@ func (e *Env) uaRegister(L *lua.LState) int {
 		m := registerRequest(a, user, domain, expires)
 		applyOptions(L, e.newRenderer(L, a, nil), m, opts)
 		if challenge != nil {
-			password, ok := opts.RawGetString("password").(lua.LString)
-			if !ok {
+			if !hasPassword {
 				L.RaiseError("register: %s asks for credentials, and register{} has no password", challenge.Summary())
 			}
-			if err := sip.Authorize(m, challenge, user, string(password)); err != nil {
+			if err := sip.Authorize(m, challenge, user, password); err != nil {
 				L.RaiseError("register: %v", err)
 			}
 		}

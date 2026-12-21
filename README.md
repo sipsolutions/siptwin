@@ -262,7 +262,7 @@ $ siptwin run --vars lab1.vars first_call.lua
 
 `-v` values win over the file. Values in `vars` are strings. Numeric options accept them directly, so `expires = vars.expires` with `-v expires=0` unregisters. An invalid number raises a script error.
 
-`auto_options`, `auto_answer`, `auto_retransmit` and `optional` require booleans. To keep the default when a variable is absent, use `optional = vars.optional == "true"` or `auto_options = vars.auto_options ~= "false"`.
+`auto_options`, `auto_answer`, `auto_retransmit`, `optional` and `raw` require booleans. To keep the default when a variable is absent, use `optional = vars.optional == "true"` or `auto_options = vars.auto_options ~= "false"`.
 
 
 ## Command line
@@ -313,7 +313,7 @@ The top of the file lists the addresses that `-v` can change: `a` and `b` for th
 
 ## API reference
 
-All times are in milliseconds.
+All times are in milliseconds. Omit an option or set it to `nil` to use its default. Passing the wrong type raises a script error.
 
 
 ### User agents
@@ -335,7 +335,9 @@ All times are in milliseconds.
 | `a:cancel(invite [, opts])`, `a:ack(invite, resp [, opts])` | Sends the CANCEL or the ACK of an INVITE. Options: `headers`, `remove`, `sdp`, `body`, `content_type`, `to`. |
 | `a:register{ user, password, domain, expires, timeout, headers, to }` | Registers, answering a 401 or 407, and returns the 200. `domain` defaults to the SUT's IP, `expires` to 3600; `expires = 0` unregisters. |
 
-`headers` is a table `{Name = value}`, or text with one header per line (a template, kept in order). Each header replaces any header of the same name.
+`headers` is a table `{Name = value}`, or text with one header per line (a template, kept in order). Each header replaces any header of the same name. `remove` takes a list of header names, such as `{"Record-Route"}`.
+
+Use `sdp` for an SDP object or template, or `body` for a string with an optional `content_type`.
 
 
 ### Waiting
@@ -371,7 +373,7 @@ All times are in milliseconds.
 | `sdp.answer(offer, {ip, port})` | Accepts the first audio stream with a non-zero port and PCMA or PCMU. Prefers PCMA on that stream, includes telephone-event when offered, and declines the other streams. |
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
 | `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | Edits one media section. Setting a direction with `set_attr` replaces any existing `sendrecv`, `sendonly`, `recvonly` or `inactive` in that section. |
-| `a.rtp:start{ to = sdp, codec, send }` | Selects the same audio stream as `sdp.answer`. Defaults to PCMA, then PCMU. Set `codec` to `"8"` (PCMA) or `"0"` (PCMU) to require that codec on the selected stream. `send` is `"silence"` (the default), `"tone"` or `"echo"`. |
+| `a.rtp:start{ to = sdp, codec, send }` | Selects the same audio stream as `sdp.answer`. Defaults to PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default), `"tone"` or `"echo"`. |
 | `a.rtp:stop()`, `a.rtp:stats()` | Stops sending; returns `{sent, received, lost, src}`. |
 | `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"` or `"tone"`, to an SDP with telephone-event. |
 

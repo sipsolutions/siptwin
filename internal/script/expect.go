@@ -54,11 +54,16 @@ func parseSpec(L *lua.LState, n int) ua.Spec {
 		t = L.NewTable()
 		t.Append(L.Get(n))
 	}
-	spec.Method = lua.LVAsString(t.RawGetString("method"))
+	spec.Method = stringOption(L, t, "method")
 	spec.Timeout = milliseconds(numberOption(L, t, "timeout", 5000))
 	spec.Optional = boolOption(L, t, "optional", false)
-	if skip, ok := t.RawGetString("skip").(*lua.LTable); ok {
-		skip.ForEach(func(_, s lua.LValue) { spec.Skip = append(spec.Skip, s.String()) })
+	if skip := tableOption(L, t, "skip"); skip != nil {
+		skip.ForEach(func(_, s lua.LValue) {
+			if !lua.LVCanConvToString(s) {
+				L.RaiseError("skip entries must be methods or statuses, got %s", s.Type())
+			}
+			spec.Skip = append(spec.Skip, s.String())
+		})
 	}
 	for i := 1; i <= t.Len(); i++ {
 		switch v := t.RawGetInt(i).(type) {

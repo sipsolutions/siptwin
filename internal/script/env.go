@@ -174,6 +174,48 @@ func boolOption(L *lua.LState, opts *lua.LTable, name string, fallback bool) boo
 	return bool(b)
 }
 
+func stringOption(L *lua.LState, opts *lua.LTable, name string) string {
+	s, _ := lookupStringOption(L, opts, name)
+	return s
+}
+
+// An empty body or password is different from an omitted one.
+func lookupStringOption(L *lua.LState, opts *lua.LTable, name string) (string, bool) {
+	v := opts.RawGetString(name)
+	if v == lua.LNil {
+		return "", false
+	}
+	s, ok := v.(lua.LString)
+	if !ok {
+		L.RaiseError("%s must be a string, got %s", name, v.Type())
+	}
+	return string(s), true
+}
+
+// Codec IDs and registration usernames can also be written as numbers.
+func stringOrNumberOption(L *lua.LState, opts *lua.LTable, name string) string {
+	v := opts.RawGetString(name)
+	if v == lua.LNil {
+		return ""
+	}
+	if !lua.LVCanConvToString(v) {
+		L.RaiseError("%s must be a string or number, got %s", name, v.Type())
+	}
+	return v.String()
+}
+
+func tableOption(L *lua.LState, opts *lua.LTable, name string) *lua.LTable {
+	v := opts.RawGetString(name)
+	if v == lua.LNil {
+		return nil
+	}
+	t, ok := v.(*lua.LTable)
+	if !ok {
+		L.RaiseError("%s must be a table, got %s", name, v.Type())
+	}
+	return t
+}
+
 // sleep(ms)
 func (e *Env) sleep(L *lua.LState) int {
 	ms := L.CheckNumber(1)

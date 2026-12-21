@@ -164,7 +164,8 @@ Supported: timer
 ]]
 local inv = bob:expect("INVITE")
 bob:reply(inv, 100)
-bob:reply(inv, 180, { reason = "Ringing Loudly", headers = "X-B: 2\nX-A: 1\nX-A: 3" })
+bob:reply(inv, 180, { reason = "Ringing Loudly", headers = "X-B: 2\nX-A: 1\nX-A: 3",
+                      body = "", content_type = "text/plain" })
 bob:reply(inv, 200, { headers = { ["X-Echo"] = inv.from_user }, remove = { "Record-Route" },
                       sdp = "v=0\nc=IN IP4 {{local_ip}}\nm=audio {{rtp_port}} RTP/AVP 0" })
 
@@ -174,6 +175,7 @@ check(trying:header("Contact") == nil and trying:header("Record-Route") == nil, 
 
 local ringing = alice:expect(180)
 check(ringing.reason == "Ringing Loudly", "reason")
+check(ringing:header("Content-Type") == "text/plain", "explicit empty body")
 check(ringing.to_tag == bob.tag, "To tag")
 check(ringing:contact_uri() == "sip:" .. bob.local_ip .. ":" .. bob.local_port, "Contact is added")
 check(ringing:header("Record-Route") == "<sip:proxy;lr>", "Record-Route is copied")
@@ -372,6 +374,44 @@ func TestUABooleanOptionsRejectStrings(t *testing.T) {
 			wantStatus(t, res, log, Error)
 			if !strings.Contains(res.Err, name+` must be true or false, got "false"`) {
 				t.Errorf("unexpected error: %s", res.Err)
+			}
+		})
+	}
+}
+
+func TestInvalidOptionTypes(t *testing.T) {
+	const prelude = setup + `
+local tpl = "MESSAGE sip:bob@x SIP/2.0\n"
+local req = alice:render(tpl)
+local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP/AVP 0 8\n")
+`
+	for _, c := range []struct{ name, script, want string }{
+		{"remote", `ua { name = "carol", remote = false }`, "remote must be a string"},
+		{"method", `bob:expect { 200, method = false, timeout = 0 }`, "method must be a string"},
+		{"skip", `bob:expect { 200, skip = 180, timeout = 0 }`, "skip must be a table"},
+		{"skip entry", `bob:expect { 200, skip = {false}, timeout = 0 }`, "skip entries must be methods or statuses"},
+		{"send raw", `alice:send(tpl, nil, {raw = "false"})`, `raw must be true or false, got "false"`},
+		{"render raw", `alice:render(tpl, nil, {raw = "false"})`, `raw must be true or false, got "false"`},
+		{"to", `alice:send(req, nil, {to = false})`, "to must be a string"},
+		{"reason", `alice:reply(req, 200, {reason = false})`, "reason must be a string"},
+		{"headers", `alice:reply(req, 200, {headers = false})`, "headers must be a string or table"},
+		{"header name", `alice:reply(req, 200, {headers = {"X-Test: 1"}})`, "headers must have string keys"},
+		{"remove", `alice:reply(req, 200, {remove = "Contact"})`, "remove must be a table"},
+		{"remove entry", `alice:reply(req, 200, {remove = {false}})`, "remove entries must be header names"},
+		{"sdp", `alice:reply(req, 200, {sdp = false})`, "sdp must be a string or an SDP object"},
+		{"body", `alice:reply(req, 200, {body = false})`, "body must be a string"},
+		{"content_type", `alice:reply(req, 200, {body = "ok", content_type = false})`, "content_type must be a string"},
+		{"domain", `alice:register { user = "a", domain = false, timeout = 0 }`, "domain must be a string"},
+		{"password", `alice:register { user = "a", password = false, timeout = 0 }`, "password must be a string"},
+		{"ip", `sdp.answer(target, {ip = false, port = 4000})`, "ip must be a string"},
+		{"codec", `alice.rtp:start { to = target, codec = false }`, "codec must be a string or number"},
+		{"send", `alice.rtp:start { to = target, send = false }`, "send must be a string"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, log := runLua(t, prelude+c.script)
+			wantStatus(t, res, log, Error)
+			if !strings.Contains(res.Err, c.want) {
+				t.Errorf("error %q, want %q", res.Err, c.want)
 			}
 		})
 	}
@@ -671,14 +711,18 @@ check(unreg.cseq == 3 and unreg.call_id == first.call_id, "the unregister contin
 check_header_match(unreg, "Expires", "^0$")
 registrar:reply(unreg, 200)
 `, `local bob = ua { name = "bob", remote = vars.reg }
-local ok = bob:register { user = "1001", password = "secret" }
+local ok = bob:register { user = 1001, password = "secret" }
 check(ok:param("Contact", "expires") == "3600", "the binding is not kept")
 bob:register { user = "1001", password = "secret", expires = vars.expires }
 `, Pass, ""},
+		{"missing password", registrar + `local first = registrar:expect("REGISTER")
+` + challenge, `local bob = ua { name = "bob", remote = vars.reg }
+bob:register { user = "1001" }
+`, Error, "register{} has no password"},
 		{"refused", registrar + `local first = registrar:expect("REGISTER")
 ` + challenge + `first = registrar:expect("REGISTER")
 ` + challenge, `local bob = ua { name = "bob", remote = vars.reg }
-bob:register { user = "1001", password = "wrong" }
+bob:register { user = "1001", password = "" }
 `, Fail, "register: 401 Unauthorized (REGISTER) refused the credentials of 1001"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -727,11 +771,20 @@ alice.rtp:dtmf("1")
 	}
 }
 
+func TestRTPStartEmptyStringsUseDefaults(t *testing.T) {
+	res, log := runLua(t, setup+`
+local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP/AVP 8\n")
+alice.rtp:start { to = target, codec = "", send = "" }
+alice.rtp:stop()
+`)
+	wantStatus(t, res, log, Pass)
+}
+
 func TestRTPStartUsesExplicitCodec(t *testing.T) {
 	const script = setup + `
 local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio 4000 RTP/AVP 18\nm=audio " ..
   bob.rtp_port .. " RTP/AVP 0 8\n")
-alice.rtp:start { to = target, codec = "0" }
+alice.rtp:start { to = target, codec = 0 }
 sleep(80)
 alice.rtp:stop()
 check(bob.rtp:stats().received > 0, "bob got no RTP on the G.711 stream")

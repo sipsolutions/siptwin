@@ -23,7 +23,10 @@ func optSendOptions(L *lua.LState, n int) sendOptions {
 	if t == nil {
 		return sendOptions{}
 	}
-	return sendOptions{raw: boolOption(L, t, "raw", false), to: lua.LVAsString(t.RawGetString("to"))}
+	return sendOptions{
+		raw: boolOption(L, t, "raw", false),
+		to:  stringOption(L, t, "to"),
+	}
 }
 
 // a:send(template_or_message [, vars [, opts]]) -> the sent message
@@ -108,7 +111,8 @@ func (e *Env) uaReply(L *lua.LState) int {
 	opts := L.OptTable(4, L.NewTable())
 	r := e.newRenderer(L, a, nil)
 
-	resp := sip.NewReply(req.msg, code, lua.LVAsString(opts.RawGetString("reason")), a.sip.Tag(), a.sip.LocalAddr())
+	reason := stringOption(L, opts, "reason")
+	resp := sip.NewReply(req.msg, code, reason, a.sip.Tag(), a.sip.LocalAddr())
 	applyOptions(L, r, resp, opts)
 
 	dst := req.src
@@ -154,7 +158,7 @@ func checkInvite(L *lua.LState, n int, fn string) *sip.Message {
 // send does: to opts.to, else to the remote.
 func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTable) int {
 	applyOptions(L, e.newRenderer(L, a, nil), m, opts)
-	dst := a.destination(L, m, lua.LVAsString(opts.RawGetString("to")))
+	dst := a.destination(L, m, stringOption(L, opts, "to"))
 	return a.send(L, m.Bytes(), m, dst)
 }
 
@@ -163,18 +167,27 @@ func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTabl
 // content_type). It sets Content-Length.
 func applyOptions(L *lua.LState, r *renderer, m *sip.Message, opts *lua.LTable) {
 	applyHeaders(L, r, m, opts.RawGetString("headers"))
-	if remove, ok := opts.RawGetString("remove").(*lua.LTable); ok {
-		remove.ForEach(func(_, name lua.LValue) { m.Remove(name.String()) })
+	if remove := tableOption(L, opts, "remove"); remove != nil {
+		remove.ForEach(func(_, name lua.LValue) {
+			if name.Type() != lua.LTString {
+				L.RaiseError("remove entries must be header names, got %s", name.Type())
+			}
+			m.Remove(name.String())
+		})
 	}
 	switch body := opts.RawGetString("sdp").(type) {
+	case *lua.LNilType:
 	case lua.LString:
 		setSDP(m, withCRLF(r.expand(string(body))))
 	case *lua.LUserData:
 		setSDP(m, checkSDPValue(L, body).String())
+	default:
+		L.RaiseError("sdp must be a string or an SDP object, got %s", body.Type())
 	}
-	if body, ok := opts.RawGetString("body").(lua.LString); ok {
-		m.Body = []byte(r.expand(string(body)))
-		if ct := lua.LVAsString(opts.RawGetString("content_type")); ct != "" {
+	ct := stringOption(L, opts, "content_type")
+	if body, ok := lookupStringOption(L, opts, "body"); ok {
+		m.Body = []byte(r.expand(body))
+		if ct != "" {
 			m.Set("Content-Type", ct)
 		}
 	}
@@ -186,6 +199,8 @@ func applyOptions(L *lua.LState, r *renderer, m *sip.Message, opts *lua.LTable) 
 // in name order). Each header replaces the headers of the same name.
 func applyHeaders(L *lua.LState, r *renderer, m *sip.Message, v lua.LValue) {
 	switch headers := v.(type) {
+	case *lua.LNilType:
+		return
 	case lua.LString:
 		replaced := map[string]bool{}
 		for line := range strings.SplitSeq(r.expand(string(headers)), "\n") {
@@ -205,10 +220,17 @@ func applyHeaders(L *lua.LState, r *renderer, m *sip.Message, v lua.LValue) {
 		}
 	case *lua.LTable:
 		var names []string
-		headers.ForEach(func(k, _ lua.LValue) { names = append(names, k.String()) })
+		headers.ForEach(func(k, _ lua.LValue) {
+			if k.Type() != lua.LTString {
+				L.RaiseError("headers must have string keys, got %s", k.Type())
+			}
+			names = append(names, k.String())
+		})
 		slices.Sort(names)
 		for _, name := range names {
 			m.Set(name, L.ToStringMeta(headers.RawGetString(name)).String())
 		}
+	default:
+		L.RaiseError("headers must be a string or table, got %s", v.Type())
 	}
 }

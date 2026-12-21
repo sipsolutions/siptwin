@@ -45,7 +45,7 @@ func (e *Env) rtpStart(L *lua.LState) int {
 		L.RaiseError("rtp:start: the SDP audio address %q (from c= and m=) is not ip:port", addr)
 	}
 	var pt uint8
-	codec := lua.LVAsString(opts.RawGetString("codec"))
+	codec := stringOrNumberOption(L, opts, "codec")
 	if codec == "" {
 		codec = media.G711()
 	}
@@ -64,7 +64,7 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	if n, err := strconv.ParseUint(media.TelephoneEvent(), 10, 7); err == nil {
 		eventPT = uint8(n)
 	}
-	mode := rtp.Mode(lua.LVAsString(opts.RawGetString("send")))
+	mode := rtp.Mode(stringOption(L, opts, "send"))
 	switch mode {
 	case "":
 		mode = rtp.Silence

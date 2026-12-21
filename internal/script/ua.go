@@ -88,15 +88,15 @@ func checkUA(L *lua.LState, n int) *uaObj {
 // ua{ name, bind?, remote?, rtp_port?, auto_options?, auto_answer?, auto_retransmit? }
 func (e *Env) newUA(L *lua.LState) int {
 	opts := L.CheckTable(1)
-	name := lua.LVAsString(opts.RawGetString("name"))
+	name := stringOption(L, opts, "name")
 	if name == "" {
 		L.ArgError(1, "ua{} needs a name")
 	}
 	rtpPort := int(numberOption(L, opts, "rtp_port", 0))
 	a, err := ua.New(ua.Options{
 		Name:           name,
-		Bind:           lua.LVAsString(opts.RawGetString("bind")),
-		Remote:         lua.LVAsString(opts.RawGetString("remote")),
+		Bind:           stringOption(L, opts, "bind"),
+		Remote:         stringOption(L, opts, "remote"),
 		AutoOptions:    boolOption(L, opts, "auto_options", true),
 		AutoAnswer:     boolOption(L, opts, "auto_answer", false),
 		AutoRetransmit: boolOption(L, opts, "auto_retransmit", true),

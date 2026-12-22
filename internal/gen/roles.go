@@ -76,10 +76,12 @@ type step struct {
 	sent bool   // the UA sent it; otherwise the UA receives it
 	name string // the Lua global that holds it, when later code refers to it
 	used bool   // later code refers to it
+
+	request  *step // the request answered, or the INVITE of a CANCEL, ACK or PRACK
+	response *step // the response acknowledged by an ACK or PRACK
 }
 
-// uaNames are given in order of first appearance; v1 handles one call
-// with 1 or 2 legs.
+// uaNames are given in order of first appearance
 var uaNames = []string{"alice", "bob"}
 
 // bindVar and sutVar name the vars that set a UA's addresses (siptwin

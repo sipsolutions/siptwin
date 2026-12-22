@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,7 +15,9 @@ import (
 	"time"
 
 	"siptwin/internal/capture"
+	"siptwin/internal/rtp"
 	"siptwin/internal/runner"
+	"siptwin/internal/sdp"
 	"siptwin/internal/sip"
 )
 
@@ -32,10 +35,11 @@ func freeAddr(t *testing.T) string {
 // SUT, and the SUT's address on that leg, as in the capture.
 type leg struct{ test, sut string }
 
-// legLadder describes the messages of one leg as (direction, method or
-// status, CSeq) lines, which stay the same from one run to the next.
-func legLadder(msgs []Message, test, sut string) []string {
+// legLadder selects one leg and describes its messages as (direction,
+// method or status, CSeq) lines, which stay the same from run to run.
+func legLadder(msgs []Message, test, sut string) ([]string, []Message) {
 	var lines []string
+	var leg []Message
 	for _, m := range msgs {
 		direction := ""
 		switch {
@@ -52,16 +56,17 @@ func legLadder(msgs []Message, test, sut string) []string {
 		}
 		n, method := m.SIP.CSeq()
 		lines = append(lines, fmt.Sprintf("%s %s (CSeq %d %s)", direction, kind, n, method))
+		leg = append(leg, m)
 	}
-	return lines
+	return lines, leg
 }
 
 // playBothSides generates two scenarios from one capture: the test of the
 // SUT, and the SUT's own twin. It runs them against each other on
-// localhost, checks the ladder leg by leg and returns the replayed messages.
+// localhost, checks the ladder and returns each leg's SIP and the full capture.
 // legs are listed in order of first appearance, so leg i is played by
 // uaNames[i] on both sides.
-func playBothSides(t *testing.T, ladder []packet, legs []leg) []Message {
+func playBothSides(t *testing.T, ladder []packet, legs []leg) ([][]Message, []capture.Datagram) {
 	t.Helper()
 	original := ladderDatagrams(ladder)
 
@@ -131,28 +136,146 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) []Message {
 		t.Fatal(err)
 	}
 	captured, replayed := Extract(original), Extract(ran)
+	var calls [][]Message
 	for i, l := range legs {
-		want := legLadder(captured, l.test, l.sut)
-		got := legLadder(replayed, runAddr[l.test], runAddr[l.sut])
+		want, _ := legLadder(captured, l.test, l.sut)
+		got, call := legLadder(replayed, runAddr[l.test], runAddr[l.sut])
 		if len(want) == 0 || !slices.Equal(got, want) {
 			t.Fatalf("leg %d: the run differs from the capture:\n got %q\nwant %q", i+1, got, want)
 		}
+		calls = append(calls, call)
 	}
-	return replayed
+	return calls, ran
 }
 
-// TestReplay checks the SIP traffic of generated scenarios on loopback.
+// checkDialogRequest checks a request sent by the caller in the dialog
+// established by a provisional or successful INVITE response.
+func checkDialogRequest(t *testing.T, resp, req *sip.Message) {
+	t.Helper()
+	if resp.ToTag() == "" || req.CallID() != resp.CallID() || req.FromTag() != resp.FromTag() || req.ToTag() != resp.ToTag() {
+		t.Errorf("%s does not follow the dialog of %s", req.Method(), resp.Summary())
+	}
+	if req.RequestURI() != resp.ContactURI() || !slices.Equal(req.Values("Route"), resp.RouteSet()) {
+		t.Errorf("%s: URI %q and Route %v, want %q and %v", req.Method(), req.RequestURI(), req.Values("Route"), resp.ContactURI(), resp.RouteSet())
+	}
+}
+
+// checkACK checks the transaction and dialog of the replayed ACK.
+func checkACK(t *testing.T, invite, final, ack *sip.Message) {
+	t.Helper()
+	if invite.CallID() == "" || invite.FromTag() == "" || invite.Branch() == "" {
+		t.Fatal("INVITE needs a Call-ID, From tag and branch")
+	}
+	if invite.TxKey() != final.TxKey() || invite.FromTag() != final.FromTag() || ack.Get("To") != final.Get("To") {
+		t.Errorf("%s and ACK do not match the INVITE", final.Summary())
+	}
+	if final.StatusCode() < 300 {
+		checkDialogRequest(t, final, ack)
+		if ack.Branch() == "" || ack.Branch() == invite.Branch() {
+			t.Error("ACK of a 2xx needs a fresh branch")
+		}
+	} else if ack.Branch() != invite.Branch() || ack.RequestURI() != invite.RequestURI() ||
+		ack.CallID() != invite.CallID() || ack.FromTag() != invite.FromTag() {
+		t.Error("ACK of a failure must reuse the INVITE transaction")
+	}
+}
+
+// checkPRACK checks the dialog and reliable response acknowledged by PRACK.
+func checkPRACK(t *testing.T, resp, prack *sip.Message) {
+	t.Helper()
+	checkDialogRequest(t, resp, prack)
+	want := resp.Get("RSeq") + " " + resp.Get("CSeq")
+	if got := prack.Get("RAck"); got != want {
+		t.Errorf("RAck %q, want %q", got, want)
+	}
+}
+
+// audioAddr returns the RTP address advertised in a replayed message.
+func audioAddr(t *testing.T, m Message) netip.AddrPort {
+	t.Helper()
+	desc := sdp.Parse(string(m.SIP.Body))
+	audio, ok := desc.Audio()
+	if !ok {
+		t.Fatalf("frame %d: no G.711 audio", m.Frame)
+	}
+	addr, err := netip.ParseAddrPort(fmt.Sprintf("%s:%d", desc.Connection(audio), audio.Port()))
+	if err != nil || !addr.Addr().IsLoopback() {
+		t.Fatalf("frame %d: expected loopback audio, got %v (%v)", m.Frame, addr, err)
+	}
+	return addr
+}
+
+// checkRTP requires packets in both directions between the live SDP
+// addresses, after the answer and before the call ends.
+func checkRTP(t *testing.T, ran []capture.Datagram, offer, answer, end Message, pt byte) {
+	t.Helper()
+	a, b := audioAddr(t, offer), audioAddr(t, answer)
+	var forward, reverse int
+	for _, d := range ran {
+		if d.Frame <= answer.Frame || d.Frame >= end.Frame {
+			continue
+		}
+		switch {
+		case d.Src == a && d.Dst == b:
+			forward++
+		case d.Src == b && d.Dst == a:
+			reverse++
+		default:
+			continue
+		}
+		if len(d.Payload) < 12 || d.Payload[0]>>6 != 2 || d.Payload[1]&0x7f != pt {
+			t.Fatalf("frame %d: expected RTP payload type %d from %s to %s", d.Frame, pt, d.Src, d.Dst)
+		}
+	}
+	if forward == 0 || reverse == 0 {
+		t.Errorf("between frames %d and %d: %s -> %s got %d RTP packets, reverse got %d", answer.Frame, end.Frame, a, b, forward, reverse)
+	}
+}
+
+// TestReplay checks the SIP and RTP traffic of generated scenarios on loopback.
 func TestReplay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("replays calls at capture timing")
 	}
 	t.Run("answered call", func(t *testing.T) {
-		playBothSides(t, basicCall, []leg{{test: alice, sut: sut}})
+		calls, ran := playBothSides(t, basicCall, []leg{{test: alice, sut: sut}})
+		m := calls[0]
+		// INVITE, 100, 180, 200, ACK, BYE, 200.
+		if len(m[3].SIP.RouteSet()) == 0 {
+			t.Error("the 200 must retain the proxy's Record-Route")
+		}
+		checkACK(t, m[0].SIP, m[3].SIP, m[4].SIP)
+		checkDialogRequest(t, m[3].SIP, m[5].SIP)
+		checkRTP(t, ran, m[0], m[3], m[5], rtp.PCMU)
+	})
+	t.Run("late offer", func(t *testing.T) {
+		calls, ran := playBothSides(t, lateOffer, []leg{{test: alice, sut: sut}})
+		m := calls[0]
+		// INVITE, 200 with offer, ACK with answer, BYE, 200.
+		checkACK(t, m[0].SIP, m[1].SIP, m[2].SIP)
+		checkRTP(t, ran, m[1], m[2], m[3], rtp.PCMA)
+	})
+	t.Run("answer in PRACK", func(t *testing.T) {
+		calls, ran := playBothSides(t, prackAnswer, []leg{{test: alice, sut: sut}})
+		m := calls[0]
+		// INVITE, 183 with offer, PRACK with answer, 200, 486, ACK.
+		checkPRACK(t, m[1].SIP, m[2].SIP)
+		checkACK(t, m[0].SIP, m[4].SIP, m[5].SIP)
+		checkRTP(t, ran, m[1], m[2], m[4], rtp.PCMU)
 	})
 	t.Run("digest challenge and PRACK", func(t *testing.T) {
-		msgs := playBothSides(t, authenticatedCall, []leg{{test: alice, sut: sut}})
-		// The ladder starts with INVITE, 407, ACK, then the retry.
-		challenge, retry := msgs[1].SIP, msgs[3].SIP
+		calls, ran := playBothSides(t, authenticatedCall, []leg{{test: alice, sut: sut}})
+		m := calls[0]
+		// INVITE, 407, ACK, INVITE, 183, PRACK, 200, 200, ACK, BYE, 200.
+		challenge, retry := m[1].SIP, m[3].SIP
+		invite := m[0].SIP
+		if retry.CallID() != invite.CallID() || retry.FromTag() != invite.FromTag() || retry.Branch() == invite.Branch() {
+			t.Error("the retry must keep the Call-ID and From tag and use a new branch")
+		}
+		checkACK(t, invite, challenge, m[2].SIP)
+		checkPRACK(t, m[4].SIP, m[5].SIP)
+		checkACK(t, retry, m[7].SIP, m[8].SIP)
+		checkRTP(t, ran, m[3], m[4], m[7], rtp.PCMU)
 		values := retry.Values("Proxy-Authorization")
 		if len(values) != 2 || !slices.Contains(values, edgeCredentials) {
 			t.Error("the retry must keep the edge proxy's credentials alongside the SUT's")
@@ -162,8 +285,19 @@ func TestReplay(t *testing.T) {
 		}
 	})
 	t.Run("two legs with early media and cancellation", func(t *testing.T) {
-		playBothSides(t, platform, []leg{
+		calls, ran := playBothSides(t, platform, []leg{
 			{test: carrier, sut: b2buaA}, {test: proxy, sut: b2buaB},
 		})
+		for _, m := range calls {
+			// Each leg ends with CANCEL, 200, 487, ACK.
+			n := len(m)
+			invite, cancel := m[0].SIP, m[n-4].SIP
+			if cancel.CallID() != invite.CallID() || cancel.Branch() != invite.Branch() || cancel.RequestURI() != invite.RequestURI() ||
+				cancel.Get("From") != invite.Get("From") || cancel.Get("To") != invite.Get("To") {
+				t.Error("CANCEL must follow its INVITE on the same branch")
+			}
+			checkACK(t, invite, m[n-2].SIP, m[n-1].SIP)
+			checkRTP(t, ran, m[0], m[n-5], m[n-4], rtp.PCMA)
+		}
 	})
 }

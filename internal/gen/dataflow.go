@@ -2,7 +2,6 @@ package gen
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"siptwin/internal/sip"
@@ -16,7 +15,6 @@ type flow struct {
 	tag        string           // the UA's own From tag (UAC) or To tag (UAS)
 	branches   map[string]*step // a branch -> the UA's request that first used it
 	history    []*step          // the UA's earlier steps, oldest first
-	audio      bool             // the UA's latest SDP has a usable G.711 stream
 	rtpStarted bool             // the scenario has started the UA's RTP
 	authorizes bool             // the UA answers digest challenges with vars.password
 }
@@ -129,8 +127,8 @@ func headerValue(s *step, h sip.Header) string {
 			return v
 		}
 	case "rack":
-		if v, ok := rack(s, h.Value); ok {
-			return v
+		if r := s.response; r != nil && s.msg.SIP.Method() == "PRACK" && h.Value == s.msg.SIP.Get("RAck") {
+			return r.ref(`:header("RSeq")`) + " " + r.ref(".cseq") + " INVITE"
 		}
 	}
 	if !constantHeaders[canon] && !uaWroteFirst(s, h.Name, h.Value) {
@@ -232,22 +230,6 @@ func findHeader(s *step, value string, names ...string) string {
 		}
 	}
 	return ""
-}
-
-// rack writes RAck ("RSeq CSeq method") from the reliable response it
-// acknowledges.
-func rack(s *step, value string) (string, bool) {
-	fields := strings.Fields(value)
-	if len(fields) != 3 {
-		return "", false
-	}
-	for _, r := range s.ua.flow.received() {
-		m := r.msg.SIP
-		if n, _ := m.CSeq(); m.Get("RSeq") == fields[0] && strconv.Itoa(n) == fields[1] {
-			return r.ref(`:header("RSeq")`) + " " + r.ref(".cseq") + " " + fields[2], true
-		}
-	}
-	return "", false
 }
 
 // routeLines writes the Route headers of a request: one {{m:route_set()}}

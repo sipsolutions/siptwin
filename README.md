@@ -310,6 +310,8 @@ The generated scenario:
 - ends with `expect_none(500)` on each UA, so an extra message from the SUT fails the test;
 - answers 401 and 407 challenges when run with `-v password=...`.
 
+After SDP negotiation, each UA sends G.711 silence to the address and port in the live peer SDP. This includes early media and late offers answered in ACK or PRACK (RFC 3262). The generator leaves out captured RTP payloads.
+
 The generator keeps unmatched credentials as captured, including their original URI. When several Digest credentials share a header name and realm, it keeps all of them because `authorize` would replace them with one value. Captured credentials may need editing if the SUT issues a fresh nonce.
 
 The top of the file lists the addresses that `-v` can change: `a` and `b` for the UAs, `sa` and `sb` for the SUT address each one talks to, and `sut` for all of them. Pass the same `-v` to `gen` to make them the defaults.

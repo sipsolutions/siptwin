@@ -87,6 +87,7 @@ func (g *generator) generate() []stepCode {
 	codes := make([]stepCode, len(g.steps))
 	previous := g.start
 	for i, s := range g.steps {
+		match(s)
 		gap := s.msg.Time.Sub(previous)
 		previous = s.msg.Time
 		c := &codes[i]
@@ -121,8 +122,8 @@ func sendCode(s *step) string {
 		return s.ua.name + ":send " + longString(messageText(s, start, nil))
 	}
 	learnResponse(s)
-	if req := requestOf(s); req != nil {
-		return replyCode(s, req)
+	if s.request != nil {
+		return replyCode(s, s.request)
 	}
 	// No request to answer in the capture: write the whole response.
 	return s.ua.name + ":send " + longString(messageText(s, literal(m.StartLine), nil))
@@ -186,21 +187,20 @@ func helperCode(s *step) (code string, ok bool) {
 	if method != "ACK" && method != "CANCEL" {
 		return "", false
 	}
-	invite := inviteOf(s)
-	if invite == nil {
+	invite := s.request
+	if invite == nil || invite.msg.SIP.Method() != "INVITE" {
 		return "", false
 	}
 
 	var built *sip.Message
-	var resp *step
+	resp := s.response
 	if method == "CANCEL" {
 		if len(m.Body) > 0 {
 			return "", false
 		}
 		built = sip.NewCancel(invite.msg.SIP)
 	} else {
-		resp = finalOf(invite)
-		if resp == nil || (len(m.Body) > 0 && !m.HasSDP()) {
+		if len(m.Body) > 0 && !m.HasSDP() {
 			return "", false
 		}
 		built = sip.NewAck(invite.msg.SIP, resp.msg.SIP, m.Branch())

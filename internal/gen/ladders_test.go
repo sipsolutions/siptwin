@@ -328,6 +328,7 @@ To: <sip:+33123456@10.0.0.2>
 Call-ID: call-l
 CSeq: 1 INVITE
 Contact: <sip:alice@10.0.0.1:5060>
+Supported: 100rel
 Content-Length: N
 
 `},
@@ -381,6 +382,77 @@ From: <sip:alice@10.0.0.1>;tag=alice-tag
 To: <sip:+33123456@10.0.0.2>;tag=s1
 Call-ID: call-l
 CSeq: 2 BYE
+Content-Length: N
+
+`},
+}
+
+// prackAnswer: the same INVITE without SDP gets a reliable offer in a
+// 183. Alice chooses PCMU in the PRACK. Media ends with the 486.
+var prackAnswer = []packet{
+	lateOffer[0],
+	{10, sut, alice, `SIP/2.0 183 Session Progress
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-l1
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s1
+Call-ID: call-l
+CSeq: 1 INVITE
+Contact: <sip:x@10.0.0.2:5060>
+Require: 100rel
+RSeq: 71
+Content-Type: application/sdp
+Content-Length: N
+
+v=0
+o=sut 1 1 IN IP4 10.0.0.2
+s=-
+c=IN IP4 10.0.0.2
+t=0 0
+m=audio 50000 RTP/AVP 8 0
+`},
+	{20, alice, sut, `PRACK sip:x@10.0.0.2:5060 SIP/2.0
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-l2
+Max-Forwards: 70
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s1
+Call-ID: call-l
+CSeq: 2 PRACK
+RAck: 71 1 INVITE
+Content-Type: application/sdp
+Content-Length: N
+
+v=0
+o=alice 1 1 IN IP4 10.0.0.1
+s=-
+c=IN IP4 10.0.0.1
+t=0 0
+m=audio 40000 RTP/AVP 0
+`},
+	{30, sut, alice, `SIP/2.0 200 OK
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-l2
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s1
+Call-ID: call-l
+CSeq: 2 PRACK
+Content-Length: N
+
+`},
+	{330, sut, alice, `SIP/2.0 486 Busy Here
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-l1
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s1
+Call-ID: call-l
+CSeq: 1 INVITE
+Content-Length: N
+
+`},
+	{340, alice, sut, `ACK sip:+33123456@10.0.0.2:5060 SIP/2.0
+Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-l1
+Max-Forwards: 70
+From: <sip:alice@10.0.0.1>;tag=alice-tag
+To: <sip:+33123456@10.0.0.2>;tag=s1
+Call-ID: call-l
+CSeq: 1 ACK
 Content-Length: N
 
 `},

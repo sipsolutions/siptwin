@@ -1,9 +1,9 @@
 -- Alice puts bob on hold with a re-INVITE: her new offer is a=sendonly,
 -- and bob's answer must be a=recvonly.
 --
--- Shows a request inside the dialog (Contact, route set, To tag, next
--- CSeq), render, edit, send: the re-INVITE gets an edited copy of the
--- first offer, and check_body on the SDP lines.
+-- Shows reinvite and bye, which build requests inside the dialog (Contact,
+-- route set, tags, next CSeq): the re-INVITE gets an edited copy of the
+-- first offer. Also check_body on the SDP lines.
 
 local bob   = ua { name = "bob",   bind = "127.0.0.1:0" }
 local alice = ua { name = "alice", bind = "127.0.0.1:0",
@@ -41,19 +41,7 @@ local hold = invite.sdp
 hold:set("o", "- 1 2 IN IP4 " .. alice.local_ip)
 hold.media[1]:set_attr("sendonly")
 
-local reinvite = alice:render([[
-INVITE {{ok:contact_uri()}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-Max-Forwards: 70
-{{ok:route_set()}}
-From: <sip:alice@{{local_ip}}>;tag={{tag}}
-To: {{ok:header("To")}}
-Call-ID: {{call_id}}
-CSeq: 2 INVITE
-Contact: <sip:alice@{{local_ip}}:{{local_port}}>
-]], { ok = ok })
-reinvite.sdp = hold
-reinvite = alice:send(reinvite)
+local reinvite = alice:reinvite(ok, { sdp = hold })
 
 local reinv = bob:expect("INVITE")
 check(reinv.to_tag == bob.tag, "the re-INVITE is not in bob's dialog")
@@ -67,15 +55,6 @@ alice:ack(reinvite, held)
 bob:expect("ACK")
 sleep(500)
 
-alice:send([[
-BYE {{ok:contact_uri()}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-Max-Forwards: 70
-{{ok:route_set()}}
-From: <sip:alice@{{local_ip}}>;tag={{tag}}
-To: {{ok:header("To")}}
-Call-ID: {{call_id}}
-CSeq: 3 BYE
-]], { ok = ok })
+alice:bye(ok)
 bob:reply(bob:expect("BYE"), 200)
 alice:expect { 200, method = "BYE" }

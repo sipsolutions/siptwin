@@ -63,7 +63,7 @@ for the exact commands. To exercise one scenario after building, run
 | [cmd/siptwin](cmd/siptwin) | Subcommands, flags, variables, signals, output paths, summary and exit codes |
 | [internal/runner](internal/runner) | Lua state per file, results, log formatting and Call-IDs from prior files |
 | [internal/script](internal/script) | Lua bindings, option validation, templates, checks and registration |
-| [internal/ua](internal/ua) | UDP transport, inbox, expectations, automatic replies, retransmissions and call cleanup |
+| [internal/ua](internal/ua) | UDP transport, inbox, expectations, automatic replies, retransmissions, dialog requests and call cleanup |
 | [internal/sip](internal/sip) | Message parsing and editing, transaction keys, request and response builders, digest and duplicate detection |
 | [internal/sdp](internal/sdp) | Ordered SDP lines, media selection, directions and answers |
 | [internal/rtp](internal/rtp) | RTP socket, G.711, DTMF and receive statistics |
@@ -160,10 +160,11 @@ hide the original failure.
   bytes. A `raw = true` template send expands expressions and sends the
   result verbatim, even for malformed SIP.
 - `render` builds an editable message. `send` returns the sent SIP message.
-  Share `applyOptions` across `reply`, `cancel`, `ack` and `register`.
-  Apply headers first (text in source order, table keys sorted), then
-  removals, body options and Content-Length. Reading `m.sdp` parses a fresh
-  copy. Assign it back with `m.sdp = s` to change the message.
+  Share `applyOptions` across `reply`, `cancel`, `ack`, the dialog
+  requests and `register`. Apply headers first (text in source order,
+  table keys sorted), then removals, body options and Content-Length.
+  Reading `m.sdp` parses a fresh copy. Assign it back with `m.sdp = s` to
+  change the message.
 - Keep `check_header` substring checks separate from `check_header_match`
   Lua patterns. Malformed patterns raise ERROR. Body checks compare whole
   lines after stripping line endings and trailing spaces or tabs. Include
@@ -194,6 +195,13 @@ hide the original failure.
   Contact, the dialog route set and the INVITE's credentials. Reverse
   Record-Route for received responses and retain its order for requests.
   An ACK to a re-INVITE keeps the re-INVITE's Route headers.
+- `bye`, `reinvite` and `prack` build on the call tracking used by
+  cleanup (`UA.DialogRequest` and `sip.NewInDialog`). They find the dialog
+  of a message the UA sent or took by both tags, and send to the SUT's
+  latest Contact through the dialog route set, one above the highest
+  local CSeq. A re-INVITE carries the UA's Contact of the dialog. A PRACK
+  answers a reliable provisional response to the UA's own INVITE, goes
+  to its Contact and names its RSeq and CSeq in RAck (RFC 3262 section 7.2).
 
 ### Receiving and waiting
 

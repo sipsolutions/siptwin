@@ -67,14 +67,15 @@ func NewAck(invite, resp *Message, newBranch string) *Message {
 	return m
 }
 
-// NewBye builds a BYE in the call that invite and its 2xx answer set up
-// (RFC 3261 sections 12.2.1.1 and 15.1.1): from the UAC when uac is true,
-// else from the UAS. It goes to target, the other side's Contact URI
-// (or its URI when target is empty), through the route set, with the top
-// Via via and the CSeq number n.
+// NewInDialog builds a request of method, such as BYE, INVITE or PRACK,
+// in the dialog that invite and answer set up (RFC 3261 section 12.2.1.1):
+// answer is the 2xx, or for PRACK the reliable provisional response. The
+// request is from the UAC when uac is true, else from the UAS. It goes to
+// target, the other side's Contact URI (or its URI when target is empty),
+// through the route set, with the top Via via and the CSeq number n.
 //
-// The BYE has no Content-Length; the caller adds it.
-func NewBye(invite, answer *Message, uac bool, target, via string, n int) *Message {
+// The request has no Contact and no Content-Length; the caller adds them.
+func NewInDialog(method string, invite, answer *Message, uac bool, target, via string, n int) *Message {
 	var local, remote string
 	var routes []string
 	if uac {
@@ -85,7 +86,7 @@ func NewBye(invite, answer *Message, uac bool, target, via string, n int) *Messa
 	if target == "" {
 		target = AddrURI(remote)
 	}
-	m := &Message{StartLine: "BYE " + target + " SIP/2.0"}
+	m := &Message{StartLine: method + " " + target + " SIP/2.0"}
 	m.Add("Via", via)
 	m.Add("Max-Forwards", maxForwards)
 	for _, route := range routes {
@@ -94,7 +95,7 @@ func NewBye(invite, answer *Message, uac bool, target, via string, n int) *Messa
 	m.Add("From", local)
 	m.Add("To", remote)
 	m.Add("Call-ID", invite.CallID())
-	m.Add("CSeq", fmt.Sprintf("%d BYE", n))
+	m.Add("CSeq", fmt.Sprintf("%d %s", n, method))
 	return m
 }
 

@@ -178,6 +178,24 @@ func (e *Env) uaAck(L *lua.LState) int {
 	return e.sendBuilt(L, a, sip.NewAck(invite, resp, sip.NewBranch()), opts)
 }
 
+// dialogRequest returns a:bye(m [, opts]), a:reinvite(m [, opts]) or
+// a:prack(resp [, opts]): each sends a request of method in the dialog of
+// a message the UA sent or took (see ua.UA.DialogRequest), with the
+// options of cancel and ack, and returns it.
+func (e *Env) dialogRequest(method, fn string) lua.LGFunction {
+	return func(L *lua.LState) int {
+		a := checkUA(L, 1)
+		m := checkMessage(L, 2).msg
+		opts := L.OptTable(3, L.NewTable())
+		checkOptions(L, opts, fn, "to", "headers", "remove", "sdp", "body", "content_type")
+		req, err := a.sip.DialogRequest(method, m)
+		if err != nil {
+			L.RaiseError("%s: %v", fn, err)
+		}
+		return e.sendBuilt(L, a, req, opts)
+	}
+}
+
 // checkInvite returns argument n, which must be an INVITE.
 func checkInvite(L *lua.LState, n int, fn string) *sip.Message {
 	m := checkMessage(L, n).msg
@@ -195,9 +213,9 @@ func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTabl
 	return a.send(L, m.Bytes(), m, dst)
 }
 
-// applyOptions applies the options of reply, cancel, ack and register to
-// a message siptwin built: headers, remove, then the body (sdp, or body
-// with content_type). It sets Content-Length.
+// applyOptions applies the options of reply, cancel, ack, bye, reinvite,
+// prack and register to a message siptwin built: headers, remove, then
+// the body (sdp, or body with content_type). It sets Content-Length.
 func applyOptions(L *lua.LState, r *renderer, m *sip.Message, opts *lua.LTable) {
 	applyHeaders(L, r, m, opts.RawGetString("headers"))
 	if remove := tableOption(L, opts, "remove"); remove != nil {

@@ -139,7 +139,7 @@ bob:reply(bob:expect("BYE"), 200)
 alice:expect { 200, method = "BYE" }
 ```
 
-The BYE takes its target, route set and To tag from the 200. A template sees the UA's values, global variables, and the table passed as the second argument. It does not see local variables: that is why `ok` is passed in `{ ok = ok }`.
+The BYE takes its target, route set and To tag from the 200; `alice:bye(ok)` builds the same request. A template sees the UA's values, global variables, and the table passed as the second argument. It does not see local variables: that is why `ok` is passed in `{ ok = ok }`.
 
 
 ### 7. Run it
@@ -351,6 +351,8 @@ All times are in milliseconds. Omit an option or set it to `nil` to use its defa
 | `a:reply(req, code [, opts])` | Answers a request. Options: `reason`, `headers`, `remove`, `sdp`, `body`, `content_type`. |
 | `a:challenge(req [, {code, realm, algorithm}])` | Answers a request with a digest challenge, and returns it: a 401 for a REGISTER, a 407 for other requests, unless `code` says otherwise. `realm` defaults to the host of the Request-URI, `algorithm` to `"MD5"` (or `"SHA-256"`, `"SHA-512-256"`). The challenge offers qop auth. ACK and CANCEL are never challenged. |
 | `a:cancel(invite [, opts])`, `a:ack(invite, resp [, opts])` | Sends the CANCEL or the ACK of an INVITE. Options: `headers`, `remove`, `sdp`, `body`, `content_type`, `to`. |
+| `a:bye(m [, opts])`, `a:reinvite(m [, opts])` | Sends a BYE or a re-INVITE in the dialog of `m`, a message of the call that the UA sent or received: the 2xx, or the INVITE when one 2xx answered it. The request goes to the other side's latest Contact through the route set, with the UA's next CSeq in the dialog. A re-INVITE carries the UA's Contact, and its offer goes in `sdp`. Options as for `cancel`. |
+| `a:prack(resp [, opts])` | Sends the PRACK of `resp`, a reliable provisional response to the UA's INVITE (RFC 3262), to its Contact with the RAck that names it. Options as for `cancel`. |
 | `a:register{ user, password, domain, expires, timeout, to, headers, remove, sdp, body, content_type }` | Registers, answering a 401 or 407, and returns the 200. `domain` defaults to the SUT's IP, `expires` to 3600; `expires = 0` unregisters. |
 
 `headers` is a table `{Name = value}`, or text with one header per line (a template, kept in order). Each header replaces any header of the same name. `remove` takes a list of header names, such as `{"Record-Route"}`.

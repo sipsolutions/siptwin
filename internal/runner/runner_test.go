@@ -754,6 +754,83 @@ log("gaps", times[2] - times[1], times[3] - times[2], times[4] - times[3])
 	}
 }
 
+// dialogCall sets up a call for the dialog helpers: alice's INVITE gets a
+// reliable 183, which she PRACKs, then a 200, which she ACKs. bob has no
+// remote: his requests name alice's address with to.
+const dialogCall = setup + `
+local to_alice = alice.local_ip .. ":" .. alice.local_port
+local invite = alice:send [[
+INVITE sip:bob@{{remote_ip}}:{{remote_port}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: {{call_id}}
+CSeq: 1 INVITE
+Contact: <sip:alice@{{local_ip}}:{{local_port}}>
+Supported: 100rel
+]]
+local inv = bob:expect("INVITE")
+bob:reply(inv, 183, { headers = { Require = "100rel", RSeq = "7" } })
+local early = alice:expect { 183, method = "INVITE" }
+local prack = alice:prack(early)
+check(prack.cseq == 2 and prack:header("RAck") == "7 1 INVITE", "PRACK:\n" .. tostring(prack))
+check(prack.uri == early:contact_uri() and prack.to_tag == early.to_tag, "the PRACK goes to the 183's Contact")
+bob:reply(bob:expect("PRACK"), 200)
+alice:expect { 200, method = "PRACK" }
+bob:reply(inv, 200)
+local ok = alice:expect { 200, method = "INVITE" }
+alice:ack(invite, ok)
+bob:expect("ACK")
+`
+
+// TestDialogRequests checks bye, reinvite and prack: each request goes to
+// the latest Contact of the other side, with the next CSeq of the UA in
+// the dialog, from the UAC and from the UAS.
+func TestDialogRequests(t *testing.T) {
+	res, log := runLua(t, dialogCall+`
+local moved = "sip:moved@" .. bob.local_ip .. ":" .. bob.local_port
+local reinvite = alice:reinvite(ok, { sdp = "v=0\no=- 2 2 IN IP4 {{local_ip}}\ns=-\nc=IN IP4 {{local_ip}}\nt=0 0\nm=audio {{rtp_port}} RTP/AVP 0\n" })
+local got = bob:expect("INVITE")
+check(got.cseq == 3 and got.uri == ok:contact_uri() and got.to_tag == ok.to_tag, "alice's re-INVITE:\n" .. tostring(got))
+check(got:header("Contact") == invite:header("Contact") and got.sdp ~= nil, "alice's re-INVITE has her Contact and the SDP")
+bob:reply(got, 200, { headers = { Contact = "<" .. moved .. ">" } })
+alice:ack(reinvite, alice:expect { 200, method = "INVITE" })
+bob:expect("ACK")
+
+local back = bob:reinvite(inv, { to = to_alice })
+local got2 = alice:expect("INVITE")
+check(got2.cseq == 1 and got2.from_tag == ok.to_tag and got2.to_tag == ok.from_tag, "bob's re-INVITE:\n" .. tostring(got2))
+check(got2.uri == invite:contact_uri() and got2:header("Contact") == "<" .. moved .. ">", "bob's re-INVITE has his new Contact")
+alice:reply(got2, 200)
+bob:ack(back, bob:expect { 200, method = "INVITE" }, { to = to_alice })
+alice:expect("ACK")
+
+local bye = alice:bye(ok, { headers = { Reason = "Q.850;cause=16" } })
+check(bye.cseq == 4 and bye.uri == moved and bye:header("Reason") == "Q.850;cause=16", "alice's BYE:\n" .. tostring(bye))
+bob:reply(bob:expect("BYE"), 200)
+alice:expect { 200, method = "BYE" }
+`)
+	wantStatus(t, res, log, Pass)
+
+	for _, c := range []struct{ name, script, want string }{
+		{"prack of a final response", `alice:prack(ok)`, "prack: want a provisional response to an INVITE, got 200 OK (INVITE)"},
+		{"no call", `alice:bye(alice:render("BYE sip:x SIP/2.0\nCall-ID: other\n"))`, "bye: BYE sip:x is not in a call of UA alice"},
+		{"PRACK from the UAS", `bob:prack(early)`, "prack: 183 Session Progress (INVITE) answers an INVITE UA bob received"},
+		{"ended", `alice:bye(ok)
+bob:reply(bob:expect("BYE"), 200)
+alice:expect { 200, method = "BYE" }
+alice:bye(ok)`, "bye: the dialog of 200 OK (INVITE) has ended"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, log := runLua(t, dialogCall+c.script)
+			wantStatus(t, res, log, Error)
+			if !strings.Contains(res.Err, c.want) {
+				t.Errorf("error %q, want %q", res.Err, c.want)
+			}
+		})
+	}
+}
+
 // TestEarlierCallIDsAreStray runs two files with one Runner. A request of
 // the first file's call that reaches the second file, as a late
 // retransmission from the SUT would, is stray there.

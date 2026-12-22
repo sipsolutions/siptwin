@@ -283,7 +283,7 @@ func (u *UA) end(c *call) {
 		if d.answer != nil && !d.ended && d.bye == nil {
 			state, _ := u.dialogs.active(d.id)
 			via := fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", u.local, sip.NewBranch())
-			u.sendBuilt(sip.NewBye(c.invite, d.answer, c.uac, state.target, via, d.cseq+1), c.peer)
+			u.sendBuilt(sip.NewInDialog("BYE", c.invite, d.answer, c.uac, state.target, via, d.cseq+1), c.peer)
 		}
 	}
 }

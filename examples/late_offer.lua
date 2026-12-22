@@ -3,6 +3,8 @@
 --
 -- Shows the sdp option of reply and ack, and a request sent by the
 -- answering side: bob has no remote, so his BYE goes to inv.src.
+-- bye builds it from the INVITE: From and To swapped, to alice's
+-- Contact, with the call's Call-ID.
 
 local bob   = ua { name = "bob",   bind = "127.0.0.1:0" }
 local alice = ua { name = "alice", bind = "127.0.0.1:0",
@@ -45,18 +47,8 @@ alice.rtp:start { to = ok.sdp,  send = "tone" }
 bob.rtp:start   { to = ack.sdp, send = "echo" }
 sleep(1000)
 
--- bob's BYE: From and To swapped, to alice's Contact, with the call's
--- Call-ID (bob's own call_id is for calls bob starts)
 bob.rtp:stop()
-bob:send([[
-BYE {{inv:contact_uri()}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-Max-Forwards: 70
-From: {{inv:header("To")}};tag={{tag}}
-To: {{inv:header("From")}}
-Call-ID: {{inv.call_id}}
-CSeq: 1 BYE
-]], { inv = inv }, { to = inv.src })
+bob:bye(inv, { to = inv.src })
 
 local bye = alice:expect("BYE")
 alice.rtp:stop()

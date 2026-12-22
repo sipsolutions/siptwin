@@ -171,7 +171,7 @@ func TestHangupAnswersTakenBye(t *testing.T) {
 	expect(t, bob, Spec{Want: []string{"ACK"}})
 
 	via := fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", bob.LocalAddr(), sip.NewBranch())
-	bye := sip.NewBye(got, ok, false, got.ContactURI(), via, 1)
+	bye := sip.NewInDialog("BYE", got, ok, false, got.ContactURI(), via, 1)
 	bye.UpdateContentLength()
 	if _, err := bob.Send(bye.Bytes(), bye, alice.LocalAddr()); err != nil {
 		t.Fatal(err)

@@ -135,9 +135,9 @@ func TestCallRequests(t *testing.T) {
 			"ACK", inv.RequestURI(), inviteVia, caller, busy.Get("To"), 7, inv.Values("Route"), ""},
 		{"ACK of 200", NewAck(inv, ok, ackBranch),
 			"ACK", ok.ContactURI(), ackVia, caller, callee, 7, reversedRoutes, inv.Get("Proxy-Authorization")},
-		{"UAC BYE", NewBye(inv, ok, true, ok.ContactURI(), uacVia, 8),
+		{"UAC BYE", NewInDialog("BYE", inv, ok, true, ok.ContactURI(), uacVia, 8),
 			"BYE", ok.ContactURI(), uacVia, caller, callee, 8, reversedRoutes, ""},
-		{"UAS BYE", NewBye(inv, ok, false, inv.ContactURI(), uasVia, 1),
+		{"UAS BYE", NewInDialog("BYE", inv, ok, false, inv.ContactURI(), uasVia, 1),
 			"BYE", inv.ContactURI(), uasVia, callee, caller, 1, routes, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

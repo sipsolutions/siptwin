@@ -41,7 +41,7 @@ func checkMessage(L *lua.LState, n int) *messageObj {
 }
 
 func openMessage(L *lua.LState) {
-	methods := map[string]lua.LGFunction{
+	methods := L.SetFuncs(L.NewTable(), map[string]lua.LGFunction{
 		"header":      maxArgs(3, msgHeader),
 		"headers":     maxArgs(2, msgHeaders),
 		"copy":        maxArgs(2, msgCopy),
@@ -54,13 +54,13 @@ func openMessage(L *lua.LState) {
 		"add":         maxArgs(3, msgAdd),
 		"remove":      maxArgs(2, msgRemove),
 		"authorize":   maxArgs(4, msgAuthorize),
-	}
+	})
 	mt := L.NewTypeMetatable("message")
 	mt.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
 		m := checkMessage(L, 1)
 		key := L.CheckString(2)
-		if fn, ok := methods[key]; ok {
-			L.Push(L.NewFunction(fn))
+		if fn := methods.RawGetString(key); fn != lua.LNil {
+			L.Push(fn)
 			return 1
 		}
 		L.Push(messageField(L, m, key))

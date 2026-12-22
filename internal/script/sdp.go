@@ -40,17 +40,17 @@ func openSDP(L *lua.LState) {
 		"answer": maxArgs(2, sdpAnswer),
 	}))
 
-	sdpMethods := map[string]lua.LGFunction{
+	sdpMethods := L.SetFuncs(L.NewTable(), map[string]lua.LGFunction{
 		"get": maxArgs(2, sdpGet),
 		"set": maxArgs(3, sdpSet),
 		"add": maxArgs(2, sdpAdd),
-	}
+	})
 	mt := L.NewTypeMetatable("sdp")
 	mt.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
 		s := checkSDP(L, 1)
 		key := L.CheckString(2)
-		if fn, ok := sdpMethods[key]; ok {
-			L.Push(L.NewFunction(fn))
+		if fn := sdpMethods.RawGetString(key); fn != lua.LNil {
+			L.Push(fn)
 			return 1
 		}
 		if key != "media" {
@@ -72,13 +72,13 @@ func openSDP(L *lua.LState) {
 		return 1
 	}))
 
-	mediaMethods := map[string]lua.LGFunction{
+	mediaMethods := L.SetFuncs(L.NewTable(), map[string]lua.LGFunction{
 		"get":         maxArgs(2, mediaGet),
 		"set":         maxArgs(3, mediaSet),
 		"add":         maxArgs(2, mediaAdd),
 		"set_attr":    maxArgs(3, mediaSetAttr),
 		"remove_attr": maxArgs(2, mediaRemoveAttr),
-	}
+	})
 	mediaMT := L.NewTypeMetatable("sdp.media")
 	mediaMT.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
 		m := checkMedia(L, 1)
@@ -88,11 +88,11 @@ func openSDP(L *lua.LState) {
 		case "kind":
 			L.Push(lua.LString(m.Kind()))
 		default:
-			fn, ok := mediaMethods[key]
-			if !ok {
+			fn := mediaMethods.RawGetString(key)
+			if fn == lua.LNil {
 				L.RaiseError("media section has no field %q", key)
 			}
-			L.Push(L.NewFunction(fn))
+			L.Push(fn)
 		}
 		return 1
 	}))

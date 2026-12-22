@@ -15,7 +15,7 @@ type uaObj struct {
 }
 
 func (e *Env) openUA(L *lua.LState) {
-	methods := map[string]lua.LGFunction{
+	methods := L.SetFuncs(L.NewTable(), map[string]lua.LGFunction{
 		"send":        maxArgs(4, e.uaSend),
 		"render":      maxArgs(4, e.uaRender),
 		"reply":       maxArgs(4, e.uaReply),
@@ -26,13 +26,13 @@ func (e *Env) openUA(L *lua.LState) {
 		"expect_none": maxArgs(2, e.uaExpectNone),
 		"register":    maxArgs(2, e.uaRegister),
 		"new_call":    maxArgs(1, uaNewCall),
-	}
+	})
 	mt := L.NewTypeMetatable("ua")
 	mt.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
 		a := checkUA(L, 1)
 		key := L.CheckString(2)
-		if fn, ok := methods[key]; ok {
-			L.Push(L.NewFunction(fn))
+		if fn := methods.RawGetString(key); fn != lua.LNil {
+			L.Push(fn)
 			return 1
 		}
 		v, ok := uaField(L, a, key)

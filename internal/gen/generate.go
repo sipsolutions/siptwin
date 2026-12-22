@@ -310,7 +310,7 @@ func hasOtherCredentials(m *sip.Message, index int, realm string) bool {
 // findChallenge returns the newest received response with this status
 // for which authorize() would use realm, or nil if none matches.
 func findChallenge(s *step, status int, realm string) *step {
-	for _, r := range s.ua.flow.received() {
+	for r := range s.ua.flow.received() {
 		if r.msg.SIP.StatusCode() != status {
 			continue
 		}

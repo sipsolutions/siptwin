@@ -1,6 +1,7 @@
 package gen
 
 import (
+	"iter"
 	"slices"
 	"strings"
 
@@ -19,15 +20,15 @@ type flow struct {
 	authorizes bool             // the UA answers digest challenges with vars.password
 }
 
-// received returns the messages the UA received so far, newest first.
-func (f *flow) received() []*step {
-	var out []*step
-	for _, s := range slices.Backward(f.history) {
-		if !s.sent {
-			out = append(out, s)
+// received yields the messages the UA received so far, newest first.
+func (f *flow) received() iter.Seq[*step] {
+	return func(yield func(*step) bool) {
+		for _, s := range slices.Backward(f.history) {
+			if !s.sent && !yield(s) {
+				return
+			}
 		}
 	}
-	return out
 }
 
 // constantHeaders are settings rather than values that flow between
@@ -55,7 +56,7 @@ func learnRequest(s *step) {
 	if m.ToTag() != "" || f.callID != "" {
 		return
 	}
-	for _, r := range f.received() {
+	for r := range f.received() {
 		if r.msg.SIP.CallID() == m.CallID() {
 			return // the SUT made up this Call-ID
 		}
@@ -79,7 +80,7 @@ func requestURI(s *step) string {
 	m := s.msg.SIP
 	uri := m.RequestURI()
 	if m.ToTag() != "" && !uaWroteURIFirst(s, uri) {
-		for _, r := range s.ua.flow.received() {
+		for r := range s.ua.flow.received() {
 			if r.msg.SIP.ContactURI() == uri {
 				return r.ref(":contact_uri()")
 			}
@@ -222,7 +223,7 @@ func findHeader(s *step, value string, names ...string) string {
 	if value == "" {
 		return ""
 	}
-	for _, r := range s.ua.flow.received() {
+	for r := range s.ua.flow.received() {
 		for _, name := range names {
 			if r.msg.SIP.Get(name) == value {
 				return r.ref(`:header("` + name + `")`)
@@ -238,7 +239,7 @@ func findHeader(s *step, value string, names ...string) string {
 func routeLines(s *step) []string {
 	m := s.msg.SIP
 	routes := m.Values("Route")
-	for _, r := range s.ua.flow.received() {
+	for r := range s.ua.flow.received() {
 		if slices.Equal(r.msg.SIP.RouteSet(), routes) {
 			return []string{r.ref(":route_set()")}
 		}

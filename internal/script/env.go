@@ -89,10 +89,10 @@ const hangupWait = time.Second
 // half-open call into the next file. The UAs hang up together: when both
 // sides of a call are UAs of the file, each answers the other.
 func (e *Env) Hangup() {
-	if !slices.ContainsFunc(e.uaList, func(a *uaObj) bool { return a.sip.CallsUp() }) {
-		return
+	if slices.ContainsFunc(e.uaList, func(a *uaObj) bool { return a.sip.HasTrackedCalls() }) {
+		e.print("ending the calls left up")
 	}
-	e.print("ending the calls left up")
+	// Each UA must drain its inbox even if the script saw no call.
 	deadline := time.Now().Add(hangupWait)
 	var wg sync.WaitGroup
 	for _, a := range e.uaList {

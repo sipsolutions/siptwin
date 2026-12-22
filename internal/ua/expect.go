@@ -13,11 +13,12 @@ import (
 
 // Spec says which messages a test waits for.
 type Spec struct {
-	Want     []string      // statuses ("200") or methods ("BYE") to wait for, any of them
-	Method   string        // the CSeq method a response must answer ("" for any)
-	Skip     []string      // statuses ("180") or methods ("OPTIONS") to let through while waiting
-	Timeout  time.Duration // how long to wait
-	Optional bool          // a timeout is not a failure
+	Want        []string      // statuses ("200") or methods ("BYE") to wait for, any of them
+	Method      string        // the CSeq method a response must answer ("" for any)
+	Transaction *sip.TxKey    // the request a response must answer, if set
+	Skip        []string      // statuses ("180") or methods ("OPTIONS") to let through while waiting
+	Timeout     time.Duration // how long to wait
+	Optional    bool          // a timeout is not a failure
 }
 
 // String returns the alternatives in the script's order, such as
@@ -54,8 +55,9 @@ func key(m *sip.Message) string {
 // Expect waits for one of the messages spec describes and returns it.
 //
 // Messages that don't belong to the test (stray) are logged and ignored.
-// Messages listed in spec.Skip are logged and let through. Anything else
-// fails the wait: the test is strict, as with sipp.
+// Messages listed in spec.Skip and late responses to an earlier request
+// of the same method are logged and skipped. Anything else fails the wait:
+// the test is strict, as with sipp.
 //
 // The returned error describes a test failure, except ctx.Err() when the
 // run is interrupted. When the failure is a message, Expect returns that
@@ -75,6 +77,17 @@ func (u *UA) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 			return Incoming{}, fmt.Errorf("expect %s: timeout after %d ms", spec, spec.Timeout.Milliseconds())
 		}
 		m := r.Msg
+		if want := spec.Transaction; want != nil && !m.IsRequest() {
+			got := m.TxKey()
+			if got.CallID == want.CallID && got.Method == want.Method && got.CSeq < want.CSeq {
+				u.taken(Skipped, r)
+				continue
+			}
+			if got != *want {
+				u.taken(Received, r)
+				return r, fmt.Errorf("expect %s: unexpected %s for a different transaction", spec, m.Summary())
+			}
+		}
 		switch {
 		case spec.matches(m):
 			u.taken(Received, r)

@@ -29,9 +29,9 @@ func NewCancel(invite *Message) *Message {
 // number with the method ACK.
 //
 //   - For a 2xx (RFC 3261 section 13.2.2.4), the ACK is a new transaction in
-//     the dialog: it goes to resp's Contact through resp's route set (loose
-//     routing), its Via has the branch newBranch, and it keeps the INVITE's
-//     credentials.
+//     the dialog. It goes to resp's Contact through the dialog's route set,
+//     taken from the initial 2xx or kept from the re-INVITE. Its Via has
+//     the branch newBranch, and it keeps the INVITE's credentials.
 //   - For any other final response (section 17.1.1.3), the ACK is part of
 //     the INVITE transaction: the INVITE's Request-URI, top Via and Route.
 //
@@ -49,7 +49,7 @@ func NewAck(invite, resp *Message, newBranch string) *Message {
 	m := &Message{StartLine: "ACK " + uri + " SIP/2.0"}
 	m.Add("Via", via)
 	m.Add("Max-Forwards", maxForwards)
-	if is2xx {
+	if is2xx && invite.ToTag() == "" {
 		for _, route := range resp.RouteSet() {
 			m.Add("Route", route)
 		}
@@ -69,20 +69,18 @@ func NewAck(invite, resp *Message, newBranch string) *Message {
 
 // NewBye builds a BYE in the call that invite and its 2xx answer set up
 // (RFC 3261 sections 12.2.1.1 and 15.1.1): from the UAC when uac is true,
-// else from the UAS. It goes to the other side's Contact through the
-// route set (or to its URI when it has no Contact), with the top Via via
-// and the CSeq number n.
+// else from the UAS. It goes to target, the other side's Contact URI
+// (or its URI when target is empty), through the route set, with the top
+// Via via and the CSeq number n.
 //
 // The BYE has no Content-Length; the caller adds it.
-func NewBye(invite, answer *Message, uac bool, via string, n int) *Message {
-	var local, remote, target string
+func NewBye(invite, answer *Message, uac bool, target, via string, n int) *Message {
+	var local, remote string
 	var routes []string
 	if uac {
-		local, remote = invite.Get("From"), answer.Get("To")
-		target, routes = answer.ContactURI(), answer.RouteSet()
+		local, remote, routes = invite.Get("From"), answer.Get("To"), answer.RouteSet()
 	} else {
-		local, remote = answer.Get("To"), invite.Get("From")
-		target, routes = invite.ContactURI(), invite.RouteSet()
+		local, remote, routes = answer.Get("To"), invite.Get("From"), invite.RouteSet()
 	}
 	if target == "" {
 		target = AddrURI(remote)

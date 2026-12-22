@@ -190,6 +190,7 @@ hide the original failure.
   with the response's To. An ACK to a 2xx uses a fresh branch, the remote
   Contact, the dialog route set and the INVITE's credentials. Reverse
   Record-Route for received responses and retain its order for requests.
+  An ACK to a re-INVITE keeps the re-INVITE's Route headers.
 
 ### Receiving and waiting
 
@@ -226,8 +227,8 @@ sleeps. Automatically answered messages bypass the inbox.
 - `auto_options` answers out-of-dialog OPTIONS without a To tag with 200.
 - `auto_answer` handles eligible INFO, NOTIFY, OPTIONS and UPDATE with 200
   in an active dialog. A matched 2xx to the initial INVITE opens the dialog.
-  A final response to BYE ends it. Track each fork and the UA's advertised
-  Contact, including successful target refreshes. Leave requests requiring
+  A final response to BYE ends it. Track both Contacts per fork, including
+  successful target refreshes. Leave requests requiring
   unsupported extensions and UPDATE with SDP for the script.
 - For automatic UPDATE, return the local Contact. Accept Session-Expires
   only with one valid interval of at least 90 seconds, peer support for
@@ -258,12 +259,18 @@ synthetic Ethernet, IPv4 and UDP headers. Check the writer's `Close` error
 because it includes failures from earlier writes.
 
 For FAIL or ERROR, `Env.Hangup` runs the UAs concurrently with one shared
-one-second deadline independent of run cancellation. Drain queued messages
-first. Answer outstanding BYE or CANCEL with 200. Cancel a pending outgoing
-INVITE only after a provisional response. With no response, move on without
-waiting. Reject a pending incoming INVITE with 487. ACK outstanding finals
-and send BYE for established calls, including a 2xx crossing CANCEL. Use
-one above the highest local CSeq for BYE.
+one-second deadline independent of run cancellation. Queued messages count
+as calls up, so an INVITE the script never took still gets its 487. Drain
+them first. Answer outstanding BYE or CANCEL with 200. Cancel a pending
+outgoing INVITE only after a provisional response. With no response, move
+on without waiting. Reject a pending incoming INVITE with 487.
+
+ACK outstanding INVITE finals, including a 2xx crossing CANCEL. Handle
+each answering fork separately, matching both tags. ACK a successful
+re-INVITE before sending BYE. Use one above the highest local CSeq in
+that dialog for BYE. Send it to the SUT's latest Contact, including
+changes from successful re-INVITEs and UPDATEs in either direction.
+An UPDATE accepted by `auto_answer` also refreshes the target.
 
 Leave hangup to the script on PASS. On every exit, remember the file's
 Call-IDs, close SIP and RTP sockets and stop their goroutines before the
@@ -273,8 +280,11 @@ next file starts.
 
 - `a:register` blocks until the result. Reuse a separate registration
   Call-ID and From tag per UA, increment CSeq on every send and use a
-  fresh branch. Expiry defaults to 3600 seconds. Zero unregisters. File
-  cleanup leaves registrations alone. See [examples/register.lua](examples/register.lua)
+  fresh branch. Match responses to the transaction sent after header
+  edits. Skip responses to a lower REGISTER CSeq on the same Call-ID
+  without extending the wait. Expiry defaults to 3600 seconds. Zero
+  unregisters. File cleanup leaves registrations alone.
+  See [examples/register.lua](examples/register.lua)
   for playing both endpoints explicitly in one script.
 - Answer a 401 with Authorization and a 407 with Proxy-Authorization.
   `sip.Authorize` selects the first supported Digest challenge in wire

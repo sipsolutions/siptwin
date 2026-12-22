@@ -607,22 +607,27 @@ bob:reply(bob:expect("INVITE"), 200)
 local ok = alice:expect(200)
 `
 
+// TestHangup checks what the UAs send when a file fails or passes.
 func TestHangup(t *testing.T) {
 	for _, c := range []struct {
 		name, code string
 		want       Status
-		cleanup    bool
+		cleanup    string
 	}{
-		{"no response", outgoingCall + `alice:expect { 100, timeout = 20 }`, Fail, false},
-		{"failed check", answeredCall + `check(false, "failed")`, Fail, true},
-		{"script error", answeredCall + `error("broken script")`, Error, true},
-		{"passed", answeredCall, Pass, false},
+		{"INVITE never taken", outgoingCall + `alice:expect { 100, timeout = 20 }`, Fail, "487 Request Terminated (INVITE)"},
+		{"failed check", answeredCall + `check(false, "failed")`, Fail, "BYE sip:"},
+		{"script error", answeredCall + `error("broken script")`, Error, "BYE sip:"},
+		{"passed", answeredCall, Pass, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res, log := runLua(t, c.code)
 			wantStatus(t, res, log, c.want)
-			if strings.Contains(log, "ending the calls left up") != c.cleanup {
-				t.Errorf("want cleanup = %t\n%s", c.cleanup, log)
+			if c.cleanup == "" {
+				if strings.Contains(log, "BYE sip:") {
+					t.Errorf("unexpected BYE after PASS\n%s", log)
+				}
+			} else if !strings.Contains(log, c.cleanup) {
+				t.Errorf("missing %q\n%s", c.cleanup, log)
 			}
 		})
 	}

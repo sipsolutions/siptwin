@@ -247,6 +247,8 @@ local bob = ua { name = "bob", bind = ":5070", remote = vars.sut }
 bob:register { user = "1001", password = vars.password }
 ```
 
+`register` matches the Call-ID, CSeq and top Via branch of the REGISTER it sent. It logs and skips responses to earlier REGISTERs with the same Call-ID and a lower CSeq.
+
 When the SUT answers 401 or 407, `register` sends the REGISTER again with digest credentials: MD5, SHA-256 or SHA-512-256 (RFC 8760), from the first challenge that offers one of them. For other requests, the script answers the challenge with `m:authorize(challenge, user, password)`, as [examples/register.lua](examples/register.lua) does.
 
 To play the registrar or the carrier of a SUT that authenticates, challenge its request and check the credentials of the next one:
@@ -318,7 +320,8 @@ The top of the file lists the addresses that `-v` can change: `a` and `b` for th
 - **Automatic answers.** A UA answers OPTIONS pings with 200 by default. With `auto_answer = true`, it also answers INFO, NOTIFY, OPTIONS and UPDATE in active dialogs, even while the script sleeps. A dialog is active from the 2xx to its initial INVITE until the final response to its BYE. The Call-ID and both tags must match. Automatically answered requests appear in the log with `(answered 200 automatically)` and never reach `expect`.
 - **UPDATE and session timers.** An automatic 200 preserves the UA's advertised Contact. The script handles UPDATE with SDP and requests that require unsupported extensions. For a session refresh, the UA answers automatically only when the peer supports `timer`, the interval is at least 90 seconds and the peer can remain the refresher (`refresher=uac` or omitted).
 - **Stray messages.** Late messages that belong to no test, such as those of an earlier file, are logged and ignored.
-- **Calls left up.** When a file fails or stops with a call still up, siptwin ends it before the next file (CANCEL, 487, BYE, and the missing ACKs). It sends CANCEL for a pending outgoing INVITE only after a provisional response such as 100 Trying or 180 Ringing. If no response arrived, it moves on without waiting.
+- **Calls left up.** When a file fails or stops, siptwin drains queued messages and rejects pending incoming INVITEs with 487. It cancels a pending outgoing INVITE only after a provisional response such as 100 Trying or 180 Ringing. If no response arrived, it moves on without waiting.
+- **Established dialogs.** During cleanup, siptwin sends any missing ACKs and ends each answering fork with its own BYE. The BYE uses the latest Contact from a successful INVITE, re-INVITE or UPDATE, including an UPDATE accepted by `auto_answer`.
 
 
 ## API reference

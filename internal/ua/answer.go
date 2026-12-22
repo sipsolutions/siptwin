@@ -30,8 +30,8 @@ func dialogOf(m *sip.Message, sent bool) dialog {
 }
 
 // dialogs is shared by the script and the reader. Only the initial
-// INVITE can open one. A successful re-INVITE or UPDATE can change the
-// local Contact while the dialog is active.
+// INVITE can open one. A successful re-INVITE or UPDATE can change
+// either Contact while the dialog is active.
 type dialogs struct {
 	mu       sync.Mutex
 	requests map[dialogTransaction]dialogRequest
@@ -50,8 +50,11 @@ type dialogRequest struct {
 }
 
 type dialogState struct {
-	contact string
-	ended   bool
+	contact    string // the UA's Contact header for automatic replies
+	target     string // the SUT's Contact URI for BYE
+	localCSeq  int    // latest successful refresh sent by the UA
+	remoteCSeq int    // latest successful refresh sent by the SUT
+	ended      bool
 }
 
 func newDialogs() *dialogs {
@@ -100,22 +103,41 @@ func (ds *dialogs) track(m *sip.Message, sent bool) {
 	} else if !seen || state.ended {
 		return
 	}
-	// Use the Contact from the message we sent.
-	contact := req.contact
-	if sent {
-		contact = m.Get("Contact")
-	}
-	if contact != "" {
-		state.contact = contact
-	}
+	state.refresh(key, req.contact, m.Get("Contact"))
 	ds.states[d] = state
 }
 
-func (ds *dialogs) localContact(d dialog) (string, bool) {
+// refresh keeps a late 2xx from undoing a newer target refresh. Each
+// side numbers its own requests independently.
+func (state *dialogState) refresh(req dialogTransaction, requestContact, responseContact string) {
+	n := req.tx.CSeq
+	local, remote := requestContact, responseContact
+	if req.sent {
+		if n < state.localCSeq {
+			return
+		}
+		state.localCSeq = n
+	} else {
+		if n < state.remoteCSeq {
+			return
+		}
+		state.remoteCSeq = n
+		local, remote = responseContact, requestContact
+	}
+	if local != "" {
+		state.contact = local
+	}
+	if uri := sip.AddrURI(remote); uri != "" {
+		state.target = uri
+	}
+}
+
+// active returns the dialog's Contacts and whether the dialog is active.
+func (ds *dialogs) active(d dialog) (dialogState, bool) {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	state, ok := ds.states[d]
-	return state.contact, ok && !state.ended
+	return state, ok && !state.ended
 }
 
 // autoAnswer returns the 200 OK the reader sends for m, or nil when m
@@ -130,10 +152,10 @@ func (u *UA) autoAnswer(m *sip.Message) *sip.Message {
 			return sip.NewResponse(m, 200, "", u.optionsTag)
 		}
 		return nil
-	case u.dialogs == nil:
+	case !u.opts.AutoAnswer:
 		return nil
 	}
-	contact, active := u.dialogs.localContact(dialogOf(m, false))
+	state, active := u.dialogs.active(dialogOf(m, false))
 	if !active {
 		return nil
 	}
@@ -144,7 +166,7 @@ func (u *UA) autoAnswer(m *sip.Message) *sip.Message {
 		}
 		return sip.NewResponse(m, 200, "", "")
 	case "UPDATE":
-		return u.answerUpdate(m, contact)
+		return u.answerUpdate(m, state.contact)
 	default:
 		return nil
 	}
@@ -192,6 +214,7 @@ func (u *UA) answerUpdate(m *sip.Message, contact string) *sip.Message {
 func (u *UA) answer(req, resp *sip.Message, src netip.AddrPort) {
 	resp.UpdateContentLength()
 	datagram := resp.Bytes()
+	u.dialogs.track(resp, true)
 	if u.opts.AutoRetransmit {
 		u.record(datagram, resp, src)
 	}

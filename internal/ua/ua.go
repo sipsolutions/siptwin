@@ -52,7 +52,7 @@ type UA struct {
 	closeOnce  sync.Once
 	wg         sync.WaitGroup
 	rt         *retransmissions
-	dialogs    *dialogs // only when AutoAnswer is enabled (answer.go)
+	dialogs    *dialogs // Contacts for automatic replies and cleanup (answer.go)
 
 	// Script goroutine only.
 	callID     string
@@ -103,11 +103,9 @@ func New(opts Options) (*UA, error) {
 		inbox:      make(chan Incoming, 256),
 		done:       make(chan struct{}),
 		rt:         newRetransmissions(),
+		dialogs:    newDialogs(),
 		known:      make(map[string]bool),
 		requestSrc: make(map[sip.TxKey]netip.AddrPort),
-	}
-	if opts.AutoAnswer {
-		u.dialogs = newDialogs()
 	}
 	u.NewCall()
 	u.wg.Go(u.read)
@@ -208,9 +206,7 @@ func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 // SUT's answer cannot come first.
 func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
 	if m != nil {
-		if u.dialogs != nil {
-			u.dialogs.track(m, true)
-		}
+		u.dialogs.track(m, true)
 		if u.opts.AutoRetransmit {
 			u.record(datagram, m, dst)
 		}
@@ -276,12 +272,12 @@ func (u *UA) read() {
 				continue
 			}
 		}
+		if !copied {
+			u.dialogs.track(m, false)
+		}
 		if resp := u.autoAnswer(m); resp != nil {
 			u.answer(m, resp, src)
 			continue
-		}
-		if u.dialogs != nil && !copied {
-			u.dialogs.track(m, false)
 		}
 		select {
 		case u.inbox <- Incoming{Msg: m, Src: src, At: at, Retransmitted: copied}:

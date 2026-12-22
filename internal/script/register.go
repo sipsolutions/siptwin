@@ -23,6 +23,8 @@ type registration struct {
 //
 // It sends a REGISTER and waits for the 200. When the registrar answers
 // with a 401 or 407, it sends the REGISTER again with digest credentials.
+// Every REGISTER of the UA has the same Call-ID, so a late response to an
+// earlier one is skipped by its CSeq number.
 func (e *Env) uaRegister(L *lua.LState) int {
 	a := checkUA(L, 1)
 	opts := L.CheckTable(2)
@@ -49,7 +51,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 		a.reg.callID, a.reg.tag = sip.NewID(), sip.NewID()
 	}
 
-	send := func(challenge *sip.Message) {
+	attempt := func(challenge *sip.Message) ua.Incoming {
 		a.reg.cseq++
 		m := registerRequest(a, user, domain, expires)
 		applyOptions(L, e.newRenderer(L, a, nil), m, opts)
@@ -64,9 +66,8 @@ func (e *Env) uaRegister(L *lua.LState) int {
 		if _, err := a.sip.Send(m.Bytes(), m, dst); err != nil {
 			L.RaiseError("%v", err)
 		}
-	}
-
-	expect := func() ua.Incoming {
+		tx := m.TxKey()
+		spec.Transaction = &tx
 		in, err := a.sip.Expect(e.ctx, spec)
 		if err != nil {
 			e.expectFailed(L, "register: "+err.Error())
@@ -74,11 +75,9 @@ func (e *Env) uaRegister(L *lua.LState) int {
 		return in
 	}
 
-	send(nil)
-	in := expect()
+	in := attempt(nil)
 	if in.Msg.StatusCode() != 200 {
-		send(in.Msg)
-		in = expect()
+		in = attempt(in.Msg)
 		if in.Msg.StatusCode() != 200 {
 			e.failNow(L, fmt.Sprintf("register: %s refused the credentials of %s", in.Msg.Summary(), user))
 		}

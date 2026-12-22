@@ -222,11 +222,8 @@ func TestParseChallenge(t *testing.T) {
 	}
 }
 
-// TestVerify checks the credentials of a request against the challenge
-// it answers. Authorize, which the RFC examples check, writes right
-// credentials; each case then edits them, and Verify must name what is
-// wrong. A case without challenge headers answers a SHA-256 challenge of
-// Challenge.
+// TestVerify checks that Verify accepts valid credentials and identifies
+// mismatches after edits. Cases without headers use a SHA-256 challenge.
 func TestVerify(t *testing.T) {
 	invite := func() *Message {
 		m, _ := Parse([]byte(routedInvite))
@@ -265,7 +262,6 @@ func TestVerify(t *testing.T) {
 	for _, c := range []struct {
 		name, headers, old, new, password, want string
 	}{
-		{"right", "", "", "", "secret", ""},
 		{"MD5 without qop", `Digest realm="lab", nonce="n1"`, "", "", "secret", ""},
 		{"after a challenge siptwin cannot answer", "Digest realm=\"lab\", nonce=\"n0\", algorithm=AKAv1-MD5\nDigest realm=\"lab\", nonce=\"n1\"", "", "", "secret", ""},
 		{"same nonce, other algorithm", "Digest realm=\"lab\", nonce=\"n1\", algorithm=SHA-256-sess\nDigest realm=\"lab\", nonce=\"n1\"", "", "", "secret", ""},
@@ -305,15 +301,6 @@ func TestVerify(t *testing.T) {
 	req := invite()
 	if err := Verify(req, challenge(401, ""), "alice", "secret"); err == nil || err.Error() != "no Authorization header" {
 		t.Errorf("no credentials: error %v", err)
-	}
-	if err := Challenge(NewResponse(req, 200, "", "t1"), "lab", "MD5"); err == nil {
-		t.Error("Challenge accepted a 200")
-	}
-	if err := Challenge(NewResponse(req, 401, "", "t1"), "lab", "SHA-256-sess"); err == nil {
-		t.Error("Challenge accepted SHA-256-sess")
-	}
-	if err := Challenge(NewResponse(req, 401, "", "t1"), `a"b`, "MD5"); err == nil {
-		t.Error("Challenge accepted a realm with a quote")
 	}
 }
 

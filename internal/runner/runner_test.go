@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -358,26 +357,7 @@ log("not reached")
 	}
 }
 
-func TestOptionalExpectRejectsString(t *testing.T) {
-	res, log := runLua(t, setup+`bob:expect { "MESSAGE", timeout = 0, optional = "false" }`)
-	wantStatus(t, res, log, Error)
-	if !strings.Contains(res.Err, `optional must be true or false, got "false"`) {
-		t.Errorf("unexpected error: %s", res.Err)
-	}
-}
-
-func TestUABooleanOptionsRejectStrings(t *testing.T) {
-	for _, name := range []string{"auto_options", "auto_answer", "auto_retransmit"} {
-		t.Run(name, func(t *testing.T) {
-			res, log := runLua(t, fmt.Sprintf(`ua { name = "bob", %s = "false" }`, name))
-			wantStatus(t, res, log, Error)
-			if !strings.Contains(res.Err, name+` must be true or false, got "false"`) {
-				t.Errorf("unexpected error: %s", res.Err)
-			}
-		})
-	}
-}
-
+// TestInvalidOptions checks that invalid Lua options raise ERROR and name the problem.
 func TestInvalidOptions(t *testing.T) {
 	const prelude = setup + `
 local tpl = "MESSAGE sip:bob@x SIP/2.0\n"
@@ -386,7 +366,11 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 `
 	for _, c := range []struct{ name, script, want string }{
 		{"remote", `ua { name = "carol", remote = false }`, "remote must be a string"},
+		{"auto_options", `ua { name = "carol", auto_options = "false" }`, `auto_options must be true or false, got "false"`},
+		{"auto_answer", `ua { name = "carol", auto_answer = "false" }`, `auto_answer must be true or false, got "false"`},
+		{"auto_retransmit", `ua { name = "carol", auto_retransmit = "false" }`, `auto_retransmit must be true or false, got "false"`},
 		{"method", `bob:expect { 200, method = false, timeout = 0 }`, "method must be a string"},
+		{"optional", `bob:expect { "MESSAGE", timeout = 0, optional = "false" }`, `optional must be true or false, got "false"`},
 		{"skip", `bob:expect { 200, skip = 180, timeout = 0 }`, "skip must be a table"},
 		{"skip entry", `bob:expect { 200, skip = {false}, timeout = 0 }`, "skip entries must be methods or statuses"},
 		{"send raw", `alice:send(tpl, nil, {raw = "false"})`, `raw must be true or false, got "false"`},
@@ -903,40 +887,20 @@ alice.rtp:stop()
 	wantStatus(t, res, log, Pass)
 }
 
+// TestRTPStartUsesExplicitCodec checks that selecting PCMU overrides
+// the preference for PCMA on the first compatible audio stream.
 func TestRTPStartUsesExplicitCodec(t *testing.T) {
-	const script = setup + `
+	res, log := runLua(t, setup+`
 local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio 4000 RTP/AVP 18\nm=audio " ..
   bob.rtp_port .. " RTP/AVP 0 8\n")
 alice.rtp:start { to = target, codec = 0 }
 sleep(80)
 alice.rtp:stop()
-check(bob.rtp:stats().received > 0, "bob got no RTP on the G.711 stream")
-`
-	var payloadTypes []byte
-	var payloadTypesMu sync.Mutex
-	var log bytes.Buffer
-	file := filepath.Join(t.TempDir(), "rtp.lua")
-	if err := os.WriteFile(file, []byte(script), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	res := New(Options{Log: &log, Tap: func(_ time.Time, _, _ netip.AddrPort, packet []byte) {
-		if len(packet) >= 12 && packet[0]>>6 == 2 {
-			payloadTypesMu.Lock()
-			payloadTypes = append(payloadTypes, packet[1]&0x7f)
-			payloadTypesMu.Unlock()
-		}
-	}}).Run(t.Context(), file)
-	wantStatus(t, res, log.String(), Pass)
-	payloadTypesMu.Lock()
-	defer payloadTypesMu.Unlock()
-	if len(payloadTypes) == 0 {
-		t.Fatal("no RTP packets were captured")
-	}
-	for _, pt := range payloadTypes {
-		if pt != 0 {
-			t.Errorf("RTP payload type %d, want negotiated PCMU (0)", pt)
-		}
-	}
+local st = bob.rtp:stats()
+check(st.received > 0, "bob got no RTP on the G.711 stream")
+check(st.payload_types[0] == st.received, "expected only PCMU, got " .. st.payload_types[0] .. " of " .. st.received .. " packets")
+`)
+	wantStatus(t, res, log, Pass)
 }
 
 func TestRTPStartRejectsUnmatchedCodec(t *testing.T) {

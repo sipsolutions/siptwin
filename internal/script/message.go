@@ -42,18 +42,18 @@ func checkMessage(L *lua.LState, n int) *messageObj {
 
 func openMessage(L *lua.LState) {
 	methods := map[string]lua.LGFunction{
-		"header":      msgHeader,
-		"headers":     msgHeaders,
-		"copy":        msgCopy,
-		"param":       msgParam,
-		"uri_param":   msgURIParam,
-		"contact_uri": msgContactURI,
-		"branch":      msgBranch,
-		"route_set":   msgRouteSet,
-		"set":         msgSet,
-		"add":         msgAdd,
-		"remove":      msgRemove,
-		"authorize":   msgAuthorize,
+		"header":      maxArgs(3, msgHeader),
+		"headers":     maxArgs(2, msgHeaders),
+		"copy":        maxArgs(2, msgCopy),
+		"param":       maxArgs(3, msgParam),
+		"uri_param":   maxArgs(3, msgURIParam),
+		"contact_uri": maxArgs(1, msgContactURI),
+		"branch":      maxArgs(1, msgBranch),
+		"route_set":   maxArgs(1, msgRouteSet),
+		"set":         maxArgs(3, msgSet),
+		"add":         maxArgs(3, msgAdd),
+		"remove":      maxArgs(2, msgRemove),
+		"authorize":   maxArgs(4, msgAuthorize),
 	}
 	mt := L.NewTypeMetatable("message")
 	mt.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {

@@ -51,17 +51,17 @@ func (e *Env) Open(ctx context.Context, L *lua.LState) {
 	e.stop = L.NewUserData()
 	e.templates = make(map[string]*lua.LFunction)
 
-	L.SetGlobal("ua", L.NewFunction(e.newUA))
-	L.SetGlobal("sleep", L.NewFunction(e.sleep))
+	L.SetGlobal("ua", L.NewFunction(maxArgs(1, e.newUA)))
+	L.SetGlobal("sleep", L.NewFunction(maxArgs(1, e.sleep)))
 	L.SetGlobal("log", L.NewFunction(e.log))
-	L.SetGlobal("check", L.NewFunction(e.check))
-	L.SetGlobal("check_header", L.NewFunction(e.checkHeader))
-	L.SetGlobal("check_header_match", L.NewFunction(e.checkHeaderMatch))
-	L.SetGlobal("check_no_header", L.NewFunction(e.checkNoHeader))
-	L.SetGlobal("check_body", L.NewFunction(e.checkBody))
-	L.SetGlobal("check_no_body", L.NewFunction(e.checkNoBody))
-	L.SetGlobal("check_auth", L.NewFunction(e.checkAuth))
-	L.SetGlobal("fail", L.NewFunction(e.fail))
+	L.SetGlobal("check", L.NewFunction(maxArgs(2, e.check)))
+	L.SetGlobal("check_header", L.NewFunction(maxArgs(3, e.checkHeader)))
+	L.SetGlobal("check_header_match", L.NewFunction(maxArgs(3, e.checkHeaderMatch)))
+	L.SetGlobal("check_no_header", L.NewFunction(maxArgs(2, e.checkNoHeader)))
+	L.SetGlobal("check_body", L.NewFunction(maxArgs(2, e.checkBody)))
+	L.SetGlobal("check_no_body", L.NewFunction(maxArgs(2, e.checkNoBody)))
+	L.SetGlobal("check_auth", L.NewFunction(maxArgs(4, e.checkAuth)))
+	L.SetGlobal("fail", L.NewFunction(maxArgs(1, e.fail)))
 
 	vars := L.NewTable()
 	for k, v := range e.Vars {
@@ -140,6 +140,21 @@ func interrupted(L *lua.LState) {
 
 func milliseconds(ms lua.LNumber) time.Duration {
 	return time.Duration(float64(ms) * float64(time.Millisecond))
+}
+
+// maxArgs wraps fn so that an argument after the first n raises an error,
+// as an unknown option does: Lua drops it silently otherwise. n counts the
+// object of a method, as Lua's argument numbers do. A trailing nil is
+// allowed.
+func maxArgs(n int, fn lua.LGFunction) lua.LGFunction {
+	return func(L *lua.LState) int {
+		for i := n + 1; i <= L.GetTop(); i++ {
+			if L.Get(i) != lua.LNil {
+				L.ArgError(i, "unexpected argument")
+			}
+		}
+		return fn(L)
+	}
 }
 
 // checkOptions catches misspelled options before they silently select a default.

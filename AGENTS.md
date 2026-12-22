@@ -145,6 +145,9 @@ hide the original failure.
   `optional = "false"` must raise ERROR. Unknown options and fields also
   raise ERROR. A known field can legitimately be `nil`, such as `m.status`
   on a request or `m.time` on an unsent message.
+- Register every binding except `log` through `maxArgs`, so an argument
+  it does not take raises ERROR. Lua drops it silently otherwise, as with
+  `a:expect("BYE", { timeout = 10 })`. A trailing `nil` is allowed.
 - Compile each `{{ expression }}` once per file. Resolve names in the table
   passed to `send` or `render`, then UA built-ins, then globals. Pass locals
   explicitly, as in `alice:send(tpl, { ok = ok })`. The Lua debug API can

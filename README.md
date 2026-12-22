@@ -328,7 +328,7 @@ The top of the file lists the addresses that `-v` can change: `a` and `b` for th
 
 ## API reference
 
-All times are in milliseconds. Omit an option or set it to `nil` to use its default. Unknown options, invalid option types and unknown fields raise a script error. Optional fields such as `status` on a request can be `nil`.
+All times are in milliseconds. Omit an option or set it to `nil` to use its default. Unknown options, invalid option types, unknown fields and arguments beyond those a function takes raise a script error, except a trailing `nil`. Optional fields such as `status` on a request can be `nil`.
 
 
 ### User agents

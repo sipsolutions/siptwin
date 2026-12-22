@@ -15,10 +15,10 @@ import (
 
 func (e *Env) openRTP(L *lua.LState) {
 	methods := L.SetFuncs(L.NewTable(), map[string]lua.LGFunction{
-		"start": e.rtpStart,
-		"stop":  rtpStop,
-		"stats": rtpStats,
-		"dtmf":  e.rtpDTMF,
+		"start": maxArgs(2, e.rtpStart),
+		"stop":  maxArgs(1, rtpStop),
+		"stats": maxArgs(1, rtpStats),
+		"dtmf":  maxArgs(3, e.rtpDTMF),
 	})
 	rtpMT := L.NewTypeMetatable("rtp")
 	rtpMT.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {

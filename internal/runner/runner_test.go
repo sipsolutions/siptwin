@@ -457,6 +457,34 @@ check(alice.rtp:stats().src == nil, "stats before any packet")
 	}
 }
 
+// TestExtraArguments checks that an argument a function does not take
+// raises ERROR rather than being dropped, and that a trailing nil is
+// allowed.
+func TestExtraArguments(t *testing.T) {
+	res, log := runLua(t, setup+`
+local req = alice:render("MESSAGE sip:bob@x SIP/2.0\n", nil, nil)
+check(req.method == "MESSAGE", "render", nil)
+`)
+	wantStatus(t, res, log, Pass)
+
+	for _, c := range []struct{ name, script, want string }{
+		{"method", `bob:expect("MESSAGE", { timeout = 10 })`, "bad argument #3 to expect (unexpected argument)"},
+		{"function", `check(true, "ok", "extra")`, "bad argument #3 to check (unexpected argument)"},
+		{"module function", `sdp.parse("v=0", nil, "extra")`, "bad argument #3 to parse (unexpected argument)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, log := runLua(t, setup+c.script+"\nlog(\"not reached\")")
+			wantStatus(t, res, log, Error)
+			if !strings.Contains(res.Err, c.want) {
+				t.Errorf("error %q, want %q", res.Err, c.want)
+			}
+			if strings.Contains(log, "not reached") {
+				t.Error("an extra argument must stop the file")
+			}
+		})
+	}
+}
+
 // TestChallenge checks a:challenge and check_auth: bob asks alice to
 // authenticate her INVITE, with a 407 by default, and checks the
 // credentials she answers with against the password bob expects.

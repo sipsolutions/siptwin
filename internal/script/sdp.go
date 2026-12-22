@@ -36,11 +36,15 @@ func checkMedia(L *lua.LState, n int) *sdp.Media {
 // openSDP installs the sdp module and the sdp and media objects.
 func openSDP(L *lua.LState) {
 	L.SetGlobal("sdp", L.SetFuncs(L.NewTable(), map[string]lua.LGFunction{
-		"parse":  sdpParse,
-		"answer": sdpAnswer,
+		"parse":  maxArgs(1, sdpParse),
+		"answer": maxArgs(2, sdpAnswer),
 	}))
 
-	sdpMethods := map[string]lua.LGFunction{"get": sdpGet, "set": sdpSet, "add": sdpAdd}
+	sdpMethods := map[string]lua.LGFunction{
+		"get": maxArgs(2, sdpGet),
+		"set": maxArgs(3, sdpSet),
+		"add": maxArgs(2, sdpAdd),
+	}
 	mt := L.NewTypeMetatable("sdp")
 	mt.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {
 		s := checkSDP(L, 1)
@@ -69,11 +73,11 @@ func openSDP(L *lua.LState) {
 	}))
 
 	mediaMethods := map[string]lua.LGFunction{
-		"get":         mediaGet,
-		"set":         mediaSet,
-		"add":         mediaAdd,
-		"set_attr":    mediaSetAttr,
-		"remove_attr": mediaRemoveAttr,
+		"get":         maxArgs(2, mediaGet),
+		"set":         maxArgs(3, mediaSet),
+		"add":         maxArgs(2, mediaAdd),
+		"set_attr":    maxArgs(3, mediaSetAttr),
+		"remove_attr": maxArgs(2, mediaRemoveAttr),
 	}
 	mediaMT := L.NewTypeMetatable("sdp.media")
 	mediaMT.RawSetString("__index", L.NewFunction(func(L *lua.LState) int {

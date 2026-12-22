@@ -93,6 +93,8 @@ func parseFlags(fs *pflag.FlagSet, args []string, stderr io.Writer) (code int, o
 		if errors.Is(err, pflag.ErrHelp) {
 			return exitPass, false
 		}
+		fmt.Fprintf(stderr, "%s: %v\nUsage of %s:\n", fs.Name(), err, fs.Name())
+		fs.PrintDefaults()
 		return exitError, false
 	}
 	return 0, true

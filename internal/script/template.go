@@ -55,7 +55,7 @@ func (r *renderer) lookup(L *lua.LState) int {
 		L.Push(v)
 		return 1
 	}
-	L.RaiseError("'%s' is nil (templates see the vars table, UA values and globals: pass locals as send(tpl, {%s = %s}))", key, key, key)
+	L.RaiseError("'%s' is nil", key)
 	return 0
 }
 
@@ -69,7 +69,7 @@ func (r *renderer) builtin(key string) lua.LValue {
 		return lua.LString(r.branch)
 	case "remote_ip", "remote_port":
 		if !a.Remote().IsValid() {
-			r.L.RaiseError("UA %s has no remote (pass -v sut=host:port)", a.Name())
+			r.L.RaiseError("UA %s has no remote", a.Name())
 		}
 	}
 	v, _ := uaField(r.L, r.ua, key)

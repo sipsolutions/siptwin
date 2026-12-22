@@ -272,7 +272,7 @@ func msgAuthorize(L *lua.LState) int {
 	challenge := checkMessage(L, 2).msg
 	user := L.CheckString(3)
 	if L.Get(4) == lua.LNil {
-		L.RaiseError("authorize: no password (pass it with -v password=...)")
+		L.RaiseError("authorize: no password")
 	}
 	if err := sip.Authorize(m, challenge, user, L.CheckString(4)); err != nil {
 		L.RaiseError("%v", err)

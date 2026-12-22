@@ -194,7 +194,7 @@ func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 		}
 	}
 	if !u.remote.IsValid() {
-		return netip.AddrPort{}, fmt.Errorf("UA %s has no remote (pass -v sut=host:port)", u.opts.Name)
+		return netip.AddrPort{}, fmt.Errorf("UA %s has no remote", u.opts.Name)
 	}
 	return u.remote, nil
 }

@@ -143,8 +143,8 @@ X-Value: {{hidden}}
 ]]
 `)
 	wantStatus(t, res, log, Error)
-	if !strings.Contains(res.Err, "'hidden' is nil") || !strings.Contains(res.Err, "send(tpl, {hidden = hidden})") {
-		t.Errorf("error %q must say how to pass a local", res.Err)
+	if !strings.Contains(res.Err, "template {{hidden}}: 'hidden' is nil") {
+		t.Errorf("error %q must name the template and the local", res.Err)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -767,19 +766,10 @@ CSeq: 1 INVITE
 	}
 }
 
-// runWithRegistrar runs registrar (a script) in the background, then
-// client. Both get the registrar's address in vars.reg and "0" in
-// vars.expires for unregistering. It returns both results and logs.
+// runWithRegistrar starts the registrar and passes its bound address to
+// the client in vars.reg. It returns both results and logs.
 func runWithRegistrar(t *testing.T, registrar, client string) (Result, Result, string) {
 	t.Helper()
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := conn.LocalAddr().String()
-	conn.Close()
-	vars := map[string]string{"reg": addr, "expires": "0"}
-
 	dir := t.TempDir()
 	files := map[string]string{"registrar": registrar, "client": client}
 	for name, code := range files {
@@ -788,19 +778,31 @@ func runWithRegistrar(t *testing.T, registrar, client string) (Result, Result, s
 			t.Fatal(err)
 		}
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	var regLog, clientLog bytes.Buffer // read once both runs are over
+	ready := make(chan netip.AddrPort, 1)
 	done := make(chan Result, 1)
 	go func() {
-		done <- New(Options{Vars: vars, Log: &regLog}).Run(t.Context(), files["registrar"])
+		reg := New(Options{
+			Log:    &regLog,
+			OnBind: func(addr netip.AddrPort) { ready <- addr },
+		})
+		done <- reg.Run(ctx, files["registrar"])
+		close(ready)
 	}()
-	time.Sleep(200 * time.Millisecond) // the registrar binds first
-	res := New(Options{Vars: vars, Log: &clientLog}).Run(t.Context(), files["client"])
+	addr, ok := <-ready
+	if !ok {
+		t.Fatalf("registrar stopped before binding:\n%s", regLog.String())
+	}
+	vars := map[string]string{"reg": addr.String(), "expires": "0"}
+	res := New(Options{Vars: vars, Log: &clientLog}).Run(ctx, files["client"])
 	regRes := <-done
 	return res, regRes, clientLog.String() + "registrar:\n" + regLog.String()
 }
 
 func TestRegister(t *testing.T) {
-	const registrar = `local registrar = ua { name = "registrar", bind = vars.reg }
+	const registrar = `local registrar = ua { name = "registrar", bind = "127.0.0.1:0" }
 `
 	challenge := `registrar:reply(first, 401, { headers = { ["WWW-Authenticate"] = 'Digest realm="lab", nonce="n1", qop="auth"' } })
 `

@@ -128,6 +128,9 @@ func (e *Env) newUA(L *lua.LState) int {
 
 	obj := &uaObj{sip: a, rtp: session}
 	e.uaList = append(e.uaList, obj)
+	if e.OnBind != nil {
+		e.OnBind(a.LocalAddr())
+	}
 	ud := L.NewUserData()
 	ud.Value = obj
 	L.SetMetatable(ud, L.GetTypeMetatable("ua"))

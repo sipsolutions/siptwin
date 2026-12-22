@@ -28,6 +28,7 @@ type Env struct {
 	Vars       map[string]string
 	OldCallIDs map[string]bool // Call-IDs of earlier files; read-only
 	Tap        func(at time.Time, src, dst netip.AddrPort, datagram []byte)
+	OnBind     func(netip.AddrPort) // called by the script goroutine when a UA is ready
 	OnEvent    func(ua.Event)
 	Log        func(text string) // receives log() output and check failures
 

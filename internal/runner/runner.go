@@ -24,6 +24,7 @@ type Options struct {
 	Log     io.Writer         // where log lines go; io.Discard when nil
 	Verbose bool              // log full messages, not only first lines
 	Tap     func(at time.Time, src, dst netip.AddrPort, datagram []byte)
+	OnBind  func(netip.AddrPort) // each UA's SIP address in script order, once both sockets are open
 }
 
 // Status is the outcome of one file.
@@ -79,6 +80,7 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 		Vars:       r.opts.Vars,
 		OldCallIDs: r.oldCallIDs,
 		Tap:        r.opts.Tap,
+		OnBind:     r.opts.OnBind,
 		OnEvent:    func(ev ua.Event) { r.log.event(name, ev) },
 		Log:        func(text string) { r.log.line(name, text) },
 	}

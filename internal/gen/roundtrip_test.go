@@ -21,16 +21,6 @@ import (
 	"siptwin/internal/sip"
 )
 
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	return conn.LocalAddr().String()
-}
-
 // leg is one leg of a call: the address of the endpoint that tests the
 // SUT, and the SUT's address on that leg, as in the capture.
 type leg struct{ test, sut string }
@@ -59,6 +49,46 @@ func legLadder(msgs []Message, test, sut string) ([]string, []Message) {
 		leg = append(leg, m)
 	}
 	return lines, leg
+}
+
+// startTwin runs the SUT side until all n UAs are listening. It returns
+// the variables for the test side and the twin's eventual result.
+func startTwin(t *testing.T, ctx context.Context, file string, n int, log *bytes.Buffer) (map[string]string, <-chan runner.Result) {
+	t.Helper()
+	// Reserve the test's addresses while the twin binds its SIP and RTP
+	// sockets. The twin needs these addresses as its remotes up front.
+	testVars, twinVars := map[string]string{"password": "secret"}, map[string]string{"password": "secret"}
+	for i := range n {
+		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		name := uaNames[i]
+		testVars[bindVar(name)] = conn.LocalAddr().String()
+		twinVars[bindVar(name)] = "127.0.0.1:0"
+		twinVars[sutVar(name)] = testVars[bindVar(name)]
+	}
+
+	ready := make(chan netip.AddrPort, n)
+	twinDone := make(chan runner.Result, 1)
+	go func() {
+		twin := runner.New(runner.Options{
+			Vars:   twinVars,
+			Log:    log,
+			OnBind: func(addr netip.AddrPort) { ready <- addr },
+		})
+		twinDone <- twin.Run(ctx, file)
+		close(ready)
+	}()
+	for i := range n {
+		addr, ok := <-ready
+		if !ok {
+			t.Fatalf("twin stopped before binding %s:\n%s", uaNames[i], log.String())
+		}
+		testVars[sutVar(uaNames[i])] = addr.String()
+	}
+	return testVars, twinDone
 }
 
 // playBothSides generates two scenarios from one capture: the test of the
@@ -99,29 +129,18 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) ([][]Message, []ca
 		}
 	}
 
-	// Every leg end gets its own localhost port.
-	runAddr := map[string]string{}
-	testVars, twinVars := map[string]string{"password": "secret"}, map[string]string{"password": "secret"}
-	for i, l := range legs {
-		runAddr[l.test], runAddr[l.sut] = freeAddr(t), freeAddr(t)
-		name := uaNames[i]
-		testVars[bindVar(name)], testVars[sutVar(name)] = runAddr[l.test], runAddr[l.sut]
-		twinVars[bindVar(name)], twinVars[sutVar(name)] = runAddr[l.sut], runAddr[l.test]
-	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var twinLog, testLog bytes.Buffer // read once both runs are over
+	testVars, twinDone := startTwin(t, ctx, files["twin"], len(legs), &twinLog)
 
 	pcapPath := filepath.Join(dir, "run.pcap")
 	w, err := capture.Create(pcapPath)
 	if err != nil {
+		cancel()
+		<-twinDone
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	var twinLog, testLog bytes.Buffer // read once both runs are over
-	twinDone := make(chan runner.Result, 1)
-	go func() {
-		twinDone <- runner.New(runner.Options{Vars: twinVars, Log: &twinLog}).Run(ctx, files["twin"])
-	}()
-	time.Sleep(300 * time.Millisecond) // the twin binds before the test sends its first INVITE
 	testRes := runner.New(runner.Options{Vars: testVars, Log: &testLog, Tap: w.Tap}).Run(ctx, files["test"])
 	twinRes := <-twinDone
 	if err := w.Close(); err != nil {
@@ -139,7 +158,8 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) ([][]Message, []ca
 	var calls [][]Message
 	for i, l := range legs {
 		want, _ := legLadder(captured, l.test, l.sut)
-		got, call := legLadder(replayed, runAddr[l.test], runAddr[l.sut])
+		name := uaNames[i]
+		got, call := legLadder(replayed, testVars[bindVar(name)], testVars[sutVar(name)])
 		if len(want) == 0 || !slices.Equal(got, want) {
 			t.Fatalf("leg %d: the run differs from the capture:\n got %q\nwant %q", i+1, got, want)
 		}

@@ -310,6 +310,8 @@ The generated scenario:
 - ends with `expect_none(500)` on each UA, so an extra message from the SUT fails the test;
 - answers 401 and 407 challenges when run with `-v password=...`.
 
+The generator keeps unmatched credentials as captured, including their original URI. When several Digest credentials share a header name and realm, it keeps all of them because `authorize` would replace them with one value. Captured credentials may need editing if the SUT issues a fresh nonce.
+
 The top of the file lists the addresses that `-v` can change: `a` and `b` for the UAs, `sa` and `sb` for the SUT address each one talks to, and `sut` for all of them. Pass the same `-v` to `gen` to make them the defaults.
 
 
@@ -376,7 +378,7 @@ Use `sdp` for an SDP object or template, or `body` for a string with an optional
 | `m:param(name, p)`, `m:uri_param(name, p)` | A parameter of the header, or of the URI in it. |
 | `m:contact_uri()`, `m:branch()`, `m:route_set()` | The Contact URI, the top Via branch, the Route lines for the next requests of the dialog. |
 | `m:set(name, v)`, `m:add(name, v)`, `m:remove(name)`, `m.body = text` | Edits headers and the body. |
-| `m:authorize(challenge, user, password)` | Adds the digest credentials that answer a 401 or 407, for the first challenge with MD5, SHA-256 or SHA-512-256. |
+| `m:authorize(challenge, user, password)` | Answers the first supported Digest challenge in a 401 or 407 using MD5, SHA-256 or SHA-512-256. Replaces only Digest credentials with the same header name and realm. |
 
 
 ### SDP and RTP

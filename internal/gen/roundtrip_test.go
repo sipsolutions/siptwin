@@ -15,6 +15,7 @@ import (
 
 	"siptwin/internal/capture"
 	"siptwin/internal/runner"
+	"siptwin/internal/sip"
 )
 
 func freeAddr(t *testing.T) string {
@@ -57,10 +58,10 @@ func legLadder(msgs []Message, test, sut string) []string {
 
 // playBothSides generates two scenarios from one capture: the test of the
 // SUT, and the SUT's own twin. It runs them against each other on
-// localhost and checks the ladder leg by leg.
+// localhost, checks the ladder leg by leg and returns the replayed messages.
 // legs are listed in order of first appearance, so leg i is played by
 // uaNames[i] on both sides.
-func playBothSides(t *testing.T, ladder []packet, legs []leg) {
+func playBothSides(t *testing.T, ladder []packet, legs []leg) []Message {
 	t.Helper()
 	original := ladderDatagrams(ladder)
 
@@ -134,28 +135,35 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) {
 		want := legLadder(captured, l.test, l.sut)
 		got := legLadder(replayed, runAddr[l.test], runAddr[l.sut])
 		if len(want) == 0 || !slices.Equal(got, want) {
-			t.Errorf("leg %d: the run differs from the capture:\n got %q\nwant %q", i+1, got, want)
+			t.Fatalf("leg %d: the run differs from the capture:\n got %q\nwant %q", i+1, got, want)
 		}
 	}
+	return replayed
 }
 
+// TestReplay checks the SIP traffic of generated scenarios on loopback.
 func TestReplay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("replays calls at capture timing")
 	}
-	for _, tt := range []struct {
-		name   string
-		ladder []packet
-		legs   []leg
-	}{
-		{"answered call", basicCall, []leg{{test: alice, sut: sut}}},
-		{"digest challenge and PRACK", authenticatedCall, []leg{{test: alice, sut: sut}}},
-		{"two legs with early media and cancellation", platform, []leg{
+	t.Run("answered call", func(t *testing.T) {
+		playBothSides(t, basicCall, []leg{{test: alice, sut: sut}})
+	})
+	t.Run("digest challenge and PRACK", func(t *testing.T) {
+		msgs := playBothSides(t, authenticatedCall, []leg{{test: alice, sut: sut}})
+		// The ladder starts with INVITE, 407, ACK, then the retry.
+		challenge, retry := msgs[1].SIP, msgs[3].SIP
+		values := retry.Values("Proxy-Authorization")
+		if len(values) != 2 || !slices.Contains(values, edgeCredentials) {
+			t.Error("the retry must keep the edge proxy's credentials alongside the SUT's")
+		}
+		if err := sip.Verify(retry, challenge, "alice", "secret"); err != nil {
+			t.Errorf("credentials for the SUT: %v", err)
+		}
+	})
+	t.Run("two legs with early media and cancellation", func(t *testing.T) {
+		playBothSides(t, platform, []leg{
 			{test: carrier, sut: b2buaA}, {test: proxy, sut: b2buaB},
-		}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			playBothSides(t, tt.ladder, tt.legs)
 		})
-	}
+	})
 }

@@ -605,8 +605,12 @@ Content-Length: N
 `},
 }
 
-// authenticatedCall retries its INVITE after a 407, then acknowledges the
-// reliable 183 with PRACK before the final 200.
+// The edge proxy's challenge preceded the capture. Its credentials
+// include the captured Request-URI and must survive the SUT's 407.
+const edgeCredentials = `Digest username="alice", realm="edge.example", nonce="edge1", uri="sip:+33123456@10.0.0.2:5060", response="9913600ad1304a80007b889061eee20b", algorithm=MD5`
+
+// authenticatedCall retries its INVITE with credentials for both proxies,
+// then acknowledges the reliable 183 with PRACK before the final 200.
 var authenticatedCall = []packet{
 	{0, alice, sut, `INVITE sip:+33123456@10.0.0.2:5060 SIP/2.0
 Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-d1
@@ -656,6 +660,7 @@ Call-ID: call-d
 CSeq: 2 INVITE
 Contact: <sip:alice@10.0.0.1:5060>
 Supported: 100rel
+Proxy-Authorization: ` + edgeCredentials + `
 Proxy-Authorization: Digest username="alice", realm="sut.example", nonce="abc123", uri="sip:+33123456@10.0.0.2:5060", response="00112233445566778899aabbccddeeff", algorithm=MD5, qop=auth, nc=00000001, cnonce="c1"
 Content-Type: application/sdp
 Content-Length: N
@@ -723,6 +728,7 @@ From: <sip:alice@10.0.0.1>;tag=alice-tag
 To: <sip:+33123456@10.0.0.2>;tag=s1
 Call-ID: call-d
 CSeq: 2 ACK
+Proxy-Authorization: ` + edgeCredentials + `
 Proxy-Authorization: Digest username="alice", realm="sut.example", nonce="abc123", uri="sip:+33123456@10.0.0.2:5060", response="00112233445566778899aabbccddeeff", algorithm=MD5, qop=auth, nc=00000001, cnonce="c1"
 Content-Length: N
 

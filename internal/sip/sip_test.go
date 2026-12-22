@@ -321,18 +321,17 @@ func TestVerifyMultipleRealms(t *testing.T) {
 	req := &Message{StartLine: "INVITE sip:bob@example.com SIP/2.0"}
 	challenge := NewResponse(req, 407, "", "t1")
 	// A forking proxy combines both challenges in one 407. The retry
-	// carries one set of credentials for each realm.
+	// carries one set of credentials for each realm: authorizing for the
+	// second realm keeps those for the first.
 	for _, user := range []string{"alice", "bob"} {
 		ch := NewResponse(req, 407, "", "t1")
 		if err := Challenge(ch, user+".example.com", "SHA-256"); err != nil {
 			t.Fatal(err)
 		}
-		retry := req.Clone()
-		if err := Authorize(retry, ch, user, "secret"); err != nil {
+		if err := Authorize(req, ch, user, "secret"); err != nil {
 			t.Fatal(err)
 		}
 		challenge.Add("Proxy-Authenticate", ch.Get("Proxy-Authenticate"))
-		req.Add("Proxy-Authorization", retry.Get("Proxy-Authorization"))
 	}
 	for _, user := range []string{"alice", "bob"} {
 		if err := Verify(req, challenge, user, "secret"); err != nil {
@@ -357,13 +356,23 @@ func TestAuthorize(t *testing.T) {
 		return m
 	}
 
-	// A 407 with qop and opaque: Proxy-Authorization.
+	// A 407 replaces stale Digest credentials in place, keeping other
+	// realms and schemes.
 	req := invite()
+	atlanta := req.Get("Proxy-Authorization")
+	const basic = `Basic realm="biloxi.example.com"`
+	req.Add("Proxy-Authorization", `Digest realm="biloxi.example.com", nonce="stale"`)
+	req.Add("Proxy-Authorization", basic)
+	req.Add("Proxy-Authorization", `digest realm="biloxi.example.com", nonce="older"`)
 	c407 := challenge("407 Proxy Authentication Required", `Proxy-Authenticate: Digest realm="biloxi.example.com", nonce="n1", opaque="o1", algorithm=MD5, qop="auth,auth-int"`+"\n")
 	if err := Authorize(req, c407, "alice", "secret"); err != nil {
 		t.Fatal(err)
 	}
-	got := req.Get("Proxy-Authorization")
+	values := req.Values("Proxy-Authorization")
+	if len(values) != 3 || values[0] != atlanta || values[2] != basic {
+		t.Fatalf("Proxy-Authorization %q, want %q, the new credentials, %q", values, atlanta, basic)
+	}
+	got := values[1]
 	_, after, _ := strings.Cut(got, `cnonce="`)
 	cnonce, _, _ := strings.Cut(after, `"`)
 	parsed := digestChallenge{realm: "biloxi.example.com", nonce: "n1", qop: true, algorithm: "MD5"}
@@ -373,9 +382,8 @@ func TestAuthorize(t *testing.T) {
 		t.Errorf("Proxy-Authorization:\n got %s\nwant %s", got, want)
 	}
 
-	// 401s: Authorization, which replaces the earlier one. The topmost
-	// supported challenge wins (RFC 8760 section 2.4); no algorithm is MD5,
-	// and a SHA challenge without qop is answered with qop auth (section 2.6).
+	// For a 401 the first supported challenge wins (RFC 8760 section 2.4).
+	// The default algorithm is MD5. SHA without qop uses auth (section 2.6).
 	// The expected response comes from response(), which TestDigestResponse
 	// checks against the RFC examples.
 	const uri = "sip:bob@biloxi.example.com"
@@ -396,19 +404,16 @@ func TestAuthorize(t *testing.T) {
 			digestChallenge{realm: "r", nonce: "n4", algorithm: "SHA-512-256", qop: true},
 			`Digest username="alice", realm="r", nonce="n4", uri="` + uri + `", response="{response}", algorithm=SHA-512-256, qop=auth, nc=00000001, cnonce="{cnonce}"`},
 	} {
-		req.Set("Authorization", "old")
+		req := invite()
 		if err := Authorize(req, challenge("401 Unauthorized", c.headers), "alice", "secret"); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		got := req.Values("Authorization")
-		if len(got) != 1 {
-			t.Fatalf("%s: Authorization %q, want one value", c.name, got)
-		}
-		_, after, _ := strings.Cut(got[0], `cnonce="`)
+		got := req.Get("Authorization")
+		_, after, _ := strings.Cut(got, `cnonce="`)
 		cnonce, _, _ := strings.Cut(after, `"`)
 		response := c.answered.response("INVITE", uri, "alice", "secret", "00000001", cnonce)
-		if want := strings.NewReplacer("{response}", response, "{cnonce}", cnonce).Replace(c.want); got[0] != want {
-			t.Errorf("%s: Authorization:\n got %s\nwant %s", c.name, got[0], want)
+		if want := strings.NewReplacer("{response}", response, "{cnonce}", cnonce).Replace(c.want); got != want {
+			t.Errorf("%s: Authorization:\n got %s\nwant %s", c.name, got, want)
 		}
 	}
 

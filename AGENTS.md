@@ -288,7 +288,9 @@ next file starts.
   for playing both endpoints explicitly in one script.
 - Answer a 401 with Authorization and a 407 with Proxy-Authorization.
   `sip.Authorize` selects the first supported Digest challenge in wire
-  order. Support MD5 (also the default), SHA-256 and SHA-512-256. Use
+  order. Its credentials replace earlier Digest credentials in that header
+  for the same realm and leave those for other realms (RFC 3261 section
+  22.3). Support MD5 (also the default), SHA-256 and SHA-512-256. Use
   `qop=auth` when offered. With no qop, omit it for MD5 and use `auth` for
   SHA. Skip unsupported challenges, including `-sess` and `auth-int` alone.
 - Registration retries once after a challenge and returns the 200 on success.
@@ -376,10 +378,13 @@ and timing agree. Omitting `-o` writes Lua to stdout.
    Request-URI, To and Route use the remote IP. Map outgoing SDP connection
    lines to `local_ip` and nonzero audio ports to `rtp_port`. Preserve zero
    ports and remaining literals.
-7. **Handle credentials.** For a matching received 401 or 407 and realm,
-   emit `render`, `authorize` with the captured username and `vars.password`,
-   then `send`. Preserve unmatched credentials, ACK and CANCEL credentials
-   and challenges sent by the UA as captured.
+7. **Handle credentials.** For each Digest credential, find the newest
+   received 401 or 407 whose `sip.AuthorizedRealm` matches. If several
+   credentials share a header name and realm, keep them all as captured.
+   For each unique match, omit the line from `render` and emit `authorize`
+   with the captured username and `vars.password` before `send`. Keep
+   unmatched credentials, ACK and CANCEL credentials and challenges sent
+   by the UA literal, including any addresses in their values.
 8. **Reproduce timing and media.** Insert `sleep` before outgoing steps for
    gaps over 50 ms. Set an incoming timeout to twice the gap only when that
    exceeds 5000 ms. In `media.go` start or retarget silence toward live SUT
@@ -415,7 +420,8 @@ and timing agree. Omitting `-o` writes Lua to stdout.
   [ladders_test.go](internal/gen/ladders_test.go). `TestGenerate` checks
   meaningful fragments and compiles the Lua. `TestReplay` runs the generated
   test and its twin on loopback, captures the traffic and compares direction,
-  method or status and CSeq per leg. It is skipped with `-short`.
+  method or status and CSeq per leg. The authenticated call also checks
+  the retained and regenerated credentials. It is skipped with `-short`.
 
 ## Current limits
 

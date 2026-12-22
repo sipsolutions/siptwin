@@ -115,6 +115,9 @@ func headerValue(s *step, h sip.Header) string {
 	f := s.ua.flow
 	canon := sip.CanonicalName(h.Name)
 	switch canon {
+	case "authorization", "proxy-authorization", "www-authenticate", "proxy-authenticate":
+		// Changing a captured URI or realm would invalidate the Digest response.
+		return literal(h.Value)
 	case "call-id":
 		if h.Value == f.callID {
 			return "{{call_id}}"

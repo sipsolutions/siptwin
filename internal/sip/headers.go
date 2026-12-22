@@ -90,11 +90,17 @@ func (m *Message) Lines(name string) []string {
 // Set replaces the first header with that name, keeping its position and
 // spelling, and removes the others. When there is none it appends one.
 func (m *Message) Set(name, value string) {
+	m.setMatching(name, value, nil)
+}
+
+// setMatching applies Set only to values that match. A nil predicate
+// selects every value of the named header.
+func (m *Message) setMatching(name, value string, match func(string) bool) {
 	canon := CanonicalName(name)
 	replaced := false
 	headers := m.Headers[:0]
 	for _, h := range m.Headers {
-		if CanonicalName(h.Name) != canon {
+		if CanonicalName(h.Name) != canon || (match != nil && !match(h.Value)) {
 			headers = append(headers, h)
 			continue
 		}

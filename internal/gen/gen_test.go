@@ -65,6 +65,7 @@ func TestGenerate(t *testing.T) {
 			`BYE {{bob_invite:contact_uri()}} SIP/2.0`,
 		}},
 		{"digest challenge and PRACK", authenticatedCall, Options{SUT: []string{sut}}, []string{
+			"Proxy-Authorization: " + edgeCredentials,
 			`alice_invite_2:authorize(alice_407_invite, "alice", vars.password)`,
 			`RAck: {{alice_183_invite:header("RSeq")}} {{alice_183_invite.cseq}} INVITE`,
 		}},

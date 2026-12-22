@@ -156,7 +156,7 @@ func replyCode(s *step, req *step) string {
 			remove = append(remove, luaQuote(h.Name))
 		}
 	}
-	if headers := headerText(s, skip); headers != "" {
+	if headers := headerText(s, skip, nil); headers != "" {
 		opts = append(opts, "headers = "+longString(headers))
 	}
 	if len(remove) > 0 {
@@ -229,7 +229,7 @@ func helperCode(s *step) (code string, ok bool) {
 	if m.HasSDP() {
 		makes["content-type"] = true // the sdp option sets it
 	}
-	if headers := headerText(s, makes); headers != "" {
+	if headers := headerText(s, makes, nil); headers != "" {
 		opts = append(opts, "headers = "+longString(headers))
 	}
 	if m.HasSDP() {
@@ -246,66 +246,91 @@ func withOptions(call string, opts []string) string {
 	return call + ", {\n  " + strings.Join(opts, ",\n  ") + ",\n})"
 }
 
+// credentialStatus gives, for each credentials header, the status of the
+// challenge it answers.
+var credentialStatus = map[string]int{"authorization": 401, "proxy-authorization": 407}
+
 // authorizeCode writes a request whose credentials answer a 401 or 407
-// the UA received: the template without them, then authorize(), which
-// computes them at run time from vars.password. ok is false when the
-// request has no credentials, is an ACK or a CANCEL (never challenged), or
-// when no received challenge has the credentials' realm: the credentials
-// are then written as captured.
+// the UA received: the template without them, then one authorize() per
+// regenerated line, which computes it at run time from vars.password. A
+// line is regenerated when a received challenge is answered for its realm
+// and no other line of that header has the realm. Other lines stay in the
+// template as captured. ok is false when no line is regenerated, and for
+// an ACK or a CANCEL, which are never challenged.
 func authorizeCode(s *step, start string) (code string, ok bool) {
 	m := s.msg.SIP
 	if m.Method() == "ACK" || m.Method() == "CANCEL" {
 		return "", false
 	}
-	header, status, challengeHeader := "Proxy-Authorization", 407, "Proxy-Authenticate"
-	if m.Get(header) == "" {
-		header, status, challengeHeader = "Authorization", 401, "WWW-Authenticate"
+	var drop []int
+	var calls []string
+	for i, h := range m.Headers {
+		status, ok := credentialStatus[sip.CanonicalName(h.Name)]
+		if !ok {
+			continue
+		}
+		realm, ok := sip.CredentialsRealm(h.Value)
+		if !ok {
+			continue
+		}
+		challenge := findChallenge(s, status, realm)
+		if challenge == nil || hasOtherCredentials(m, i, realm) {
+			continue
+		}
+		challenge.used = true
+		drop = append(drop, i)
+		_, creds := sip.DigestParams(h.Value)
+		calls = append(calls, fmt.Sprintf("%s:authorize(%s, %s, vars.password)",
+			s.name, challenge.name, luaQuote(creds["username"])))
 	}
-	if m.Get(header) == "" {
+	if len(drop) == 0 {
 		return "", false
 	}
-	_, creds := sip.DigestParams(m.Get(header))
-	realm, ok := creds["realm"]
-	if !ok {
-		return "", false
-	}
-	challenge := findChallenge(s, status, challengeHeader, realm)
-	if challenge == nil {
-		return "", false
-	}
-	s.used, challenge.used, s.ua.flow.authorizes = true, true, true
-	text := messageText(s, start, map[string]bool{sip.CanonicalName(header): true})
+	s.used, s.ua.flow.authorizes = true, true
 	a := s.ua.name
-	return fmt.Sprintf("%s:render %s\n%s:authorize(%s, %s, vars.password)\n%s:send(%s)",
-		a, longString(text), s.name, challenge.name, luaQuote(creds["username"]), a, s.name), true
+	return fmt.Sprintf("%s:render %s\n%s\n%s:send(%s)",
+		a, longString(messageText(s, start, drop)), strings.Join(calls, "\n"), a, s.name), true
 }
 
-// findChallenge returns the newest response with this status (401 or 407)
-// the UA received whose challenge header has this realm, or nil.
-func findChallenge(s *step, status int, header, realm string) *step {
+// hasOtherCredentials reports whether authorize() would also replace
+// another Digest header for this realm. In that case keep both literally.
+func hasOtherCredentials(m *sip.Message, index int, realm string) bool {
+	name := sip.CanonicalName(m.Headers[index].Name)
+	for i, h := range m.Headers {
+		if i == index || sip.CanonicalName(h.Name) != name {
+			continue
+		}
+		if other, ok := sip.CredentialsRealm(h.Value); ok && other == realm {
+			return true
+		}
+	}
+	return false
+}
+
+// findChallenge returns the newest received response with this status
+// for which authorize() would use realm, or nil if none matches.
+func findChallenge(s *step, status int, realm string) *step {
 	for _, r := range s.ua.flow.received() {
 		if r.msg.SIP.StatusCode() != status {
 			continue
 		}
-		for _, v := range r.msg.SIP.Values(header) {
-			_, params := sip.DigestParams(v)
-			if got, ok := params["realm"]; ok && got == realm {
-				return r
-			}
+		if got, ok := sip.AuthorizedRealm(r.msg.SIP); ok && got == realm {
+			return r
 		}
 	}
 	return nil
 }
 
-// headerText writes headers except Content-Length and those in skip.
-func headerText(s *step, skip map[string]bool) string {
+// headerText writes headers except Content-Length, those in skip and
+// those at the indexes in drop.
+func headerText(s *step, skip map[string]bool, drop []int) string {
 	m := s.msg.SIP
 	var lines []string
 	routesDone := false
-	for _, h := range m.Headers {
+	for i, h := range m.Headers {
 		canon := sip.CanonicalName(h.Name)
 		switch {
-		case canon == "content-length" || skip[canon]:
+		case canon == "content-length" || skip[canon] || slices.Contains(drop, i):
 		case canon == "route":
 			if !routesDone {
 				lines = append(lines, routeLines(s)...)
@@ -321,10 +346,11 @@ func headerText(s *step, skip map[string]bool) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// messageText writes a complete message template.
-func messageText(s *step, start string, skip map[string]bool) string {
+// messageText writes a complete message template, without the headers
+// that headerText leaves out.
+func messageText(s *step, start string, drop []int) string {
 	m := s.msg.SIP
-	text := start + "\n" + headerText(s, skip)
+	text := start + "\n" + headerText(s, nil, drop)
 	if len(m.Body) == 0 {
 		return text
 	}

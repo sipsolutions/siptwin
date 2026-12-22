@@ -15,28 +15,60 @@ import (
 // Authorize adds to req the digest credentials (RFC 2617, RFC 7616) that
 // answer challenge, a 401 or a 407: an Authorization header for the
 // WWW-Authenticate of a 401, a Proxy-Authorization header for the
-// Proxy-Authenticate of a 407. Earlier credentials of that name are
-// replaced.
+// Proxy-Authenticate of a 407. They replace earlier Digest credentials of
+// that name for the same realm, and leave those for other realms (RFC 3261
+// section 22.3).
 //
 // The challenge used is the topmost Digest one siptwin supports (RFC 8760
 // section 2.4): the algorithm MD5 (or none), SHA-256 or SHA-512-256, and
 // the qop auth (or none).
 func Authorize(req, challenge *Message, user, password string) error {
+	c, to, err := answerable(challenge)
+	if err != nil {
+		return err
+	}
+	value := c.credentials(req.Method(), req.RequestURI(), user, password)
+	req.setMatching(to, value, func(old string) bool {
+		realm, ok := CredentialsRealm(old)
+		return ok && realm == c.realm
+	})
+	return nil
+}
+
+// CredentialsRealm returns the realm of v, an Authorization or
+// Proxy-Authorization value. ok is false unless v is Digest credentials
+// with a realm, the only ones that Authorize replaces.
+func CredentialsRealm(v string) (realm string, ok bool) {
+	scheme, params := DigestParams(v)
+	realm, ok = params["realm"]
+	return realm, ok && strings.EqualFold(scheme, "Digest")
+}
+
+// AuthorizedRealm returns the realm of the challenge that Authorize
+// answers in challenge, a 401 or 407. ok is false when Authorize would
+// fail.
+func AuthorizedRealm(challenge *Message) (realm string, ok bool) {
+	c, _, err := answerable(challenge)
+	return c.realm, err == nil
+}
+
+// answerable returns the challenge of a 401 or 407 that Authorize answers,
+// and the header of the credentials that answer it.
+func answerable(challenge *Message) (c digestChallenge, to string, err error) {
 	from, to, ok := authHeaders(challenge)
 	if !ok {
-		return fmt.Errorf("authorize: %s is not a 401 or 407 challenge", challenge.Summary())
+		return c, "", fmt.Errorf("authorize: %s is not a 401 or 407 challenge", challenge.Summary())
 	}
 	values := challenge.Values(from)
 	if len(values) == 0 {
-		return fmt.Errorf("authorize: %s has no %s header", challenge.Summary(), from)
+		return c, "", fmt.Errorf("authorize: %s has no %s header", challenge.Summary(), from)
 	}
 	for _, v := range values {
 		if c, ok := parseChallenge(v); ok {
-			req.Set(to, c.credentials(req.Method(), req.RequestURI(), user, password))
-			return nil
+			return c, to, nil
 		}
 	}
-	return fmt.Errorf("authorize: no Digest challenge with algorithm MD5, SHA-256 or SHA-512-256, and qop auth or none in %s: %s",
+	return c, "", fmt.Errorf("authorize: no Digest challenge with algorithm MD5, SHA-256 or SHA-512-256, and qop auth or none in %s: %s",
 		from, strings.Join(values, " | "))
 }
 

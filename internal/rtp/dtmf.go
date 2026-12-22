@@ -23,10 +23,15 @@ const maxDigit = 8 * time.Second
 // first ticks of the pause that follows the digit.
 const endRepeats = 2
 
-// dtmfStep is what one 20 ms tick sends while digits are queued.
-type dtmfStep struct {
-	event []byte // a telephone-event payload; nil for audio, between two digits
-	start bool   // the first packet of the event: the marker bit, and a new timestamp
+// dtmfSend queues one event code per digit. All counts are in 20 ms ticks.
+type dtmfSend struct {
+	codes     []byte
+	duration  int64  // length of each digit, excluding end repeats
+	pause     int64  // audio between digits, after the end repeats
+	sent      int64  // packets of this digit sent, including end repeats
+	audioLeft int64  // audio ticks left before the next digit
+	timestamp uint32 // shared by all packets of the current digit
+	done      chan struct{}
 }
 
 // DTMF sends digits (0-9, *, #, A-D) as RFC 4733 telephone-events, in
@@ -48,58 +53,51 @@ func (s *Session) DTMF(digits string, duration, pause time.Duration) (<-chan str
 	case duration < packetInterval || duration > maxDigit:
 		return nil, fmt.Errorf("a digit lasts from 20 to %d ms", maxDigit.Milliseconds())
 	}
-	pauseAudio := make([]dtmfStep, max(ticks(pause)-endRepeats, 0))
-	var steps []dtmfStep
-	for i, d := range digits {
+	codes := make([]byte, 0, len(digits))
+	for _, d := range digits {
 		code := strings.IndexRune(dtmfDigits, unicode.ToUpper(d))
 		if code < 0 {
 			return nil, fmt.Errorf("%q is not a DTMF digit (0-9, *, #, A-D)", d)
 		}
-		if i > 0 {
-			steps = append(steps, pauseAudio...)
-		}
-		steps = append(steps, digitSteps(byte(code), ticks(duration))...) // #nosec G115 -- an index in dtmfDigits, below 16
+		codes = append(codes, byte(code)) // #nosec G115 -- an index in dtmfDigits, below 16
 	}
-	s.dtmf = steps
-	s.dtmfDone = make(chan struct{})
-	return s.dtmfDone, nil
+	s.dtmf = &dtmfSend{
+		codes:    codes,
+		duration: ticks(duration),
+		pause:    max(ticks(pause)-endRepeats, 0),
+		done:     make(chan struct{}),
+	}
+	return s.dtmf.done, nil
 }
 
-// digitSteps returns the steps of a digit that lasts n ticks: n packets
-// whose duration grows by 20 ms, the last one with the E bit, then the
-// repeats of that last packet.
-func digitSteps(code byte, n int) []dtmfStep {
-	var steps []dtmfStep
-	var duration uint16
-	for i := range n {
-		duration += samplesPerPacket
-		steps = append(steps, dtmfStep{event: eventPayload(code, i == n-1, duration), start: i == 0})
-	}
-	end := steps[n-1].event
-	for range endRepeats {
-		steps = append(steps, dtmfStep{event: end})
-	}
-	return steps
-}
-
-// sendDTMFStepLocked sends the next step of the queued digits: a
-// telephone-event packet, or audio between two digits. The timestamp
-// moves on by 20 ms either way, so the audio after the digits carries on.
-func (s *Session) sendDTMFStepLocked() {
-	step := s.dtmf[0]
-	s.dtmf = s.dtmf[1:]
-	if step.event == nil {
+// sendDTMFLocked sends one event packet or one tick of audio between
+// digits. The audio clock advances even while the event timestamp stays put.
+func (s *Session) sendDTMFLocked() {
+	d := s.dtmf
+	if d.audioLeft > 0 {
+		d.audioLeft--
 		s.sendAudioLocked(payload(s.mode, s.pt))
-	} else {
-		if step.start {
-			s.eventTS = s.timestamp
-		}
-		s.sendLocked(s.eventPT, step.start, s.eventTS, step.event)
-		s.timestamp += samplesPerPacket
+		return
 	}
-	if len(s.dtmf) == 0 {
-		close(s.dtmfDone)
+	if d.sent == 0 {
+		d.timestamp = s.timestamp
 	}
+	d.sent++
+	samples := min(d.sent, d.duration) * samplesPerPacket
+	event := eventPayload(d.codes[0], d.sent >= d.duration, uint16(samples)) // #nosec G115 -- maxDigit is 64000 samples
+	s.sendLocked(s.eventPT, d.sent == 1, d.timestamp, event)
+	s.timestamp += samplesPerPacket
+
+	if d.sent < d.duration+endRepeats {
+		return
+	}
+	d.codes = d.codes[1:]
+	if len(d.codes) == 0 {
+		s.dtmf = nil
+		close(d.done)
+		return
+	}
+	d.sent, d.audioLeft = 0, d.pause
 }
 
 // eventPayload returns a telephone-event payload (RFC 4733 section 2.3):
@@ -165,6 +163,9 @@ func (s *Session) digitsLocked() string {
 }
 
 // ticks returns how many 20 ms ticks d lasts, rounded up.
-func ticks(d time.Duration) int {
-	return int((d + packetInterval - 1) / packetInterval)
+func ticks(d time.Duration) int64 {
+	if d <= 0 {
+		return 0
+	}
+	return 1 + int64((d-1)/packetInterval)
 }

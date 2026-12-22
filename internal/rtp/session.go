@@ -71,9 +71,7 @@ type Session struct {
 	streams   map[uint32]*stream // receive statistics per SSRC
 	types     map[uint8]uint64   // packets received per payload type
 	events    []receivedEvent    // received DTMF in timestamp order per SSRC
-	dtmf      []dtmfStep         // what the next ticks send while digits are queued
-	dtmfDone  chan struct{}      // closed when the last step of dtmf is sent
-	eventTS   uint32             // the timestamp of the telephone-event being sent
+	dtmf      *dtmfSend          // nil when no digits are queued
 }
 
 // New opens the session's socket and starts its reader.
@@ -207,8 +205,8 @@ func (s *Session) tick() {
 // tickLocked sends what is due every 20 ms: the next DTMF step while
 // digits are queued, else silence or tone while the session sends them.
 func (s *Session) tickLocked() {
-	if len(s.dtmf) > 0 {
-		s.sendDTMFStepLocked()
+	if s.dtmf != nil {
+		s.sendDTMFLocked()
 	} else if s.sending && s.mode != Echo {
 		s.sendAudioLocked(payload(s.mode, s.pt))
 	}

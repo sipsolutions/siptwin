@@ -21,12 +21,13 @@ func rtpBefore(s *step) []string {
 // rtpAfter returns the code to run after step s: RTP starts when s
 // completes an offer/answer exchange with audio, stops when the exchange
 // turns audio off (port 0, as when a call switches to T.38), and stops
-// when s ends the call.
+// when s ends the call. SDP in a failure response is ignored, because a
+// rejected offer leaves the session as it was (RFC 3261 section 14.1).
 func rtpAfter(s *step) []string {
 	f := s.ua.flow
 	m := s.msg.SIP
 	var code []string
-	if m.HasSDP() {
+	if m.HasSDP() && m.StatusCode() < 300 {
 		media, _ := sdp.Parse(string(m.Body)).Audio()
 		if s.sent {
 			f.audio = media != nil

@@ -390,7 +390,8 @@ and timing agree. Omitting `-o` writes Lua to stdout.
    exceeds 5000 ms. In `media.go` start or retarget silence toward live SUT
    SDP after offer/answer, including early media and late offers. Stop on
    disabled audio, BYE, CANCEL or failed initial INVITE. A failed re-INVITE
-   leaves existing media running.
+   leaves existing media running, so ignore SDP in responses of 300 and
+   above (RFC 3261 section 14.1).
 9. **Write readable Lua.** Keep deterministic frame order, integer
    milliseconds, the capture basename and per-step frame and time comments.
    Assign globals only to referenced messages, using names such as

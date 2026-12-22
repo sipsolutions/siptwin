@@ -115,6 +115,9 @@ func (r *renderer) eval(expr string) string {
 		if r.env.ctx.Err() != nil {
 			interrupted(L)
 		}
+		if r.env.IsStop(err) {
+			L.Error(r.env.stop, 0)
+		}
 		L.RaiseError("template %s: %s", chunk, luaErrorText(err, chunk))
 	}
 	v := L.Get(-1)

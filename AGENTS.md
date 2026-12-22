@@ -243,12 +243,13 @@ sleeps. Automatically answered messages bypass the inbox.
   in the response cache key. With retransmission disabled, expose copies
   reaching the script as `m.retransmission` without advancing call state.
 - Register retransmissions and dialog changes before the UDP write so a fast
-  answer can find them. Retransmit the original bytes. Start at T1 (500 ms)
-  and double the interval. Stop repeating an INVITE on any response.
-  For other requests, wait for a final response. For INVITE finals, wait
-  for ACK. Cap the latter two intervals at T2 (4 s). Match ACK by dialog
-  and CSeq number, adding the branch for non-2xx. Never schedule ACK
-  itself. Stop all repeats on close or after 64 × T1.
+  answer can find them. Retransmit the original bytes. Start at T1 (`t1`
+  in `ua{}`, 500 ms) and double the interval. Stop repeating an INVITE on
+  any response. For other requests, wait for a final response. For INVITE
+  finals, wait for ACK. Cap the latter two intervals at T2 (`t2`, 4 s,
+  never below T1). Match ACK by dialog and CSeq number, adding the branch
+  for non-2xx. Never schedule ACK itself. Stop all repeats on close or
+  after 64 × T1.
 
 ### Cleanup and concurrency
 

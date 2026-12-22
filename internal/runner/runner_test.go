@@ -369,6 +369,9 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"auto_options", `ua { name = "carol", auto_options = "false" }`, `auto_options must be true or false, got "false"`},
 		{"auto_answer", `ua { name = "carol", auto_answer = "false" }`, `auto_answer must be true or false, got "false"`},
 		{"auto_retransmit", `ua { name = "carol", auto_retransmit = "false" }`, `auto_retransmit must be true or false, got "false"`},
+		{"t1 type", `ua { name = "carol", t1 = "fast" }`, `t1 must be a number, got "fast"`},
+		{"t1 zero", `ua { name = "carol", t1 = 0 }`, "t1 must be above 0, got 0"},
+		{"t2 below t1", `ua { name = "carol", t1 = 5000 }`, "t2 (4000) must be at least t1 (5000)"},
 		{"method", `bob:expect { 200, method = false, timeout = 0 }`, "method must be a string"},
 		{"optional", `bob:expect { "MESSAGE", timeout = 0, optional = "false" }`, `optional must be true or false, got "false"`},
 		{"skip", `bob:expect { 200, skip = 180, timeout = 0 }`, "skip must be a table"},
@@ -710,6 +713,44 @@ bob:expect("ACK")
 	wantStatus(t, res, log, Pass)
 	if n := strings.Count(log, "INVITE sip:bob@127.0.0.1 (retransmission)"); n != 2 {
 		t.Errorf("%d log lines of the copy, want 2 (alice sends it, bob takes it):\n%s", n, log)
+	}
+}
+
+// TestRetransmissionTimers checks t1 and t2: alice repeats a MESSAGE
+// after T1, then at intervals that double up to T2, and bob, with
+// auto_retransmit = false, takes every copy.
+func TestRetransmissionTimers(t *testing.T) {
+	res, log := runLua(t, `
+local bob   = ua { name = "bob",   bind = "127.0.0.1:0", auto_retransmit = false }
+local alice = ua { name = "alice", bind = "127.0.0.1:0", t1 = "100", t2 = 200,
+                   remote = bob.local_ip .. ":" .. bob.local_port }
+alice:send [[
+MESSAGE sip:bob@{{remote_ip}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: {{call_id}}
+CSeq: 1 MESSAGE
+]]
+local first = bob:expect("MESSAGE")
+local times = { first.time }
+for i = 2, 4 do
+  times[i] = bob:expect("MESSAGE").time
+end
+bob:reply(first, 200)
+alice:expect(200)
+log("gaps", times[2] - times[1], times[3] - times[2], times[4] - times[3])
+`)
+	wantStatus(t, res, log, Pass)
+	var gaps [3]int
+	_, after, _ := strings.Cut(log, "gaps ")
+	if _, err := fmt.Sscanf(after, "%d %d %d", &gaps[0], &gaps[1], &gaps[2]); err != nil {
+		t.Fatalf("no gaps in the log: %v\n%s", err, log)
+	}
+	for i, want := range []int{100, 200, 200} {
+		if gaps[i] < want-10 || gaps[i] > want+90 {
+			t.Errorf("gap %d is %d ms, want about %d ms (T1 100, T2 200)", i+1, gaps[i], want)
+		}
 	}
 }
 

@@ -1,6 +1,8 @@
 package script
 
 import (
+	"time"
+
 	lua "github.com/yuin/gopher-lua"
 
 	"siptwin/internal/rtp"
@@ -92,15 +94,16 @@ func checkUA(L *lua.LState, n int) *uaObj {
 	return nil
 }
 
-// ua{ name, bind?, remote?, rtp_port?, auto_options?, auto_answer?, auto_retransmit? }
+// ua{ name, bind?, remote?, rtp_port?, auto_options?, auto_answer?, auto_retransmit?, t1?, t2? }
 func (e *Env) newUA(L *lua.LState) int {
 	opts := L.CheckTable(1)
-	checkOptions(L, opts, "ua", "name", "bind", "remote", "rtp_port", "auto_options", "auto_answer", "auto_retransmit")
+	checkOptions(L, opts, "ua", "name", "bind", "remote", "rtp_port", "auto_options", "auto_answer", "auto_retransmit", "t1", "t2")
 	name := stringOption(L, opts, "name")
 	if name == "" {
 		L.ArgError(1, "ua{} needs a name")
 	}
 	rtpPort := intOption(L, opts, "rtp_port", 0)
+	t1, t2 := retransmitTimers(L, opts)
 	a, err := ua.New(ua.Options{
 		Name:           name,
 		Bind:           stringOption(L, opts, "bind"),
@@ -108,6 +111,8 @@ func (e *Env) newUA(L *lua.LState) int {
 		AutoOptions:    boolOption(L, opts, "auto_options", true),
 		AutoAnswer:     boolOption(L, opts, "auto_answer", false),
 		AutoRetransmit: boolOption(L, opts, "auto_retransmit", true),
+		T1:             t1,
+		T2:             t2,
 		OldCallIDs:     e.OldCallIDs,
 		Tap:            e.Tap,
 		OnEvent:        e.OnEvent,
@@ -136,6 +141,22 @@ func (e *Env) newUA(L *lua.LState) int {
 	L.SetMetatable(ud, L.GetTypeMetatable("ua"))
 	L.Push(ud)
 	return 1
+}
+
+// retransmitTimers reads t1 and t2, in milliseconds, with the defaults
+// of RFC 3261 section 17: 500 and 4000. T2 caps an interval that starts
+// at T1, so it cannot be shorter.
+func retransmitTimers(L *lua.LState, opts *lua.LTable) (t1, t2 time.Duration) {
+	ms1 := numberOption(L, opts, "t1", 500)
+	ms2 := numberOption(L, opts, "t2", 4000)
+	t1, t2 = milliseconds(ms1), milliseconds(ms2)
+	if t1 <= 0 {
+		L.RaiseError("t1 must be above 0, got %v", ms1)
+	}
+	if t2 < t1 {
+		L.RaiseError("t2 (%v) must be at least t1 (%v)", ms2, ms1)
+	}
+	return t1, t2
 }
 
 // a:new_call()

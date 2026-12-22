@@ -130,10 +130,10 @@ func nameSteps(steps []*step) {
 	seen := map[string]int{}
 	for _, s := range steps {
 		m := s.msg.SIP
-		base := s.ua.name + "_" + strings.ToLower(m.Method())
+		base := s.ua.name + "_" + methodName(m.Method())
 		if !m.IsRequest() {
 			_, method := m.CSeq()
-			base = s.ua.name + "_" + strconv.Itoa(m.StatusCode()) + "_" + strings.ToLower(method)
+			base = s.ua.name + "_" + strconv.Itoa(m.StatusCode()) + "_" + methodName(method)
 		}
 		seen[base]++
 		s.name = base
@@ -141,4 +141,16 @@ func nameSteps(steps []*step) {
 			s.name += "_" + strconv.Itoa(n)
 		}
 	}
+}
+
+// methodName returns a method in lower case for a Lua name. Characters
+// that a method token allows but a Lua name does not, such as "-" and
+// ".", become "_".
+func methodName(method string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, strings.ToLower(method))
 }

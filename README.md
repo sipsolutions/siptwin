@@ -255,7 +255,7 @@ $ siptwin run --vars lab1.vars first_call.lua
 
 `-v` values win over the file. Values in `vars` are strings. Numeric options accept them directly, so `expires = vars.expires` with `-v expires=0` unregisters. An invalid number raises a script error.
 
-`auto_options`, `auto_retransmit`, `lose` and `raw` require booleans. To keep the default when a variable is absent, use `raw = vars.raw == "true"` or `auto_options = vars.auto_options ~= "false"`.
+`auto_options`, `auto_retransmit` and `raw` require booleans. To keep the default when a variable is absent, use `raw = vars.raw == "true"` or `auto_options = vars.auto_options ~= "false"`.
 
 
 ## Command line
@@ -304,7 +304,6 @@ The top of the file lists the addresses that `-v` can change: `a` and `b` for th
 
 - **Destination.** Requests are sent to the UA's `remote`, whatever their Request-URI and Route headers; responses are sent to the source address of the request they answer. The `to = "ip[:port]"` option overrides the destination.
 - **Retransmissions.** Over UDP, the first retry comes after `t1`. The interval doubles until the UA has waited 64 times `t1`. An INVITE stops on any response. Other requests and INVITE final responses use a maximum interval of `t2` and stop on a final response or ACK, respectively. After a provisional response, a non-INVITE request repeats every `t2`. A reliable provisional response (RFC 3262) repeats until the matching PRACK or a final response to that INVITE in the same dialog.
-- **Packet loss.** A send with `lose = true` loses the first transmission: the UA writes nothing, but keeps the transaction as if it had sent the message. Its repeat after `t1`, or its cached answer to the SUT's next copy, delivers the message. A lost ACK, for example, goes out when the SUT repeats its 200. The log marks the lost send with `(lost)`, and `--pcap` leaves it out. With `auto_retransmit = false`, a lost message is never sent. To test how the SUT repeats its own messages, create the UA with `auto_retransmit = false` and expect the copies, which carry `m.retransmission`.
 - **Duplicates.** The UA answers copies from the SUT with its cached response or ACK. The log marks resent messages with `(retransmission)`. With `auto_retransmit = false`, the UA sends each message once and copies reach `expect` with `m.retransmission` set.
 - **Dialog routing.** If the first route URI lacks `lr`, the UA puts that URI in the Request-URI and the remote target in the last Route header (RFC 3261 section 12.2.1.1). The UDP destination still follows `remote` or `to`.
 - **Automatic answers.** A UA answers OPTIONS pings outside a dialog with 200, even while the script sleeps, unless `auto_options = false`. These answers appear in the log with `(answered 200 automatically)` and the pings never reach `expect`. Requests within a dialog, such as INFO, NOTIFY, UPDATE or a session refresh, always reach the script.
@@ -331,12 +330,12 @@ All times are in milliseconds. Omit an option or set it to `nil` to use its defa
 
 | Call | What it does |
 |---|---|
-| `a:send(tpl [, vars [, {raw, to, lose}]])` | Expands a template and returns the sent message. With `raw = true`, sends the expanded bytes verbatim and returns no value for unparseable SIP. |
+| `a:send(tpl [, vars [, {raw, to}]])` | Expands a template and returns the sent message. With `raw = true`, sends the expanded bytes verbatim and returns no value for unparseable SIP. |
 | `a:render(tpl [, vars])` | Builds an editable message without sending it. |
-| `a:send(m [, nil, {raw, to, lose}])` | Sends an edited message and returns the sent copy. Use `nil` in the variables position when passing options. With `raw = true`, the supplied Content-Length is preserved. |
-| `a:reply(req, code [, opts])` | Answers a request. Options: `reason`, `headers`, `remove`, `sdp`, `body`, `content_type`, `lose`. |
-| `a:challenge(req [, {code, realm, algorithm, lose}])` | Answers a request with a digest challenge, and returns it: a 401 for a REGISTER, a 407 for other requests, unless `code` says otherwise. `realm` defaults to the host of the Request-URI, `algorithm` to `"MD5"` (or `"SHA-256"`, `"SHA-512-256"`). The challenge offers qop auth. ACK and CANCEL are never challenged. |
-| `a:cancel(invite [, opts])`, `a:ack(invite, resp [, opts])` | Sends the CANCEL or the ACK of an INVITE. Options: `headers`, `remove`, `sdp`, `body`, `content_type`, `to`, `lose`. |
+| `a:send(m [, nil, {raw, to}])` | Sends an edited message and returns the sent copy. Use `nil` in the variables position when passing options. With `raw = true`, the supplied Content-Length is preserved. |
+| `a:reply(req, code [, opts])` | Answers a request. Options: `reason`, `headers`, `remove`, `sdp`, `body`, `content_type`. |
+| `a:challenge(req [, {code, realm, algorithm}])` | Answers a request with a digest challenge, and returns it: a 401 for a REGISTER, a 407 for other requests, unless `code` says otherwise. `realm` defaults to the host of the Request-URI, `algorithm` to `"MD5"` (or `"SHA-256"`, `"SHA-512-256"`). The challenge offers qop auth. ACK and CANCEL are never challenged. |
+| `a:cancel(invite [, opts])`, `a:ack(invite, resp [, opts])` | Sends the CANCEL or the ACK of an INVITE. Options: `headers`, `remove`, `sdp`, `body`, `content_type`, `to`. |
 | `a:bye(m [, opts])`, `a:reinvite(m [, opts])` | Sends a BYE or a re-INVITE in the confirmed dialog identified by the Call-ID and both tags of `m`. The initial INVITE also identifies the dialog if exactly one fork answered with a 2xx. The request goes to the other side's latest Contact through the route set, with the UA's next CSeq in the dialog. A re-INVITE carries the UA's Contact, and its offer goes in `sdp`. Options as for `cancel`. |
 | `a:prack(resp [, opts])` | Acknowledges a reliable provisional response to the UA's own INVITE or re-INVITE (RFC 3262). The PRACK names the response in RAck and uses its Contact. A re-INVITE keeps the established route set. Options as for `cancel`. |
 | `a:register{ user, password, domain, expires, timeout, to, headers, remove }` | Registers, answering a 401 or 407, and returns the 200. `domain` defaults to the SUT's IP, `expires` to 3600; `expires = 0` unregisters. |

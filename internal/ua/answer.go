@@ -148,7 +148,7 @@ func (u *UA) autoAnswer(m *sip.Message) *sip.Message {
 // answer sends the response the reader built for req.
 func (u *UA) answer(req, resp *sip.Message, src netip.AddrPort) {
 	resp.UpdateContentLength()
-	at, err := u.transmit(resp.Bytes(), resp, src, false)
+	at, err := u.transmit(resp.Bytes(), resp, src)
 	if err != nil {
 		return
 	}

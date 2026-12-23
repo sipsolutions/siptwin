@@ -52,9 +52,6 @@ func (l *logger) event(file string, ev ua.Event) {
 	if ev.Retransmitted {
 		what += " (retransmission)"
 	}
-	if ev.Lost {
-		what += " (lost)"
-	}
 	switch ev.Kind {
 	case ua.Skipped:
 		what += " (skipped)"

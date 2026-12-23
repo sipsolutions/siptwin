@@ -204,9 +204,7 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   expose `m.retransmission` without advancing call state.
 - Register repeats and dialog changes before writing UDP. Repeat original
   bytes. Match ACK by dialog and CSeq, adding the branch for non-2xx. Never
-  schedule ACK. Stop all repeats on close or after 64 times T1. A send
-  with `lose = true` registers the message without writing it, so a
-  repeat or a cached answer delivers it. Log it as lost, never capture it.
+  schedule ACK. Stop all repeats on close or after 64 times T1.
 - The script owns call tracking. Synchronize shared dialog and retransmission
   state, logging and capture. Keep both Contacts per fork through successful
   re-INVITE and UPDATE. Preserve SIP send order, actual timestamps and
@@ -339,4 +337,5 @@ capture), Digest `-sess`, auth-int and AKA, a built-in responder, a handler
 for unexpected requests outside a call, an RTP echo, optional waits in
 `expect`, automatic answers within a call (session timer negotiation
 included), data flow across legs, the dialog helpers in generated scenarios,
-SIPp-style trace files, a retransmission cap and `gen -v`.
+SIPp-style trace files, a retransmission cap, simulated packet loss and
+`gen -v`.

@@ -214,11 +214,9 @@ func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 // parsed datagram, used for logs and to follow the test's calls and
 // dialogs; it is nil when the datagram is not valid SIP (a raw send). The
 // reader learns what m changes before the datagram leaves, so that the
-// SUT's answer cannot come first. With lose, the datagram is lost: the
-// UA writes nothing but acts as if it had sent it, so its repeat, or its
-// cached answer to the SUT's next copy, delivers the message.
-func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort, lose bool) (time.Time, error) {
-	at, err := u.transmit(datagram, m, dst, lose)
+// SUT's answer cannot come first.
+func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
+	at, err := u.transmit(datagram, m, dst)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("UA %s: send to %s: %w", u.opts.Name, dst, err)
 	}
@@ -229,21 +227,18 @@ func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort, lose bool
 	} else {
 		text, _, _ = strings.Cut(string(datagram), "\n")
 	}
-	u.event(Event{Time: at, Kind: Sent, Peer: dst, Msg: m, Text: strings.TrimSpace(text), Lost: lose})
+	u.event(Event{Time: at, Kind: Sent, Peer: dst, Msg: m, Text: strings.TrimSpace(text)})
 	return at, nil
 }
 
 // transmit registers both scripted sends and automatic replies before a
 // fast peer can answer. Retransmissions reuse the original registration.
-func (u *UA) transmit(datagram []byte, m *sip.Message, dst netip.AddrPort, lost bool) (time.Time, error) {
+func (u *UA) transmit(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
 	if m != nil {
 		u.dialogs.track(m, true)
 		if u.opts.AutoRetransmit {
 			u.record(datagram, m, dst)
 		}
-	}
-	if lost {
-		return time.Now(), nil
 	}
 	return u.writeDatagram(datagram, dst)
 }

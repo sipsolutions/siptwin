@@ -311,30 +311,28 @@ check_no_body(m, "a=sendonly")
 	}
 }
 
-// TestExpectNone fails on a message that comes during the wait, here a
-// repeat after T1 of a lost send, and on one queued before it, as during
-// another UA's wait.
+// TestExpectNone fails on a message that comes during the wait, here
+// alice's repeat after T1 of a MESSAGE that bob took without answering,
+// and on one queued before it, as during another UA's wait.
 func TestExpectNone(t *testing.T) {
 	const send = `
-local bob   = ua { name = "bob",   bind = "127.0.0.1:0" }
+local bob   = ua { name = "bob",   bind = "127.0.0.1:0", auto_retransmit = false }
 local alice = ua { name = "alice", bind = "127.0.0.1:0", t1 = 100,
                    remote = bob.local_ip .. ":" .. bob.local_port }
 bob:expect_none(50)
-alice:send([[
+alice:send [[
 MESSAGE sip:bob@x SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
 Call-ID: {{call_id}}
 CSeq: 1 MESSAGE
-]], nil, { lose = %t })
+]]
 `
-	for _, c := range []struct {
-		name, wait, want, end string
-		lose                  bool
-	}{
-		{"during the wait", "bob:expect_none(1000)", "expect_none: unexpected MESSAGE sip:bob@x within 1000 ms", "", true},
-		{"before the wait", "sleep(100)\nbob:expect_none(0)", "expect_none: unexpected MESSAGE sip:bob@x, already received ", " ms earlier", false},
+	for _, c := range []struct{ name, wait, want, end string }{
+		{"during the wait", "bob:expect(\"MESSAGE\")\nbob:expect_none(1000)", "expect_none: unexpected MESSAGE sip:bob@x within 1000 ms", ""},
+		{"before the wait", "sleep(100)\nbob:expect_none(0)", "expect_none: unexpected MESSAGE sip:bob@x, already received ", " ms earlier"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			res, log := runLua(t, fmt.Sprintf(send, c.lose)+c.wait+"\nlog(\"not reached\")\n")
+			res, log := runLua(t, send+c.wait+"\nlog(\"not reached\")\n")
 			wantStatus(t, res, log, Fail)
 			if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Msg, c.want) || !strings.HasSuffix(res.Failures[0].Msg, c.end) {
 				t.Errorf("failures %+v, want %q ... %q", res.Failures, c.want, c.end)
@@ -360,8 +358,6 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"t1 type", `ua { name = "carol", t1 = "fast" }`, `t1 must be a number, got "fast"`},
 		{"t1 zero", `ua { name = "carol", t1 = 0 }`, "t1 must be above 0, got 0"},
 		{"t2 below t1", `ua { name = "carol", t1 = 5000 }`, "t2 (4000) must be at least t1 (5000)"},
-		{"send lose", `alice:send(tpl, nil, {lose = "true"})`, `lose must be true or false, got "true"`},
-		{"reply lose", `alice:reply(req, 200, {lose = 1})`, `lose must be true or false, got "1"`},
 		{"method", `bob:expect { 200, method = false, timeout = 0 }`, "method must be a string"},
 		{"skip", `bob:expect { 200, skip = 180, timeout = 0 }`, "skip must be a table"},
 		{"skip entry", `bob:expect { 200, skip = {false}, timeout = 0 }`, "skip entries must be methods or statuses"},
@@ -642,43 +638,6 @@ bob:reply(first, 200)
 alice:expect(200)
 `)
 	wantStatus(t, res, log, Pass)
-}
-
-// TestPacketLoss loses alice's INVITE and her ACK: the INVITE arrives as
-// her repeat after T1, the ACK as her answer to bob's next copy of the 200.
-func TestPacketLoss(t *testing.T) {
-	res, log := runLua(t, `
-local bob   = ua { name = "bob",   bind = "127.0.0.1:0", t1 = 50 }
-local alice = ua { name = "alice", bind = "127.0.0.1:0", t1 = 50,
-                   remote = bob.local_ip .. ":" .. bob.local_port }
-local invite = alice:send([[
-INVITE sip:bob@{{remote_ip}}:{{remote_port}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-From: <sip:alice@{{local_ip}}>;tag={{tag}}
-To: <sip:bob@{{remote_ip}}>
-Call-ID: {{call_id}}
-CSeq: 1 INVITE
-Contact: <sip:alice@{{local_ip}}:{{local_port}}>
-]], nil, { lose = true })
-local inv = bob:expect("INVITE")
-check(inv.time - invite.time >= 45, "the INVITE came after T1")
-bob:reply(inv, 200)
-local ok = alice:expect { 200, method = "INVITE" }
-
-local ack = alice:ack(invite, ok, { lose = true })
-check(bob:expect("ACK").time - ack.time >= 45, "the ACK came with the next copy of the 200")
-`)
-	wantStatus(t, res, log, Pass)
-	for _, want := range []string{
-		" (lost)\n", "WARN retransmission of 200 OK (INVITE)\n", "ACK sip:127.0.0.1:",
-	} {
-		if !strings.Contains(log, want) {
-			t.Errorf("log has no %q:\n%s", want, log)
-		}
-	}
-	if n := strings.Count(log, "(lost)"); n != 2 {
-		t.Errorf("%d lost messages in the log, want 2:\n%s", n, log)
-	}
 }
 
 // dialogCall sets up a call for the dialog helpers: alice's INVITE gets a

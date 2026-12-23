@@ -31,6 +31,4 @@ type Event struct {
 	// Retransmitted marks a message the UA sent again, or a copy of a
 	// received message that reached the script (AutoRetransmit off).
 	Retransmitted bool
-	// Lost marks a message sent with lose: the UA did not write it.
-	Lost bool
 }

@@ -43,7 +43,8 @@ type Options struct {
 	T1, T2         time.Duration   // retransmission timers; 500 ms and 4 s when zero
 	OldCallIDs     map[string]bool // Call-IDs of earlier test files; read-only
 	Tap            func(at time.Time, src, dst netip.AddrPort, datagram []byte)
-	OnEvent        func(Event) // called from both goroutines; may be nil
+	OnBind         func(netip.AddrPort) netip.AddrPort // a valid result overrides Remote
+	OnEvent        func(Event)                         // called from both goroutines; may be nil
 }
 
 // UA is one SIP endpoint.
@@ -84,7 +85,7 @@ func New(opts Options) (*UA, error) {
 	if opts.T2 == 0 {
 		opts.T2 = DefaultT2
 	}
-	bind, err := parseBind(opts.Bind)
+	bind, err := ParseBind(opts.Bind)
 	if err != nil {
 		return nil, fmt.Errorf("UA %s: bind %q: %w", opts.Name, opts.Bind, err)
 	}
@@ -113,13 +114,18 @@ func New(opts Options) (*UA, error) {
 		known:      make(map[string]bool),
 		requestSrc: make(map[sip.TxKey]netip.AddrPort),
 	}
+	if opts.OnBind != nil {
+		if peer := opts.OnBind(u.local); peer.IsValid() {
+			u.remote = peer
+		}
+	}
 	u.NewCall()
 	u.wg.Go(u.read)
 	return u, nil
 }
 
-// parseBind accepts "ip:port", ":port", "ip" and "".
-func parseBind(s string) (netip.AddrPort, error) {
+// ParseBind accepts "ip:port", ":port", "ip" and "".
+func ParseBind(s string) (netip.AddrPort, error) {
 	switch {
 	case s == "":
 		return netip.AddrPortFrom(netip.IPv4Unspecified(), 0), nil
@@ -211,13 +217,7 @@ func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 // reader learns what m changes before the datagram leaves, so that the
 // SUT's answer cannot come first.
 func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
-	if m != nil {
-		u.dialogs.track(m, true)
-		if u.opts.AutoRetransmit {
-			u.record(datagram, m, dst)
-		}
-	}
-	at, err := u.writeDatagram(datagram, dst)
+	at, err := u.transmit(datagram, m, dst)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("UA %s: send to %s: %w", u.opts.Name, dst, err)
 	}
@@ -230,6 +230,18 @@ func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Tim
 	}
 	u.event(Event{Time: at, Kind: Sent, Peer: dst, Msg: m, Text: strings.TrimSpace(text)})
 	return at, nil
+}
+
+// transmit registers both scripted sends and automatic replies before a
+// fast peer can answer. Retransmissions reuse the original registration.
+func (u *UA) transmit(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
+	if m != nil {
+		u.dialogs.track(m, true)
+		if u.opts.AutoRetransmit {
+			u.record(datagram, m, dst)
+		}
+	}
+	return u.writeDatagram(datagram, dst)
 }
 
 // Close stops the reader and repeat goroutines and closes the socket. It

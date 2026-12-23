@@ -1,6 +1,7 @@
 package ua
 
 import (
+	"cmp"
 	"fmt"
 
 	"siptwin/internal/sip"
@@ -20,33 +21,68 @@ func (u *UA) DialogRequest(method string, m *sip.Message) (*sip.Message, error) 
 	if c == nil {
 		return nil, fmt.Errorf("%s is not in a call of UA %s", m.Summary(), u.opts.Name)
 	}
-	via := fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", u.local, sip.NewBranch())
 	if method == "PRACK" {
-		return u.prack(c, m, via)
+		return u.prack(c, m)
 	}
 	d, err := c.confirmed(m)
 	if err != nil {
 		return nil, err
 	}
-	state, _ := u.dialogs.active(d.id)
-	target := state.target
-	if target == "" && c.uac {
-		target = d.answer.ContactURI()
-	} else if target == "" {
-		target = c.invite.ContactURI()
+	state, active := u.dialogs.active(d.id)
+	if !active {
+		return nil, fmt.Errorf("the dialog of %s has ended", m.Summary())
 	}
-	req := sip.NewInDialog(method, c.invite, d.answer, c.uac, target, via, d.cseq+1)
-	if method == "INVITE" {
-		contact := state.contact
-		if contact == "" {
-			contact = fmt.Sprintf("<sip:%s>", u.local)
-		}
-		req.Add("Contact", contact)
-	}
-	return req, nil
+	return u.inDialog(method, c, d, state), nil
 }
 
-// confirmed returns the dialog of m that a 2xx set up and no BYE ended.
+// inDialog builds requests for both the script and cleanup.
+func (u *UA) inDialog(method string, c *call, d *callDialog, state dialogState) *sip.Message {
+	req := sip.NewInDialog(method, c.invite, d.answer, c.uac, state.target, u.via(), d.cseq+1)
+	if method == "INVITE" {
+		req.Add("Contact", u.contact(state.contact))
+	}
+	return req
+}
+
+// via returns the top Via for a new transaction.
+func (u *UA) via() string {
+	return fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", u.local, sip.NewBranch())
+}
+
+// contact uses the UA's advertised address when the dialog has no Contact.
+func (u *UA) contact(value string) string {
+	if value != "" {
+		return value
+	}
+	return fmt.Sprintf("<sip:%s>", u.local)
+}
+
+// Ack uses the original dialog routes for a successful re-INVITE.
+func (u *UA) Ack(invite, resp *sip.Message) *sip.Message {
+	var routes []string
+	if is2xx(resp) && invite.ToTag() != "" {
+		routes = u.dialogRoutes(invite)
+	}
+	return sip.NewAck(invite, resp, sip.NewBranch(), routes)
+}
+
+// dialogRoutes reads the Record-Route from the peer's initial INVITE or 2xx.
+func (u *UA) dialogRoutes(invite *sip.Message) []string {
+	c := u.callOf(invite.CallID())
+	if c == nil {
+		return nil
+	}
+	d := c.dialog(dialogOf(invite, true))
+	if d == nil || d.answer == nil {
+		return nil
+	}
+	if c.uac {
+		return d.answer.RouteSet()
+	}
+	return c.invite.RouteSet()
+}
+
+// confirmed returns the dialog of m that a 2xx set up.
 func (c *call) confirmed(m *sip.Message) (*callDialog, error) {
 	var found *callDialog
 	if m.ToTag() != "" {
@@ -66,18 +102,15 @@ func (c *call) confirmed(m *sip.Message) (*callDialog, error) {
 			return nil, fmt.Errorf("%s set up %d dialogs", m.Summary(), count)
 		}
 	}
-	switch {
-	case found == nil || found.answer == nil:
+	if found == nil || found.answer == nil {
 		return nil, fmt.Errorf("%s is not in a dialog a 2xx set up", m.Summary())
-	case found.ended:
-		return nil, fmt.Errorf("the dialog of %s has ended", m.Summary())
 	}
 	return found, nil
 }
 
 // prack uses the provisional response's route set for an early dialog.
 // A re-INVITE in either direction keeps the established dialog's route set.
-func (u *UA) prack(c *call, resp *sip.Message, via string) (*sip.Message, error) {
+func (u *UA) prack(c *call, resp *sip.Message) (*sip.Message, error) {
 	tx := resp.TxKey()
 	if code := resp.StatusCode(); code <= 100 || code >= 200 || tx.Method != "INVITE" {
 		return nil, fmt.Errorf("want a provisional response to an INVITE, got %s", resp.Summary())
@@ -94,7 +127,8 @@ func (u *UA) prack(c *call, resp *sip.Message, via string) (*sip.Message, error)
 	if d == nil || resp.ToTag() == "" {
 		return nil, fmt.Errorf("%s is not in a dialog of UA %s", resp.Summary(), u.opts.Name)
 	}
-	if d.ended {
+	state, _ := u.dialogs.active(d.id)
+	if state.ended {
 		return nil, fmt.Errorf("the dialog of %s has ended", resp.Summary())
 	}
 	answer, target := resp, resp.ContactURI()
@@ -103,12 +137,9 @@ func (u *UA) prack(c *call, resp *sip.Message, via string) (*sip.Message, error)
 			return nil, fmt.Errorf("%s does not answer an INVITE UA %s sent", resp.Summary(), u.opts.Name)
 		}
 		answer = d.answer
-		if target == "" {
-			state, _ := u.dialogs.active(d.id)
-			target = state.target
-		}
+		target = cmp.Or(target, state.target)
 	}
-	req := sip.NewInDialog("PRACK", c.invite, answer, c.uac, target, via, d.cseq+1)
+	req := sip.NewInDialog("PRACK", c.invite, answer, c.uac, target, u.via(), d.cseq+1)
 	req.Add("RAck", fmt.Sprintf("%d %d INVITE", rseq, tx.CSeq))
 	return req, nil
 }

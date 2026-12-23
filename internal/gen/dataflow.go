@@ -31,16 +31,6 @@ func (f *flow) received() iter.Seq[*step] {
 	}
 }
 
-// constantHeaders are settings rather than values that flow between
-// messages: they stay literal even when a received message has the same
-// value.
-var constantHeaders = map[string]bool{
-	"accept": true, "allow": true, "allow-events": true, "content-disposition": true,
-	"content-length": true, "content-type": true, "cseq": true, "expires": true,
-	"max-forwards": true, "min-se": true, "privacy": true, "require": true,
-	"server": true, "session-expires": true, "supported": true, "user-agent": true,
-}
-
 // ref returns a template expression that reads a value of step s, such as
 // {{bob_invite:header("To")}}, and marks s as used.
 func (s *step) ref(expr string) string {
@@ -72,16 +62,19 @@ func learnResponse(s *step) {
 	}
 }
 
-// requestURI writes the Request-URI. In a dialog it is the Contact of the
-// message that set the dialog up, unless the URI is the UA's own: the
-// ACK of a non-2xx response reuses the INVITE's Request-URI, even when the
-// SUT's Contact happens to be the same.
+// requestURI follows the INVITE transaction for CANCEL and failure ACK.
+// A dialog request can use the live Contact even when the captured Contact
+// happened to be the original INVITE's Request-URI.
 func requestURI(s *step) string {
 	m := s.msg.SIP
 	uri := m.RequestURI()
-	if m.ToTag() != "" && !uaWroteURIFirst(s, uri) {
+	if m.Method() == "CANCEL" || (m.Method() == "ACK" && s.response != nil && s.response.msg.SIP.StatusCode() >= 300) {
+		if s.request != nil && s.request.msg.SIP.RequestURI() == uri {
+			return s.request.ref(".uri")
+		}
+	} else if m.ToTag() != "" {
 		for r := range s.ua.flow.received() {
-			if r.msg.SIP.ContactURI() == uri {
+			if peer := r.msg.SIP; peer.StatusCode() < 300 && inDialog(m, peer) && peer.ContactURI() == uri {
 				return r.ref(":contact_uri()")
 			}
 		}
@@ -89,37 +82,32 @@ func requestURI(s *step) string {
 	return addresses(s, "request-uri", literal(uri))
 }
 
-// uaWroteURIFirst reports whether uri first appeared as the
-// Request-URI of one of the UA's requests, before any Contact the
-// UA received.
-func uaWroteURIFirst(s *step, uri string) bool {
-	for _, p := range s.ua.flow.history {
-		m := p.msg.SIP
-		switch {
-		case p.sent && m.RequestURI() == uri:
-			return true
-		case !p.sent && m.ContactURI() == uri:
-			return false
-		}
+// inDialog matches an outgoing request to a message from the same peer.
+// The initial incoming INVITE has no local tag yet.
+func inDialog(req, peer *sip.Message) bool {
+	if req.CallID() != peer.CallID() {
+		return false
 	}
-	return false
+	if peer.IsRequest() {
+		return req.ToTag() == peer.FromTag() && (peer.ToTag() == "" || req.FromTag() == peer.ToTag())
+	}
+	return req.FromTag() == peer.FromTag() && req.ToTag() == peer.ToTag()
 }
 
-// headerValue writes one header value. The rules, first match wins:
-//  1. values the UA generated: its Call-ID, branch and tag;
-//  2. values taken from a message the UA received, newest first;
-//  3. addresses of the UA and the SUT;
-//  4. anything else stays literal.
+// headerValue follows SIP identifiers and extension headers echoed in
+// replies. Identical settings in unrelated messages stay independent.
 func headerValue(s *step, h sip.Header) string {
 	f := s.ua.flow
 	canon := sip.CanonicalName(h.Name)
 	switch canon {
 	case "authorization", "proxy-authorization", "www-authenticate", "proxy-authenticate":
-		// Changing a captured URI or realm would invalidate the Digest response.
 		return literal(h.Value)
 	case "call-id":
 		if h.Value == f.callID {
 			return "{{call_id}}"
+		}
+		if v := findHeader(s, h.Value, "Call-ID"); v != "" {
+			return v
 		}
 	case "via":
 		return via(s, h.Value)
@@ -127,14 +115,19 @@ func headerValue(s *step, h sip.Header) string {
 		if v, ok := ownTag(s, canon, h.Value); ok {
 			return v
 		}
+		if _, tagged := sip.HeaderParam(h.Value, "tag"); tagged {
+			if v := findHeader(s, h.Value, "From", "To"); v != "" {
+				return v
+			}
+		}
 	case "rack":
 		if r := s.response; r != nil && s.msg.SIP.Method() == "PRACK" && h.Value == s.msg.SIP.Get("RAck") {
 			return r.ref(`:header("RSeq")`) + " " + r.ref(".cseq") + " INVITE"
 		}
-	}
-	if !constantHeaders[canon] && !uaWroteFirst(s, h.Name, h.Value) {
-		if v := findHeader(s, h.Value, sourceNames(canon, h.Name)...); v != "" {
-			return v
+	default:
+		if req := s.request; !s.msg.SIP.IsRequest() && req != nil && strings.HasPrefix(canon, "x-") &&
+			h.Value != "" && req.msg.SIP.Get(canon) == h.Value {
+			return req.ref(":header(" + luaQuote(h.Name) + ")")
 		}
 	}
 	return addresses(s, canon, literal(h.Value))
@@ -145,38 +138,6 @@ func headerValue(s *step, h sip.Header) string {
 // request, never from the capture.
 var transactionHeaders = map[string]bool{
 	"via": true, "from": true, "to": true, "call-id": true, "cseq": true,
-}
-
-// uaWroteFirst reports whether this header value first appeared in a
-// message the UA wrote, such as the To of its INVITE repeated in its
-// CANCEL: the value is then the UA's own, even if the SUT echoed it
-// back since. The headers a response copies from its request (with
-// Record-Route) do not count in the UA's responses.
-func uaWroteFirst(s *step, name, value string) bool {
-	canon := sip.CanonicalName(name)
-	for _, p := range s.ua.flow.history {
-		m := p.msg.SIP
-		if p.sent && !m.IsRequest() && (transactionHeaders[canon] || canon == "record-route") {
-			continue
-		}
-		if m.Get(name) == value {
-			return p.sent
-		}
-	}
-	return false
-}
-
-// sourceNames are the received headers a value may come from: the header
-// of the same name, and for From and To the other one too, because a UAS
-// swaps them in its own requests (its To is the INVITE's From).
-func sourceNames(canon, name string) []string {
-	switch canon {
-	case "from":
-		return []string{name, "To"}
-	case "to":
-		return []string{name, "From"}
-	}
-	return []string{name}
 }
 
 // via writes a Via. A new branch becomes {{branch}}; a branch used again,
@@ -207,7 +168,7 @@ func ownTag(s *step, canon, value string) (string, bool) {
 		return "", false
 	}
 	base, found := strings.CutSuffix(value, ";tag="+tag)
-	if found {
+	if found && f.callID != s.msg.SIP.CallID() {
 		if v := findHeader(s, base, "To", "From"); v != "" {
 			return v + ";tag={{tag}}", true
 		}
@@ -224,6 +185,9 @@ func findHeader(s *step, value string, names ...string) string {
 		return ""
 	}
 	for r := range s.ua.flow.received() {
+		if r.msg.SIP.CallID() != s.msg.SIP.CallID() {
+			continue
+		}
 		for _, name := range names {
 			if r.msg.SIP.Get(name) == value {
 				return r.ref(`:header("` + name + `")`)
@@ -233,6 +197,24 @@ func findHeader(s *step, value string, names ...string) string {
 	return ""
 }
 
+// dialogRoutes returns the route set from the initial INVITE exchange.
+func dialogRoutes(s *step) []string {
+	for r := range s.ua.flow.received() {
+		m := r.msg.SIP
+		if !inDialog(s.msg.SIP, m) {
+			continue
+		}
+		if m.Method() == "INVITE" && m.ToTag() == "" {
+			return m.RouteSet()
+		}
+		if r.request != nil && r.request.msg.SIP.Method() == "INVITE" && r.request.msg.SIP.ToTag() == "" &&
+			m.StatusCode() >= 200 && m.StatusCode() < 300 {
+			return m.RouteSet()
+		}
+	}
+	return nil
+}
+
 // routeLines writes the Route headers of a request: one {{m:route_set()}}
 // line when they are the route set of a received message, else the
 // lines themselves.
@@ -240,7 +222,7 @@ func routeLines(s *step) []string {
 	m := s.msg.SIP
 	routes := m.Values("Route")
 	for r := range s.ua.flow.received() {
-		if slices.Equal(r.msg.SIP.RouteSet(), routes) {
+		if inDialog(m, r.msg.SIP) && slices.Equal(r.msg.SIP.RouteSet(), routes) {
 			return []string{r.ref(":route_set()")}
 		}
 	}

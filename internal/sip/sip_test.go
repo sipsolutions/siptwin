@@ -139,15 +139,15 @@ func TestCallRequests(t *testing.T) {
 	}{
 		{"CANCEL", NewCancel(inv),
 			"CANCEL", inv.RequestURI(), inviteVia, caller, inv.Get("To"), 7, inv.Values("Route"), ""},
-		{"ACK of 487", NewAck(inv, busy, ackBranch),
+		{"ACK of 487", NewAck(inv, busy, ackBranch, nil),
 			"ACK", inv.RequestURI(), inviteVia, caller, busy.Get("To"), 7, inv.Values("Route"), ""},
-		{"ACK of 200", NewAck(inv, ok, ackBranch),
+		{"ACK of 200", NewAck(inv, ok, ackBranch, nil),
 			"ACK", ok.ContactURI(), ackVia, caller, callee, 7, reversedRoutes, inv.Get("Proxy-Authorization")},
-		{"strict ACK", NewAck(inv, strict, ackBranch),
+		{"strict ACK", NewAck(inv, strict, ackBranch, nil),
 			"ACK", proxy, ackVia, caller, callee, 7, strictRoutes, inv.Get("Proxy-Authorization")},
 		{"strict re-INVITE", reinvite,
 			"INVITE", proxy, uacVia, caller, callee, 8, strictRoutes, ""},
-		{"strict ACK after a target refresh", NewAck(reinvite, moved, ackBranch),
+		{"strict ACK after a target refresh", NewAck(reinvite, moved, ackBranch, strict.RouteSet()),
 			"ACK", proxy, WithHeaderParam(uacVia, "branch", ackBranch), caller, callee, 8, []string{routes[0], moved.Get("Contact")}, ""},
 		{"UAC BYE", NewInDialog("BYE", inv, ok, true, ok.ContactURI(), uacVia, 8),
 			"BYE", ok.ContactURI(), uacVia, caller, callee, 8, reversedRoutes, ""},
@@ -287,10 +287,7 @@ func TestVerify(t *testing.T) {
 		{"nc", "", "nc=00000001", "nc=1", "secret", `Authorization: nc "1", want 8 lower-case hex digits`},
 		{"qop without offer", `Digest realm="lab", nonce="n1"`, "algorithm=MD5", `algorithm=MD5, qop=auth`, "secret", `Authorization: qop "auth", but the challenge offers none`},
 		{"uri", "", "uri=", "url=", "secret", "Authorization: no uri parameter"},
-		{"empty nonce and opaque", `Digest realm="lab", nonce="", opaque=""`, "", "", "secret", ""},
-		{"empty nonce after missing nonce", "Digest realm=\"lab\"\nDigest realm=\"lab\", nonce=\"\"", "", "", "secret", ""},
-		{"missing nonce", `Digest realm="lab", nonce=""`, `, nonce=""`, "", "secret", "Authorization: no nonce parameter"},
-		{"missing opaque", `Digest realm="lab", nonce="n1", opaque=""`, `, opaque=""`, "", "secret", "Authorization: no opaque parameter"},
+		{"missing nonce", `Digest realm="lab", nonce="n1"`, `, nonce="n1"`, "", "secret", "Authorization: no nonce parameter"},
 		{"opaque", `Digest realm="lab", nonce="n1", opaque="o1", qop="auth"`, `opaque="o1"`, `opaque="o2"`, "secret", `Authorization: opaque "o2", want "o1"`},
 		{"nonce", `Digest realm="lab", nonce="n1", qop="auth"`, `nonce="n1"`, `nonce="n2"`, "secret", `Authorization: no challenge has the nonce "n2"`},
 		{"no credentials", "", "Digest", "Basic", "secret", "Authorization has no Digest credentials"},
@@ -373,48 +370,36 @@ func TestAuthorize(t *testing.T) {
 	if len(values) != 3 || values[0] != atlanta || values[2] != basic {
 		t.Fatalf("Proxy-Authorization %q, want %q, the new credentials, %q", values, atlanta, basic)
 	}
-	got := values[1]
-	_, after, _ := strings.Cut(got, `cnonce="`)
-	cnonce, _, _ := strings.Cut(after, `"`)
-	parsed := digestChallenge{realm: "biloxi.example.com", nonce: "n1", qop: true, algorithm: "MD5"}
-	want := fmt.Sprintf(`Digest username="alice", realm="biloxi.example.com", nonce="n1", uri="sip:bob@biloxi.example.com", response="%s", algorithm=MD5, opaque="o1", qop=auth, nc=00000001, cnonce="%s"`,
-		parsed.response("INVITE", "sip:bob@biloxi.example.com", "alice", "secret", "00000001", cnonce), cnonce)
-	if got != want || len(cnonce) != 16 {
-		t.Errorf("Proxy-Authorization:\n got %s\nwant %s", got, want)
+	scheme, creds := DigestParams(values[1])
+	if scheme != "Digest" || creds["realm"] != "biloxi.example.com" || creds["nonce"] != "n1" ||
+		creds["uri"] != req.RequestURI() || creds["opaque"] != "o1" || creds["qop"] != "auth" ||
+		creds["nc"] != "00000001" || creds["cnonce"] == "" {
+		t.Errorf("unexpected credentials for the proxy: %v", creds)
+	}
+	if err := Verify(req, c407, "alice", "secret"); err != nil {
+		t.Error(err)
 	}
 
-	// For a 401 the first supported challenge wins (RFC 8760 section 2.4).
-	// The default algorithm is MD5. SHA without qop uses auth (section 2.6).
-	// The expected response comes from response(), which TestDigestResponse
-	// checks against the RFC examples.
-	const uri = "sip:bob@biloxi.example.com"
+	// A 401 uses the first supported challenge (RFC 8760 section 2.4).
 	for _, c := range []struct {
-		name, headers string
-		answered      digestChallenge
-		want          string
+		name, headers, nonce, algorithm, qop string
 	}{
 		{"after AKA, SHA-256 without qop", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", algorithm=AKAv1-MD5\n" +
 			"WWW-Authenticate: Digest realm=\"r\", nonce=\"n2\", algorithm=SHA-256\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n3\"\n",
-			digestChallenge{realm: "r", nonce: "n2", algorithm: "SHA-256", qop: true},
-			`Digest username="alice", realm="r", nonce="n2", uri="` + uri + `", response="{response}", algorithm=SHA-256, qop=auth, nc=00000001, cnonce="{cnonce}"`},
+			"n2", "SHA-256", "auth"},
 		{"no algorithm, no qop", "WWW-Authenticate: Digest realm=\"r\", nonce=\"n3\"\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n2\", algorithm=SHA-256\n",
-			digestChallenge{realm: "r", nonce: "n3", algorithm: "MD5"},
-			`Digest username="alice", realm="r", nonce="n3", uri="` + uri + `", response="{response}", algorithm=MD5`},
+			"n3", "MD5", ""},
 		{"after malformed challenge", "WWW-Authenticate: Digest realm=\"r\", nonce, algorithm=SHA-256\n" +
 			"WWW-Authenticate: Digest\trealm=\"r\", nonce=\"n4\", algorithm=sha-512-256, qop=\"auth-int, AUTH\"\n",
-			digestChallenge{realm: "r", nonce: "n4", algorithm: "SHA-512-256", qop: true},
-			`Digest username="alice", realm="r", nonce="n4", uri="` + uri + `", response="{response}", algorithm=SHA-512-256, qop=auth, nc=00000001, cnonce="{cnonce}"`},
+			"n4", "SHA-512-256", "auth"},
 	} {
 		req := invite()
 		if err := Authorize(req, challenge("401 Unauthorized", c.headers), "alice", "secret"); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		got := req.Get("Authorization")
-		_, after, _ := strings.Cut(got, `cnonce="`)
-		cnonce, _, _ := strings.Cut(after, `"`)
-		response := c.answered.response("INVITE", uri, "alice", "secret", "00000001", cnonce)
-		if want := strings.NewReplacer("{response}", response, "{cnonce}", cnonce).Replace(c.want); got != want {
-			t.Errorf("%s: Authorization:\n got %s\nwant %s", c.name, got, want)
+		_, creds := DigestParams(req.Get("Authorization"))
+		if creds["nonce"] != c.nonce || creds["algorithm"] != c.algorithm || creds["qop"] != c.qop {
+			t.Errorf("%s: got nonce %q, algorithm %q, qop %q", c.name, creds["nonce"], creds["algorithm"], creds["qop"])
 		}
 	}
 

@@ -320,7 +320,7 @@ func TestAutoAnswerAfterBYE(t *testing.T) {
 	expect(t, bob, Spec{Want: []string{"INVITE"}})
 	send(t, bob, response(inv, 200))
 	ok := s.next("200")
-	s.send(sip.NewAck(inv, ok, sip.NewBranch()), bob)
+	s.send(sip.NewAck(inv, ok, sip.NewBranch(), nil), bob)
 	expect(t, bob, Spec{Want: []string{"ACK"}})
 
 	tag := ";tag=" + ok.ToTag()

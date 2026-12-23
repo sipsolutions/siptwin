@@ -124,22 +124,12 @@ alice sends a tone to the address in bob's SDP, and bob sends back what he gets.
 ### 6. Alice hangs up
 
 ```lua
-alice:send([[
-BYE {{ok:contact_uri()}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-Max-Forwards: 70
-{{ok:route_set()}}
-From: <sip:alice@{{local_ip}}>;tag={{tag}}
-To: {{ok:header("To")}}
-Call-ID: {{call_id}}
-CSeq: 2 BYE
-]], { ok = ok })
-
+alice:bye(ok)
 bob:reply(bob:expect("BYE"), 200)
 alice:expect { 200, method = "BYE" }
 ```
 
-The BYE takes its target, route set and To tag from the 200; `alice:bye(ok)` builds the same request. A template sees the UA's values, global variables, and the table passed as the second argument. It does not see local variables: that is why `ok` is passed in `{ ok = ok }`.
+`alice:bye(ok)` uses the dialog established by the 200. It sends the BYE to the latest Contact through the dialog's route set and advances the CSeq.
 
 
 ### 7. Run it
@@ -310,11 +300,13 @@ The generated scenario:
 - ends with `expect_none(500)` on each UA, so an extra message from the SUT fails the test;
 - answers 401 and 407 challenges when run with `-v password=...`.
 
-After SDP negotiation, each UA sends G.711 silence to the live peer address and port of the first audio stream accepted by both sides. This includes early media and late offers answered in ACK or PRACK (RFC 3262). The generator leaves out captured RTP payloads.
+The generated scenario sends G.711 silence to the live peer address and port of the first audio stream accepted by both sides. The captured SDP directions determine which UA sends, including during early media, hold and resume. Late offers can be answered in ACK or PRACK (RFC 3262). The generator leaves out captured RTP payloads.
+
+A reply that echoes an `X-` header reads it from the live request. Settings such as `Accept-Language` and `Max-Forwards` retain their captured values.
 
 The generator keeps unmatched credentials as captured, including their original URI. When several Digest credentials share a header name and realm, it keeps all of them because `authorize` would replace them with one value. Captured credentials may need editing if the SUT issues a fresh nonce.
 
-The top of the file lists the addresses that `-v` can change: `a` and `b` for the UAs, `sa` and `sb` for the SUT address each one talks to, and `sut` for all of them. Pass the same `-v` to `gen` to make them the defaults.
+The top of the file lists the addresses that `-v` can change: `a` and `b` for the UAs, `sa` and `sb` for the SUT address each one talks to, and `sut` for all of them. Pass the same `-v` to `gen` to make them the defaults. With either command, a bare IP uses a free port for a UA bind and port 5060 for a SUT address.
 
 
 ## Behavior
@@ -348,18 +340,21 @@ All times are in milliseconds. Omit an option or set it to `nil` to use its defa
 
 | Call | What it does |
 |---|---|
-| `a:send(tpl [, vars [, {raw, to}]])` | Sends a template or a message, and returns the message. With `raw = true`, line endings and Content-Length are sent as written. |
-| `a:render(tpl [, vars [, {raw}]])` | Builds a message without sending it: edit it, then `a:send(m)`. |
+| `a:send(tpl [, vars [, {raw, to}]])` | Expands a template and returns the sent message. With `raw = true`, sends the expanded bytes verbatim and returns no value for unparseable SIP. |
+| `a:render(tpl [, vars])` | Builds an editable message without sending it. |
+| `a:send(m [, nil, {raw, to}])` | Sends an edited message and returns the sent copy. Use `nil` in the variables position when passing options. With `raw = true`, the supplied Content-Length is preserved. |
 | `a:reply(req, code [, opts])` | Answers a request. Options: `reason`, `headers`, `remove`, `sdp`, `body`, `content_type`. |
 | `a:challenge(req [, {code, realm, algorithm}])` | Answers a request with a digest challenge, and returns it: a 401 for a REGISTER, a 407 for other requests, unless `code` says otherwise. `realm` defaults to the host of the Request-URI, `algorithm` to `"MD5"` (or `"SHA-256"`, `"SHA-512-256"`). The challenge offers qop auth. ACK and CANCEL are never challenged. |
 | `a:cancel(invite [, opts])`, `a:ack(invite, resp [, opts])` | Sends the CANCEL or the ACK of an INVITE. Options: `headers`, `remove`, `sdp`, `body`, `content_type`, `to`. |
 | `a:bye(m [, opts])`, `a:reinvite(m [, opts])` | Sends a BYE or a re-INVITE in the confirmed dialog identified by the Call-ID and both tags of `m`. The initial INVITE also identifies the dialog if exactly one fork answered with a 2xx. The request goes to the other side's latest Contact through the route set, with the UA's next CSeq in the dialog. A re-INVITE carries the UA's Contact, and its offer goes in `sdp`. Options as for `cancel`. |
 | `a:prack(resp [, opts])` | Acknowledges a reliable provisional response to the UA's own INVITE or re-INVITE (RFC 3262). The PRACK names the response in RAck and uses its Contact. A re-INVITE keeps the established route set. Options as for `cancel`. |
-| `a:register{ user, password, domain, expires, timeout, to, headers, remove, sdp, body, content_type }` | Registers, answering a 401 or 407, and returns the 200. `domain` defaults to the SUT's IP, `expires` to 3600; `expires = 0` unregisters. |
+| `a:register{ user, password, domain, expires, timeout, to, headers, remove }` | Registers, answering a 401 or 407, and returns the 200. `domain` defaults to the SUT's IP, `expires` to 3600; `expires = 0` unregisters. |
+
+Templates look up names in the supplied variables table, then the UA's built-in values, then Lua globals. Pass local variables explicitly, as in `alice:send(tpl, { ok = ok })`. The [message editing example](examples/inject.lua) shows how to change headers and SDP before sending.
 
 `headers` is a table `{Name = value}`, or text with one header per line (a template, kept in order). Each header replaces any header of the same name. `remove` takes a list of header names, such as `{"Record-Route"}`.
 
-Use `sdp` for an SDP object or template, or `body` for a string with an optional `content_type`.
+Choose one body option. Use `sdp` for an SDP object or template, or `body` for a string with an optional `content_type`.
 
 
 ### Waiting

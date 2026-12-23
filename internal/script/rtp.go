@@ -84,7 +84,7 @@ func (e *Env) rtpStart(L *lua.LState) int {
 		}
 		local = checkSDPValue(L, ud)
 	}
-	media, formats := peer.AudioWith(local)
+	media, _, formats := peer.AudioWith(local)
 	if media == nil {
 		if local != nil {
 			e.failNow(L, fmt.Sprintf("rtp:start: no common PCMU or PCMA audio stream in local SDP (%s) and peer SDP (%s)", local.Summary(), peer.Summary()))

@@ -54,15 +54,6 @@ local ok = alice:expect { 200, method = "INVITE" }
 alice:ack(second, ok, { to = carol_addr })
 carol:expect("ACK")
 
-alice:send([[
-BYE {{ok:contact_uri()}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-Max-Forwards: 70
-From: <sip:alice@{{local_ip}}>;tag={{tag}}
-To: {{ok:header("To")}}
-Call-ID: {{call_id}}
-CSeq: 3 BYE
-]], { ok = ok }, { to = carol_addr })
-
+alice:bye(ok, { to = carol_addr })
 carol:reply(carol:expect("BYE"), 200)
 alice:expect { 200, method = "BYE" }

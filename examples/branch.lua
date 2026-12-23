@@ -66,15 +66,6 @@ if resp.status == 486 then
   return
 end
 
-alice:send([[
-BYE {{ok:contact_uri()}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-Max-Forwards: 70
-{{ok:route_set()}}
-From: <sip:alice@{{local_ip}}>;tag={{tag}}
-To: {{ok:header("To")}}
-Call-ID: {{call_id}}
-CSeq: 2 BYE
-]], { ok = resp })
+alice:bye(resp)
 bob:reply(bob:expect("BYE"), 200)
 alice:expect { 200, method = "BYE" }

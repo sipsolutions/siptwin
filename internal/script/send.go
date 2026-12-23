@@ -23,6 +23,9 @@ func (e *Env) uaSend(L *lua.LState) int {
 	var datagram []byte
 	var m *sip.Message
 	if _, isMessage := L.Get(2).(*lua.LUserData); isMessage {
+		if L.Get(3) != lua.LNil {
+			L.ArgError(3, "a message takes no template variables, use send(m, nil, opts)")
+		}
 		m = checkMessage(L, 2).msg.Clone()
 		if !raw {
 			m.UpdateContentLength()
@@ -73,23 +76,11 @@ func (a *uaObj) destination(L *lua.LState, m *sip.Message, to string) netip.Addr
 	return dst
 }
 
-// a:render(template [, vars [, opts]]) -> a message, not sent
+// a:render(template [, vars]) -> an editable message
 func (e *Env) uaRender(L *lua.LState) int {
 	a := checkUA(L, 1)
-	opts := L.OptTable(4, L.NewTable())
-	checkOptions(L, opts, "render", "raw")
 	r := e.newRenderer(L, a, L.OptTable(3, nil))
-	tpl := L.CheckString(2)
-	var m *sip.Message
-	if boolOption(L, opts, "raw", false) {
-		var err error
-		if m, err = sip.ParseText([]byte(r.expand(tpl))); err != nil {
-			L.RaiseError("render: %v", err)
-		}
-	} else {
-		m = r.message(tpl)
-	}
-	return pushMessage(L, &messageObj{msg: m})
+	return pushMessage(L, &messageObj{msg: r.message(L.CheckString(2))})
 }
 
 // a:reply(req, code [, opts]) -> the sent response
@@ -154,8 +145,7 @@ func (a *uaObj) sendReply(L *lua.LState, req *messageObj, resp *sip.Message) int
 // a:cancel(invite [, opts]) -> the sent CANCEL
 func (e *Env) uaCancel(L *lua.LState) int {
 	a := checkUA(L, 1)
-	opts := L.OptTable(3, L.NewTable())
-	checkOptions(L, opts, "cancel", "to", "headers", "remove", "sdp", "body", "content_type")
+	opts := requestOptions(L, 3, "cancel")
 	invite := checkInvite(L, 2, "cancel")
 	return e.sendBuilt(L, a, sip.NewCancel(invite), opts)
 }
@@ -163,8 +153,7 @@ func (e *Env) uaCancel(L *lua.LState) int {
 // a:ack(invite, response [, opts]) -> the sent ACK
 func (e *Env) uaAck(L *lua.LState) int {
 	a := checkUA(L, 1)
-	opts := L.OptTable(4, L.NewTable())
-	checkOptions(L, opts, "ack", "to", "headers", "remove", "sdp", "body", "content_type")
+	opts := requestOptions(L, 4, "ack")
 	invite := checkInvite(L, 2, "ack")
 	resp := checkMessage(L, 3).msg
 	n, method := resp.CSeq()
@@ -175,7 +164,7 @@ func (e *Env) uaAck(L *lua.LState) int {
 	if n != inviteN || resp.CallID() != invite.CallID() {
 		L.ArgError(3, fmt.Sprintf("ack: %s (CSeq %d) does not answer this INVITE (CSeq %d)", resp.Summary(), n, inviteN))
 	}
-	return e.sendBuilt(L, a, sip.NewAck(invite, resp, sip.NewBranch()), opts)
+	return e.sendBuilt(L, a, a.sip.Ack(invite, resp), opts)
 }
 
 // dialogRequest returns a:bye(m [, opts]), a:reinvite(m [, opts]) or
@@ -186,8 +175,7 @@ func (e *Env) dialogRequest(method, fn string) lua.LGFunction {
 	return func(L *lua.LState) int {
 		a := checkUA(L, 1)
 		m := checkMessage(L, 2).msg
-		opts := L.OptTable(3, L.NewTable())
-		checkOptions(L, opts, fn, "to", "headers", "remove", "sdp", "body", "content_type")
+		opts := requestOptions(L, 3, fn)
 		req, err := a.sip.DialogRequest(method, m)
 		if err != nil {
 			L.RaiseError("%s: %v", fn, err)
@@ -205,6 +193,13 @@ func checkInvite(L *lua.LState, n int, fn string) *sip.Message {
 	return m
 }
 
+// requestOptions reads the options shared by the request builders.
+func requestOptions(L *lua.LState, n int, fn string) *lua.LTable {
+	opts := L.OptTable(n, L.NewTable())
+	checkOptions(L, opts, fn, "to", "headers", "remove", "sdp", "body", "content_type")
+	return opts
+}
+
 // sendBuilt applies opts to a request built by siptwin and sends it, as
 // send does: to opts.to, else to the remote.
 func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTable) int {
@@ -217,6 +212,13 @@ func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTabl
 // prack and register to a message siptwin built: headers, remove, then
 // the body (sdp, or body with content_type). It sets Content-Length.
 func applyOptions(L *lua.LState, r *renderer, m *sip.Message, opts *lua.LTable) {
+	body, hasBody := lookupStringOption(L, opts, "body")
+	if hasBody && opts.RawGetString("sdp") != lua.LNil {
+		L.RaiseError("use either sdp or body")
+	}
+	if !hasBody && opts.RawGetString("content_type") != lua.LNil {
+		L.RaiseError("content_type requires body")
+	}
 	applyHeaders(L, r, m, opts.RawGetString("headers"))
 	if remove := tableOption(L, opts, "remove"); remove != nil {
 		remove.ForEach(func(_, name lua.LValue) {
@@ -226,19 +228,18 @@ func applyOptions(L *lua.LState, r *renderer, m *sip.Message, opts *lua.LTable) 
 			m.Remove(name.String())
 		})
 	}
-	switch body := opts.RawGetString("sdp").(type) {
+	switch desc := opts.RawGetString("sdp").(type) {
 	case *lua.LNilType:
 	case lua.LString:
-		setSDP(m, withCRLF(r.expand(string(body))))
+		setSDP(m, withCRLF(r.expand(string(desc))))
 	case *lua.LUserData:
-		setSDP(m, checkSDPValue(L, body).String())
+		setSDP(m, checkSDPValue(L, desc).String())
 	default:
-		L.RaiseError("sdp must be a string or an SDP object, got %s", body.Type())
+		L.RaiseError("sdp must be a string or an SDP object, got %s", desc.Type())
 	}
-	ct := stringOption(L, opts, "content_type")
-	if body, ok := lookupStringOption(L, opts, "body"); ok {
+	if hasBody {
 		m.Body = []byte(r.expand(body))
-		if ct != "" {
+		if ct := stringOption(L, opts, "content_type"); ct != "" {
 			m.Set("Content-Type", ct)
 		}
 	}

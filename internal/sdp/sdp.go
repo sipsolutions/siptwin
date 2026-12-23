@@ -321,34 +321,32 @@ func (s *SDP) Connection(m *Media) string {
 	return addr
 }
 
-// Audio selects the first audio stream with a non-zero port and a G.711
-// codec. The SDP answer and the RTP sender must use the same stream.
-func (s *SDP) Audio() (*Media, bool) {
-	m, _ := s.AudioWith(nil)
-	return m, m != nil
-}
-
-// AudioWith selects the first active audio stream with G.711 and returns
-// its formats. With two descriptions, pair m= lines by position (RFC 3264
-// section 6) and keep only formats present on both sides.
-func (s *SDP) AudioWith(other *SDP) (*Media, []string) {
+// AudioWith returns the first enabled G.711 audio section, the matching
+// section in other (if supplied), and their common formats. SDP pairs
+// media sections by position (RFC 3264 section 6).
+func (s *SDP) AudioWith(other *SDP) (*Media, *Media, []string) {
 	for i, m := range s.Media {
 		if m.Kind() != "audio" || m.Port() == 0 {
 			continue
 		}
+		var peer *Media
 		formats := m.Formats()
 		if other != nil {
-			if i >= len(other.Media) || other.Media[i].Kind() != "audio" || other.Media[i].Port() == 0 {
+			if i >= len(other.Media) {
+				break
+			}
+			peer = other.Media[i]
+			if peer.Kind() != "audio" || peer.Port() == 0 {
 				continue
 			}
-			peer := other.Media[i].Formats()
-			formats = slices.DeleteFunc(formats, func(f string) bool { return !slices.Contains(peer, f) })
+			accepted := peer.Formats()
+			formats = slices.DeleteFunc(formats, func(f string) bool { return !slices.Contains(accepted, f) })
 		}
 		if G711(formats) != "" {
-			return m, formats
+			return m, peer, formats
 		}
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 // Direction returns the direction attribute that applies to m
@@ -370,13 +368,13 @@ func (s *SDP) Direction(m *Media) string {
 // Answer builds an answer to offer (RFC 3264) for siptwin's RTP:
 //
 //   - a new o= line, and c= set to ip;
-//   - the stream selected by Audio gets port and PCMA (8) or PCMU (0),
+//   - the stream selected by AudioWith gets port and PCMA (8) or PCMU (0),
 //     plus telephone-event when it is offered;
 //   - every other stream is declined with port 0;
 //   - the direction is mirrored: sendonly becomes recvonly and the reverse.
 func Answer(offer *SDP, ip string, port int) *SDP {
 	ans := Parse(fmt.Sprintf("v=0\no=siptwin 1 1 IN IP4 %s\ns=-\nc=IN IP4 %s\nt=0 0\n", ip, ip))
-	audio, _ := offer.Audio()
+	audio, _, _ := offer.AudioWith(nil)
 	for _, om := range offer.Media {
 		if om == audio {
 			ans.Media = append(ans.Media, answerAudio(offer, om, port))

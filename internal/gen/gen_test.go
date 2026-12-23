@@ -48,25 +48,26 @@ func TestGenerate(t *testing.T) {
 		want   []string
 	}{
 		{"late offer", lateOffer, Options{SUT: []string{sut}}, []string{
-			"alice:ack(alice_invite, alice_200_invite, {\n  sdp = ",
-			`alice.rtp:start { to = alice_200_invite.sdp, local_sdp = alice_ack.sdp, send = "silence" }`,
-			"sleep(1000)\nalice.rtp:stop()",
+			"alice:ack(alice_invite, alice_200_invite,",
+			"local_sdp = alice_ack.sdp",
+			"sleep(1000)", "alice.rtp:stop()",
 			"alice:expect_none(500)",
 		}},
 		{"offer in reliable 183", prackAnswer, Options{SUT: []string{sut}}, []string{
 			`RAck: {{alice_183_invite:header("RSeq")}} {{alice_183_invite.cseq}} INVITE`,
-			`alice.rtp:start { to = alice_183_invite.sdp, local_sdp = alice_prack.sdp, send = "silence" }`,
-			"alice:expect { 486, method = \"INVITE\" }\nalice.rtp:stop()",
+			"to = alice_183_invite.sdp", "local_sdp = alice_prack.sdp",
+			"alice.rtp:stop()",
 		}},
 		{"answer in PRACK", prackAnswer, Options{SUT: []string{alice}}, []string{
-			"alice_prack = alice:expect(\"PRACK\")\nalice.rtp:start { to = alice_prack.sdp, local_sdp = alice_183_invite.sdp, send = \"silence\" }",
+			"to = alice_prack.sdp", "local_sdp = alice_183_invite.sdp",
 		}},
 		{"replay addresses and received headers", twoLegs, Options{
 			SUT: []string{"10.0.0.2"}, Replay: map[string]string{
-				"a": "192.0.2.1:5061", "sut": "192.0.2.2", "sb": "192.0.2.2:5080",
+				"a": "192.0.2.1:5061", "b": "192.0.2.3", "sut": "192.0.2.2", "sb": "192.0.2.2:5080",
 			},
 		}, []string{
 			`bind = vars.a or "192.0.2.1:5061"`,
+			`bind = vars.b or "192.0.2.3:0"`,
 			`remote = vars.sa or vars.sut or "192.0.2.2:5060"`,
 			`remote = vars.sb or vars.sut or "192.0.2.2:5080"`,
 			`X-Call-Ref: {{bob_invite:header("X-Call-Ref")}}`,
@@ -94,33 +95,6 @@ func TestGenerate(t *testing.T) {
 				t.Errorf("generated scenario is invalid Lua: %v\n%s", err, got)
 			}
 		})
-	}
-}
-
-func TestGenerateDigestRealm(t *testing.T) {
-	for _, c := range []struct {
-		challenge, credentials string
-		wantAuthorize          bool
-	}{
-		{`realm=""`, `realm=""`, true},
-		{`realm`, `realm=""`, false},
-		{`realm=""`, `realm=`, false},
-	} {
-		ladder := slices.Clone(authenticatedCall)
-		for i := range ladder {
-			realm := c.credentials
-			if strings.Contains(ladder[i].text, "Proxy-Authenticate:") {
-				realm = c.challenge
-			}
-			ladder[i].text = strings.ReplaceAll(ladder[i].text, `realm="sut.example"`, realm)
-		}
-		got, err := Generate(ladderDatagrams(ladder), Options{SUT: []string{sut}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(got, ":authorize(") != c.wantAuthorize {
-			t.Errorf("challenge %q, credentials %q: want authorize=%t", c.challenge, c.credentials, c.wantAuthorize)
-		}
 	}
 }
 

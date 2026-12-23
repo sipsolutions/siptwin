@@ -33,35 +33,29 @@ func NewCancel(invite *Message) *Message {
 //
 //   - For a 2xx (RFC 3261 section 13.2.2.4), the ACK is a new transaction in
 //     the dialog. It goes to resp's Contact through the dialog's route set,
-//     taken from the initial 2xx or kept from the re-INVITE. Its Via has
+//     taken from the initial 2xx or passed in for a re-INVITE. Its Via has
 //     the branch newBranch, and it keeps the INVITE's credentials.
 //   - For any other final response (section 17.1.1.3), the ACK is part of
 //     the INVITE transaction: the INVITE's Request-URI, top Via and Route.
 //
 // The ACK has no body and no Content-Length; the caller adds them.
-func NewAck(invite, resp *Message, newBranch string) *Message {
+func NewAck(invite, resp *Message, newBranch string, routes []string) *Message {
 	n, _ := invite.CSeq()
 	is2xx := resp.StatusCode() >= 200 && resp.StatusCode() < 300
 	uri, via := invite.RequestURI(), invite.Get("Via")
-	contact := resp.ContactURI()
+	var m *Message
 	if is2xx {
 		via = WithHeaderParam(via, "branch", newBranch)
-		if contact != "" && invite.strictTarget == "" {
+		if contact := resp.ContactURI(); contact != "" {
 			uri = contact
 		}
-	}
-	var m *Message
-	if is2xx && invite.ToTag() == "" {
-		m = routedRequest("ACK", uri, via, resp.RouteSet())
+		if invite.ToTag() == "" {
+			routes = resp.RouteSet()
+		}
+		m = routedRequest("ACK", uri, via, routes)
 	} else {
 		m = routedRequest("ACK", uri, via, nil)
 		copyHeaders(m, invite, "route")
-		if is2xx && invite.strictTarget != "" && contact != "" {
-			last := &m.Headers[len(m.Headers)-1]
-			if last.Name == "Route" && last.Value == invite.strictTarget {
-				*last = Header{Name: "Route", Value: "<" + contact + ">"}
-			}
-		}
 	}
 	copyHeaders(m, invite, "from")
 	copyHeaders(m, resp, "to")
@@ -107,9 +101,7 @@ func routedRequest(method, target, via string, routes []string) *Message {
 	m := &Message{}
 	if len(routes) > 0 {
 		if _, loose := URIParam(routes[0], "lr"); !loose {
-			m.strictTarget = "<" + target + ">"
-			target = strictURI(routes[0])
-			routes = append(routes[1:], m.strictTarget)
+			target, routes = strictURI(routes[0]), append(routes[1:], "<"+target+">")
 		}
 	}
 	m.StartLine = method + " " + target + " SIP/2.0"

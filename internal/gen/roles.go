@@ -46,8 +46,12 @@ func parseReplay(replay map[string]string, uaList []*uaInfo) (map[string]netip.A
 		if !slices.Contains(names, name) {
 			return nil, fmt.Errorf("-v %s: no such name in this capture (names: %s)", name, strings.Join(names, ", "))
 		}
-		ap, err := ua.ParseAddrPort(replay[name])
-		if err != nil || !ap.Addr().Is4() {
+		parse := ua.ParseAddrPort
+		if name == "a" || name == "b" {
+			parse = ua.ParseBind
+		}
+		ap, err := parse(replay[name])
+		if err != nil || !ap.Addr().Is4() || replay[name] == "" {
 			return nil, fmt.Errorf("-v %s=%s: want an IPv4 ip:port or ip", name, replay[name])
 		}
 		addrs[name] = ap

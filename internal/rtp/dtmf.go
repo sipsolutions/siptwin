@@ -52,6 +52,8 @@ func (s *Session) DTMF(digits string, duration, pause time.Duration) (<-chan str
 		return nil, errors.New("no digits")
 	case duration < packetInterval || duration > maxDigit:
 		return nil, fmt.Errorf("a digit lasts from 20 to %d ms", maxDigit.Milliseconds())
+	case pause < endRepeats*packetInterval:
+		return nil, errors.New("pause must be at least 40 ms")
 	}
 	codes := make([]byte, 0, len(digits))
 	for _, d := range digits {
@@ -64,7 +66,7 @@ func (s *Session) DTMF(digits string, duration, pause time.Duration) (<-chan str
 	s.dtmf = &dtmfSend{
 		codes:    codes,
 		duration: ticks(duration),
-		pause:    max(ticks(pause)-endRepeats, 0),
+		pause:    ticks(pause) - endRepeats,
 		done:     make(chan struct{}),
 	}
 	return s.dtmf.done, nil
@@ -164,8 +166,5 @@ func (s *Session) digitsLocked() string {
 
 // ticks returns how many 20 ms ticks d lasts, rounded up.
 func ticks(d time.Duration) int64 {
-	if d <= 0 {
-		return 0
-	}
 	return 1 + int64((d-1)/packetInterval)
 }

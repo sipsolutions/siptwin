@@ -23,18 +23,23 @@ func rtpAfter(s *step) []string {
 	if offer == nil {
 		return nil
 	}
-	offered := sdp.Parse(string(offer.msg.SIP.Body))
-	answered := sdp.Parse(string(s.msg.SIP.Body))
-	if audio, _ := offered.AudioWith(answered); audio == nil {
+	peer, local := s, offer
+	if s.sent {
+		peer, local = offer, s
+	}
+	ours := sdp.Parse(string(local.msg.SIP.Body))
+	theirs := sdp.Parse(string(peer.msg.SIP.Body))
+	audio, remote, _ := ours.AudioWith(theirs)
+	if audio == nil {
 		if s.ua.flow.rtpStarted {
 			return rtpStop(s)
 		}
 		return []string{fmt.Sprintf("-- warning: frame %d has no negotiated PCMU/PCMA audio stream, so RTP is not started", s.msg.Frame)}
 	}
 
-	peer, local := s, offer
-	if s.sent {
-		peer, local = offer, s
+	localDir, remoteDir := ours.Direction(audio), theirs.Direction(remote)
+	if localDir == "recvonly" || localDir == "inactive" || remoteDir == "sendonly" || remoteDir == "inactive" {
+		return rtpStop(s)
 	}
 	s.ua.flow.rtpStarted = true
 	peer.used, local.used = true, true

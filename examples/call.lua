@@ -44,8 +44,7 @@ bob:reply(inv, 200, {
   },
 })
 
--- ok is a global: templates see globals and the vars table, not locals.
-ok = alice:expect { 200, method = "INVITE", skip = { 180 } }
+local ok = alice:expect { 200, method = "INVITE", skip = { 180 } }
 check(ok:header("X-Echo-From") == "alice", "X-Echo-From not copied")
 
 -- ack() builds the ACK from the INVITE and the 200 (RFC 3261): to the
@@ -58,16 +57,7 @@ bob.rtp:start   { to = inv.sdp, send = "echo" }
 sleep(2000)
 
 alice.rtp:stop()
-alice:send [[
-BYE {{ok:contact_uri()}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-Max-Forwards: 70
-{{ok:route_set()}}
-From: <sip:alice@{{local_ip}}>;tag={{tag}}
-To: {{ok:header("To")}}
-Call-ID: {{call_id}}
-CSeq: 2 BYE
-]]
+alice:bye(ok)
 local bye = bob:expect("BYE")
 bob.rtp:stop()
 bob:reply(bye, 200)

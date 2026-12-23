@@ -224,7 +224,7 @@ func genCommand(args []string, stdout, stderr io.Writer) int {
 		"a=ip[:port]    alice's bind (b for bob)\n"+
 		"sa=ip[:port]   the SUT address alice talks to (sb for bob)\n"+
 		"sut=ip[:port]  every SUT address\n"+
-		"port 5060 when omitted")
+		"omitted port: free for binds, 5060 for SUT addresses")
 	out := fs.StringP("out", "o", "", "output file (default: standard output)")
 	if code, ok := parseFlags(fs, args, stderr); !ok {
 		return code

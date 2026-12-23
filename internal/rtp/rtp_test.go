@@ -3,18 +3,18 @@ package rtp
 import (
 	"encoding/binary"
 	"fmt"
+	"net"
 	"net/netip"
-	"slices"
-	"sync"
 	"testing"
 	"time"
 )
 
 var loopback = netip.MustParseAddr("127.0.0.1")
 
-func newSession(t *testing.T, tap func(time.Time, netip.AddrPort, netip.AddrPort, []byte)) *Session {
+// newSession starts an RTP sender on loopback.
+func newSession(t *testing.T) *Session {
 	t.Helper()
-	s, err := New(Options{Bind: loopback, LocalIP: loopback, Tap: tap})
+	s, err := New(Options{Bind: loopback, LocalIP: loopback})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,31 +22,47 @@ func newSession(t *testing.T, tap func(time.Time, netip.AddrPort, netip.AddrPort
 	return s
 }
 
-func TestStartRetargets(t *testing.T) {
-	a := newSession(t, nil)
-	b := newSession(t, nil)
-	c := newSession(t, nil)
-	a.Start(netip.AddrPortFrom(loopback, uint16(b.Port())), PCMU, 0, Tone)
-	time.Sleep(100 * time.Millisecond)
-	a.Start(netip.AddrPortFrom(loopback, uint16(c.Port())), PCMU, 0, Tone)
-	time.Sleep(100 * time.Millisecond)
-	a.Stop()
-	if b.Stats().Received == 0 || c.Stats().Received == 0 {
-		t.Errorf("b received %d, c received %d: Start must retarget", b.Stats().Received, c.Stats().Received)
+// receiver returns a UDP destination and a bounded read of its next packet.
+func receiver(t *testing.T) (netip.AddrPort, func() []byte) {
+	t.Helper()
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	return conn.LocalAddr().(*net.UDPAddr).AddrPort(), func() []byte {
+		t.Helper()
+		buf := make([]byte, 1500)
+		n, err := conn.Read(buf)
+		if err != nil || n < 12 {
+			t.Fatalf("expected RTP, read %d bytes: %v", n, err)
+		}
+		return buf[:n]
 	}
 }
 
+// TestStartRetargets waits for a packet at each negotiated destination.
+func TestStartRetargets(t *testing.T) {
+	a := newSession(t)
+	b, receiveB := receiver(t)
+	c, receiveC := receiver(t)
+	a.Start(b, PCMU, 0, Tone)
+	receiveB()
+	a.Start(c, PCMU, 0, Tone)
+	receiveC()
+	a.Stop()
+}
+
+// TestDTMF checks the packets on the wire, including the surrounding audio.
 func TestDTMF(t *testing.T) {
-	var mu sync.Mutex
-	var sent [][]byte
-	a := newSession(t, func(_ time.Time, _, _ netip.AddrPort, b []byte) {
-		mu.Lock()
-		sent = append(sent, b)
-		mu.Unlock()
-	})
-	b := newSession(t, nil)
-	a.Start(netip.AddrPortFrom(loopback, uint16(b.Port())), PCMU, 101, Silence)
-	time.Sleep(50 * time.Millisecond)
+	a := newSession(t)
+	b, receive := receiver(t)
+	a.Start(b, PCMU, 101, Silence)
+	receive() // The first audio packet marks the start of the talkspurt.
+	before := receive()
 	done, err := a.DTMF("1#", 60*time.Millisecond, 100*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
@@ -56,8 +72,6 @@ func TestDTMF(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("DTMF did not end")
 	}
-	time.Sleep(50 * time.Millisecond)
-	a.Stop()
 
 	// From the audio before the first event to the audio after the last:
 	// each digit lasts 3 ticks, its end is sent 3 times, and the 100 ms
@@ -71,15 +85,18 @@ func TestDTMF(t *testing.T) {
 		"11 160 marker @8", "11 320 @8", "11 480 end @8", "11 480 end @8", "11 480 end @8",
 		"audio @13",
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	first := slices.IndexFunc(sent, func(p []byte) bool { return p[1]&0x7F == 101 }) - 1
-	if first < 0 || len(sent) < first+len(want) {
-		t.Fatalf("%d packets, the first event at %d", len(sent), first+1)
+	first := receive()
+	for first[1]&0x7f == PCMU {
+		before, first = first, receive()
 	}
-	start := binary.BigEndian.Uint32(sent[first+1][4:])
-	seq := binary.BigEndian.Uint16(sent[first][2:])
-	for i, p := range sent[first : first+len(want)] {
+	packets := [][]byte{before, first}
+	for len(packets) < len(want) {
+		packets = append(packets, receive())
+	}
+	a.Stop()
+	start := binary.BigEndian.Uint32(first[4:])
+	seq := binary.BigEndian.Uint16(before[2:])
+	for i, p := range packets {
 		if got := describe(p, start); got != want[i] {
 			t.Errorf("packet %d: %q, want %q", i, got, want[i])
 		}

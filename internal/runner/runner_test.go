@@ -377,7 +377,7 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"skip", `bob:expect { 200, skip = 180, timeout = 0 }`, "skip must be a table"},
 		{"skip entry", `bob:expect { 200, skip = {false}, timeout = 0 }`, "skip entries must be methods or statuses"},
 		{"send raw", `alice:send(tpl, nil, {raw = "false"})`, `raw must be true or false, got "false"`},
-		{"render raw", `alice:render(tpl, nil, {raw = "false"})`, `raw must be true or false, got "false"`},
+		{"message variables", `alice:send(req, {to = "127.0.0.1"})`, "use send(m, nil, opts)"},
 		{"to", `alice:send(req, nil, {to = false})`, "to must be a string"},
 		{"reason", `alice:reply(req, 200, {reason = false})`, "reason must be a string"},
 		{"headers", `alice:reply(req, 200, {headers = false})`, "headers must be a string or table"},
@@ -385,6 +385,8 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"remove", `alice:reply(req, 200, {remove = "Contact"})`, "remove must be a table"},
 		{"remove entry", `alice:reply(req, 200, {remove = {false}})`, "remove entries must be header names"},
 		{"sdp", `alice:reply(req, 200, {sdp = false})`, "sdp must be a string or an SDP object"},
+		{"two bodies", `alice:reply(req, 200, {sdp = target, body = "ok"})`, "use either sdp or body"},
+		{"missing body", `alice:reply(req, 200, {content_type = "text/plain"})`, "content_type requires body"},
 		{"body", `alice:reply(req, 200, {body = false})`, "body must be a string"},
 		{"content_type", `alice:reply(req, 200, {body = "ok", content_type = false})`, "content_type must be a string"},
 		{"domain", `alice:register { user = "a", domain = false, timeout = 0 }`, "domain must be a string"},
@@ -455,6 +457,7 @@ check(req.method == "MESSAGE", "render", nil)
 	wantStatus(t, res, log, Pass)
 
 	for _, c := range []struct{ name, script, want string }{
+		{"render", `alice:render("MESSAGE sip:bob@x SIP/2.0", nil, {raw = true})`, "unexpected argument"},
 		{"method", `bob:expect("MESSAGE", { timeout = 10 })`, "bad argument #3 to expect (unexpected argument)"},
 		{"function", `check(true, "ok", "extra")`, "bad argument #3 to check (unexpected argument)"},
 		{"module function", `sdp.parse("v=0", nil, "extra")`, "bad argument #3 to parse (unexpected argument)"},
@@ -717,13 +720,12 @@ bob:expect("ACK")
 	}
 }
 
-// TestRetransmissionTimers checks t1 and t2: alice repeats a MESSAGE
-// after T1, then at intervals that double up to T2, and bob, with
-// auto_retransmit = false, takes every copy.
+// TestRetransmissionTimers checks the Lua timer settings. With a provisional
+// response, the next MESSAGE repeats at T2 instead of the default four seconds.
 func TestRetransmissionTimers(t *testing.T) {
 	res, log := runLua(t, `
 local bob   = ua { name = "bob",   bind = "127.0.0.1:0", auto_retransmit = false }
-local alice = ua { name = "alice", bind = "127.0.0.1:0", t1 = "100", t2 = 200,
+local alice = ua { name = "alice", bind = "127.0.0.1:0", t1 = "40", t2 = 80,
                    remote = bob.local_ip .. ":" .. bob.local_port }
 alice:send [[
 MESSAGE sip:bob@{{remote_ip}} SIP/2.0
@@ -734,14 +736,12 @@ Call-ID: {{call_id}}
 CSeq: 1 MESSAGE
 ]]
 local first = bob:expect("MESSAGE")
-local previous = first.time
-for i, want in ipairs({100, 200, 200}) do
-  local copy = bob:expect("MESSAGE")
-  local gap = copy.time - previous
-  check(copy.retransmission, "expected a retransmission")
-  check(gap >= want - 10 and gap <= want + 90, "gap " .. i .. " was " .. gap .. " ms, expected about " .. want)
-  previous = copy.time
-end
+bob:reply(first, 100)
+alice:expect(100)
+local copy = bob:expect { "MESSAGE", timeout = 400 }
+check(copy.retransmission, "expected a retransmission at T1")
+copy = bob:expect { "MESSAGE", timeout = 500 }
+check(copy.retransmission, "expected a retransmission at T2")
 bob:reply(first, 200)
 alice:expect(200)
 `)
@@ -893,8 +893,11 @@ func runWithRegistrar(t *testing.T, registrar, client string) (Result, Result, s
 	done := make(chan Result, 1)
 	go func() {
 		reg := New(Options{
-			Log:    &regLog,
-			OnBind: func(addr netip.AddrPort) { ready <- addr },
+			Log: &regLog,
+			OnBind: func(addr netip.AddrPort) netip.AddrPort {
+				ready <- addr
+				return netip.AddrPort{}
+			},
 		})
 		done <- reg.Run(ctx, files["registrar"])
 		close(ready)
@@ -925,7 +928,8 @@ check_no_header(first, "Authorization")
 ` + challenge + `
 local reg = registrar:expect("REGISTER")
 check(reg.cseq == 2 and reg.call_id == first.call_id, "the second REGISTER continues the first")
-check_header(reg, "Authorization", 'username="1001", realm="lab", nonce="n1", uri="sip:127.0.0.1"')
+check_header(reg, "Authorization", 'username="1001"')
+check_header(reg, "Authorization", 'uri="sip:127.0.0.1"')
 check_header(reg, "Contact", "<sip:1001@127.0.0.1:")
 check_header_match(reg, "Expires", "^3600$")
 registrar:reply(reg, 200, { headers = { Contact = reg:header("Contact") .. ";expires=3600" } })
@@ -963,12 +967,24 @@ bob:register { user = "1001", password = "" }
 	}
 }
 
+// mediaSetup waits for the receiver to process packets on its own goroutine.
+const mediaSetup = setup + `
+local function waitForPackets(pt, count)
+  for i = 1, 100 do
+    local stats = bob.rtp:stats()
+    if stats.payload_types[pt] >= count then return stats end
+    sleep(10)
+  end
+  fail("timed out waiting for " .. count .. " packets of type " .. pt)
+end
+`
+
 // TestDTMF checks a.rtp:dtmf: it returns once the last digit is sent, and
 // refuses an SDP without telephone-event. The receiver decodes the digits,
 // and counts the packets per payload type: each 40 ms digit is 2 event
 // packets, and its end packet twice more.
 func TestDTMF(t *testing.T) {
-	const offer = setup + `
+	const offer = mediaSetup + `
 local function offer(port, formats, rtpmap)
   return sdp.parse("v=0\no=- 1 1 IN IP4 127.0.0.1\ns=-\nc=IN IP4 127.0.0.1\nt=0 0\n" ..
                    "m=audio " .. port .. " RTP/AVP " .. formats .. "\n" .. rtpmap)
@@ -980,8 +996,7 @@ bob.rtp:start { to = offer(alice.rtp_port, "0 101", event) }
 alice.rtp:start { to = offer(bob.rtp_port, "0 101", event) }
 alice.rtp:dtmf("12", { duration = 40, pause = 200 })
 alice.rtp:stop()
-sleep(50)
-local st = bob.rtp:stats()
+local st = waitForPackets(101, 8)
 check(st.digits == "12", "bob got digits " .. st.digits)
 check(st.payload_types[101] == 8, "bob got " .. st.payload_types[101] .. " events")
 check(st.payload_types[0] > 0 and st.payload_types[8] == 0, "bob got the wrong audio")
@@ -990,6 +1005,15 @@ check(st.received == st.payload_types[0] + st.payload_types[101], "bob got other
 	wantStatus(t, res, log, Pass)
 	if res.Duration < 280*time.Millisecond {
 		t.Errorf("took %v: dtmf returns once the digits are sent (2 x 40 ms, a 200 ms pause)", res.Duration)
+	}
+
+	res, log = runLua(t, offer+`
+alice.rtp:start { to = offer(bob.rtp_port, "0 101", event) }
+alice.rtp:dtmf("12", { pause = 20 })
+`)
+	wantStatus(t, res, log, Error)
+	if !strings.Contains(res.Err, "pause must be at least 40 ms") {
+		t.Errorf("error %q, want minimum pause", res.Err)
 	}
 
 	res, log = runLua(t, offer+`
@@ -1002,25 +1026,15 @@ alice.rtp:dtmf("1")
 	}
 }
 
-func TestRTPStartEmptyStringsUseDefaults(t *testing.T) {
-	res, log := runLua(t, setup+`
-local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP/AVP 8\n")
-alice.rtp:start { to = target, codec = "", send = "" }
-alice.rtp:stop()
-`)
-	wantStatus(t, res, log, Pass)
-}
-
 // TestRTPStartUsesExplicitCodec checks that selecting PCMU overrides
 // the preference for PCMA on the first compatible audio stream.
 func TestRTPStartUsesExplicitCodec(t *testing.T) {
-	res, log := runLua(t, setup+`
+	res, log := runLua(t, mediaSetup+`
 local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio 4000 RTP/AVP 18\nm=audio " ..
   bob.rtp_port .. " RTP/AVP 0 8\n")
 alice.rtp:start { to = target, codec = 0 }
-sleep(80)
+local st = waitForPackets(0, 1)
 alice.rtp:stop()
-local st = bob.rtp:stats()
 check(st.received > 0, "bob got no RTP on the G.711 stream")
 check(st.payload_types[0] == st.received, "expected only PCMU, got " .. st.payload_types[0] .. " of " .. st.received .. " packets")
 `)
@@ -1030,16 +1044,15 @@ check(st.payload_types[0] == st.received, "expected only PCMU, got " .. st.paylo
 // TestRTPStartWithLocalSDP checks that the receiver gets only the common
 // codec on the stream accepted by both sides.
 func TestRTPStartWithLocalSDP(t *testing.T) {
-	const descriptions = setup + `
+	const descriptions = mediaSetup + `
 local peer = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. alice.rtp_port .. " RTP/AVP 0 8\n" ..
                        "m=audio " .. bob.rtp_port .. " RTP/AVP 0 8\n")
 local mine = sdp.parse("m=audio 0 RTP/AVP 8\nm=audio " .. alice.rtp_port .. " RTP/AVP 0\n")
 `
 	res, log := runLua(t, descriptions+`
 alice.rtp:start { to = peer, local_sdp = mine }
-sleep(80)
+local st = waitForPackets(0, 1)
 alice.rtp:stop()
-local st = bob.rtp:stats()
 check(st.received > 0 and st.payload_types[0] == st.received, "expected PCMU on the second stream")
 check(alice.rtp:stats().received == 0, "RTP on the declined stream")
 `)

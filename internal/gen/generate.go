@@ -1,6 +1,7 @@
 package gen
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -19,7 +20,8 @@ type Options struct {
 	SUT []string // the SUT's addresses in the capture: "ip:port", or "ip" for any port
 	// Replay sets the addresses the scenario uses by default, instead of
 	// the capture's: "a" (alice), "sa" (the SUT address alice talks to), or
-	// "sut" for every SUT address, to "ip:port" or "ip" (port 5060). These
+	// "sut" for every SUT address, to "ip:port" or "ip". A bare IP uses
+	// a free port for a bind and port 5060 for a SUT address. These
 	// are the names siptwin run -v overrides.
 	Replay map[string]string
 	Source string // the capture's file name, for the header comment
@@ -205,7 +207,11 @@ func helperCode(s *step) (code string, ok bool) {
 		if len(m.Body) > 0 && !m.HasSDP() {
 			return "", false
 		}
-		built = sip.NewAck(invite.msg.SIP, resp.msg.SIP, m.Branch())
+		var routes []string
+		if invite.msg.SIP.ToTag() != "" && resp.msg.SIP.StatusCode() < 300 {
+			routes = dialogRoutes(s)
+		}
+		built = sip.NewAck(invite.msg.SIP, resp.msg.SIP, m.Branch(), routes)
 	}
 	if built.RequestURI() != m.RequestURI() {
 		return "", false
@@ -446,16 +452,8 @@ func (g *generator) write(source string, codes []stepCode) string {
 // defaults returns the addresses UA a uses when siptwin run gets no -v:
 // those set with siptwin gen -v, else the capture's.
 func (g *generator) defaults(a *uaInfo) (bind, remote netip.AddrPort) {
-	bind, remote = a.addr, a.remote
-	if ap, ok := g.replay[bindVar(a.name)]; ok {
-		bind = ap
-	}
-	if ap, ok := g.replay["sut"]; ok {
-		remote = ap
-	}
-	if ap, ok := g.replay[sutVar(a.name)]; ok {
-		remote = ap
-	}
+	bind = cmp.Or(g.replay[bindVar(a.name)], a.addr)
+	remote = cmp.Or(g.replay[sutVar(a.name)], g.replay["sut"], a.remote)
 	return bind, remote
 }
 

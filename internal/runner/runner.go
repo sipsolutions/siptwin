@@ -24,7 +24,7 @@ type Options struct {
 	Log     io.Writer         // where log lines go; io.Discard when nil
 	Verbose bool              // log full messages, not only first lines
 	Tap     func(at time.Time, src, dst netip.AddrPort, datagram []byte)
-	OnBind  func(netip.AddrPort) // each UA's SIP address in script order, once both sockets are open
+	OnBind  func(netip.AddrPort) netip.AddrPort // may supply a peer once the SIP socket is bound
 }
 
 // Status is the outcome of one file.

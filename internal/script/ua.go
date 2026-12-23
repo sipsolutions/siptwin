@@ -19,7 +19,7 @@ type uaObj struct {
 func (e *Env) openUA(L *lua.LState) {
 	methods := L.SetFuncs(L.NewTable(), map[string]lua.LGFunction{
 		"send":        maxArgs(4, e.uaSend),
-		"render":      maxArgs(4, e.uaRender),
+		"render":      maxArgs(3, e.uaRender),
 		"reply":       maxArgs(4, e.uaReply),
 		"challenge":   maxArgs(3, e.uaChallenge),
 		"cancel":      maxArgs(3, e.uaCancel),
@@ -119,6 +119,7 @@ func (e *Env) newUA(L *lua.LState) int {
 		OldCallIDs:     e.OldCallIDs,
 		Tap:            e.Tap,
 		OnEvent:        e.OnEvent,
+		OnBind:         e.OnBind,
 	})
 	if err != nil {
 		L.RaiseError("%v", err)
@@ -136,9 +137,6 @@ func (e *Env) newUA(L *lua.LState) int {
 
 	obj := &uaObj{sip: a, rtp: session}
 	e.uaList = append(e.uaList, obj)
-	if e.OnBind != nil {
-		e.OnBind(a.LocalAddr())
-	}
 	ud := L.NewUserData()
 	ud.Value = obj
 	L.SetMetatable(ud, L.GetTypeMetatable("ua"))

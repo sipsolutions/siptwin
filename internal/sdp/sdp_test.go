@@ -36,7 +36,7 @@ func TestAnswer(t *testing.T) {
 	if got := ans.String(); got != want {
 		t.Errorf("answer:\n%s\nwant:\n%s", got, want)
 	}
-	if m, ok := offer.Audio(); !ok || m.Port() != 49170 {
+	if m, _, _ := offer.AudioWith(nil); m == nil || m.Port() != 49170 {
 		t.Error("RTP must target the stream accepted in the answer")
 	}
 }

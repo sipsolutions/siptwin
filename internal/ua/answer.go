@@ -1,7 +1,6 @@
 package ua
 
 import (
-	"fmt"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -185,10 +184,7 @@ func (u *UA) answerUpdate(m *sip.Message, contact string) *sip.Message {
 		return nil
 	}
 	resp := sip.NewResponse(m, 200, "", "")
-	if contact == "" {
-		contact = fmt.Sprintf("<sip:%s>", u.local)
-	}
-	resp.Add("Contact", contact)
+	resp.Add("Contact", u.contact(contact))
 	values := m.Values("Session-Expires")
 	if len(values) == 0 {
 		return resp
@@ -213,12 +209,7 @@ func (u *UA) answerUpdate(m *sip.Message, contact string) *sip.Message {
 // answer sends the response the reader built for req.
 func (u *UA) answer(req, resp *sip.Message, src netip.AddrPort) {
 	resp.UpdateContentLength()
-	datagram := resp.Bytes()
-	u.dialogs.track(resp, true)
-	if u.opts.AutoRetransmit {
-		u.record(datagram, resp, src)
-	}
-	at, err := u.writeDatagram(datagram, src)
+	at, err := u.transmit(resp.Bytes(), resp, src)
 	if err != nil {
 		return
 	}

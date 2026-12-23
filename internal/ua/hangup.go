@@ -1,7 +1,6 @@
 package ua
 
 import (
-	"fmt"
 	"net/netip"
 	"slices"
 	"time"
@@ -32,15 +31,14 @@ type callDialog struct {
 	answer      *sip.Message // the initial 2xx, nil in an early dialog
 	cseq        int          // highest local CSeq, including early requests such as PRACK
 	reinvite    *sip.Message // the UA's re-INVITE awaiting a final response
-	ack         *sip.Message // ACK still due for a 2xx
-	bye         *sip.TxKey   // the UA's BYE, if sent
+	ack         *sip.Message // ACK still due for an INVITE final
+	byeSent     bool
 	incomingBye *sip.Message // a BYE the UA still has to answer
-	ended       bool         // either BYE got a final response
 }
 
-// up reports whether the call needs cleanup. An outgoing INVITE with no
+// callUp reports whether the call needs cleanup. An outgoing INVITE with no
 // response needs neither a CANCEL nor a wait for a final response.
-func (c *call) up() bool {
+func (u *UA) callUp(c *call) bool {
 	if c.cancel != nil || c.ack != nil {
 		return true
 	}
@@ -48,7 +46,8 @@ func (c *call) up() bool {
 		return true
 	}
 	for _, d := range c.dialogs {
-		if d.incomingBye != nil || d.ack != nil || (d.answer != nil && !d.ended) {
+		_, active := u.dialogs.active(d.id)
+		if d.incomingBye != nil || d.ack != nil || (d.answer != nil && active) {
 			return true
 		}
 	}
@@ -87,7 +86,13 @@ func (u *UA) track(m *sip.Message, sent bool, peer netip.AddrPort) {
 		return
 	}
 	if d := c.dialog(id); d != nil {
-		d.response(m, sent, tx)
+		switch {
+		case sent && d.incomingBye != nil && tx == d.incomingBye.TxKey():
+			d.incomingBye = nil
+		case !sent && d.reinvite != nil && tx == d.reinvite.TxKey():
+			d.ack = u.Ack(d.reinvite, m)
+			d.reinvite = nil
+		}
 	}
 }
 
@@ -120,7 +125,7 @@ func (c *call) request(m *sip.Message, sent bool, d *callDialog) {
 			return
 		}
 		if sent {
-			d.bye = &tx
+			d.byeSent = true
 		} else {
 			d.incomingBye = m.Clone()
 		}
@@ -135,7 +140,7 @@ func (c *call) inviteResponse(m *sip.Message, id dialog) {
 		c.got1xx = true
 	} else {
 		if code >= 300 && c.uac && !c.final {
-			c.ack = sip.NewAck(c.invite, m, "")
+			c.ack = sip.NewAck(c.invite, m, "", nil)
 		}
 		c.final = true
 	}
@@ -153,24 +158,8 @@ func (c *call) inviteResponse(m *sip.Message, id dialog) {
 	if is2xx(m) && d.answer == nil {
 		d.answer = m.Clone()
 		if c.uac {
-			d.ack = sip.NewAck(c.invite, m, sip.NewBranch())
+			d.ack = sip.NewAck(c.invite, m, sip.NewBranch(), nil)
 		}
-	}
-}
-
-// response matches a final response to a BYE or an outgoing re-INVITE.
-func (d *callDialog) response(m *sip.Message, sent bool, tx sip.TxKey) {
-	switch {
-	case sent && d.incomingBye != nil && tx == d.incomingBye.TxKey():
-		d.incomingBye = nil
-		d.ended = true
-	case !sent && d.bye != nil && tx == *d.bye:
-		d.ended = true
-	case !sent && d.reinvite != nil && tx == d.reinvite.TxKey():
-		if is2xx(m) {
-			d.ack = sip.NewAck(d.reinvite, m, sip.NewBranch())
-		}
-		d.reinvite = nil
 	}
 }
 
@@ -198,7 +187,7 @@ func (c *call) dialog(id dialog) *callDialog {
 
 // HasTrackedCalls reports whether a call the script saw needs cleanup.
 func (u *UA) HasTrackedCalls() bool {
-	return slices.ContainsFunc(u.calls, (*call).up)
+	return slices.ContainsFunc(u.calls, u.callUp)
 }
 
 // CallsUp also counts queued messages. They may answer a call or start
@@ -213,8 +202,7 @@ func (u *UA) CallsUp() bool {
 //     answer;
 //   - a CANCEL after a provisional response to the UA's pending INVITE;
 //   - a 487 while an INVITE the UA received rings;
-//   - the ACK of a final response to the UA's INVITE, or of a 2xx to its
-//     re-INVITE, it did not acknowledge;
+//   - the ACK of any unacknowledged INVITE final, including a re-INVITE;
 //   - a BYE in each dialog the INVITE set up, to the SUT's latest Contact.
 //
 // It takes the messages already in the inbox first, so that a 200 the
@@ -280,10 +268,8 @@ func (u *UA) end(c *call) {
 		if d.ack != nil {
 			u.sendBuilt(d.ack, c.peer)
 		}
-		if d.answer != nil && !d.ended && d.bye == nil {
-			state, _ := u.dialogs.active(d.id)
-			via := fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", u.local, sip.NewBranch())
-			u.sendBuilt(sip.NewInDialog("BYE", c.invite, d.answer, c.uac, state.target, via, d.cseq+1), c.peer)
+		if state, active := u.dialogs.active(d.id); active && d.answer != nil && !d.byeSent {
+			u.sendBuilt(u.inDialog("BYE", c, d, state), c.peer)
 		}
 	}
 }

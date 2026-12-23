@@ -392,6 +392,7 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"expires", `alice:register { user = "a", expires = 0.5, timeout = 0 }`, "expires must be a whole number, got 0.5"},
 		{"ip", `sdp.answer(target, {ip = false, port = 4000})`, "ip must be a string"},
 		{"codec", `alice.rtp:start { to = target, codec = false }`, "codec must be a string or number"},
+		{"local_sdp", `alice.rtp:start { to = target, local_sdp = false }`, "local_sdp must be an SDP object"},
 		{"send", `alice.rtp:start { to = target, send = false }`, "send must be a string"},
 		{"unknown ua option", `ua { name = "carol", auto_anwer = true }`, `ua: unknown option "auto_anwer"`},
 		{"unknown expect option", `bob:expect { 200, "BYE", methdo = "INVITE", optional = true, timeout = 0 }`, `expect: unknown option "methdo"`},
@@ -733,25 +734,18 @@ Call-ID: {{call_id}}
 CSeq: 1 MESSAGE
 ]]
 local first = bob:expect("MESSAGE")
-local times = { first.time }
-for i = 2, 4 do
-  times[i] = bob:expect("MESSAGE").time
+local previous = first.time
+for i, want in ipairs({100, 200, 200}) do
+  local copy = bob:expect("MESSAGE")
+  local gap = copy.time - previous
+  check(copy.retransmission, "expected a retransmission")
+  check(gap >= want - 10 and gap <= want + 90, "gap " .. i .. " was " .. gap .. " ms, expected about " .. want)
+  previous = copy.time
 end
 bob:reply(first, 200)
 alice:expect(200)
-log("gaps", times[2] - times[1], times[3] - times[2], times[4] - times[3])
 `)
 	wantStatus(t, res, log, Pass)
-	var gaps [3]int
-	_, after, _ := strings.Cut(log, "gaps ")
-	if _, err := fmt.Sscanf(after, "%d %d %d", &gaps[0], &gaps[1], &gaps[2]); err != nil {
-		t.Fatalf("no gaps in the log: %v\n%s", err, log)
-	}
-	for i, want := range []int{100, 200, 200} {
-		if gaps[i] < want-10 || gaps[i] > want+90 {
-			t.Errorf("gap %d is %d ms, want about %d ms (T1 100, T2 200)", i+1, gaps[i], want)
-		}
-	}
 }
 
 // dialogCall sets up a call for the dialog helpers: alice's INVITE gets a
@@ -768,6 +762,7 @@ Call-ID: {{call_id}}
 CSeq: 1 INVITE
 Contact: <sip:alice@{{local_ip}}:{{local_port}}>
 Supported: 100rel
+Record-Route: <sip:first.example.org;lr>, <sip:second.example.org;lr>
 ]]
 local inv = bob:expect("INVITE")
 bob:reply(inv, 183, { headers = { Require = "100rel", RSeq = "7" } })
@@ -797,10 +792,18 @@ bob:reply(got, 200, { headers = { Contact = "<" .. moved .. ">" } })
 alice:ack(reinvite, alice:expect { 200, method = "INVITE" })
 bob:expect("ACK")
 
-local back = bob:reinvite(inv, { to = to_alice })
+local back = bob:reinvite(inv, { to = to_alice, headers = { Supported = "100rel" } })
 local got2 = alice:expect("INVITE")
 check(got2.cseq == 1 and got2.from_tag == ok.to_tag and got2.to_tag == ok.from_tag, "bob's re-INVITE:\n" .. tostring(got2))
 check(got2.uri == invite:contact_uri() and got2:header("Contact") == "<" .. moved .. ">", "bob's re-INVITE has his new Contact")
+alice:reply(got2, 183, { headers = { Require = "100rel", RSeq = "9" } })
+bob:prack(bob:expect { 183, method = "INVITE" }, { to = to_alice })
+local ack = alice:expect("PRACK")
+check(ack.cseq == 2 and ack:header("RAck") == "9 1 INVITE", "bob's PRACK:\n" .. tostring(ack))
+check(ack.from_tag == back.from_tag and ack.to_tag == back.to_tag, "PRACK must follow bob's re-INVITE")
+check(ack:header("Route") == "<sip:first.example.org;lr>" and ack:copy("Route") == back:copy("Route"), "PRACK lost the dialog routes")
+alice:reply(ack, 200)
+bob:expect { 200, method = "PRACK" }
 alice:reply(got2, 200)
 bob:ack(back, bob:expect { 200, method = "INVITE" }, { to = to_alice })
 alice:expect("ACK")
@@ -816,6 +819,9 @@ alice:expect { 200, method = "BYE" }
 		{"prack of a final response", `alice:prack(ok)`, "prack: want a provisional response to an INVITE, got 200 OK (INVITE)"},
 		{"no call", `alice:bye(alice:render("BYE sip:x SIP/2.0\nCall-ID: other\n"))`, "bye: BYE sip:x is not in a call of UA alice"},
 		{"PRACK from the UAS", `bob:prack(early)`, "prack: 183 Session Progress (INVITE) answers an INVITE UA bob received"},
+		{"wrong INVITE", `early:set("CSeq", "99 INVITE")
+alice:prack(early)`, "does not answer an INVITE UA alice sent"},
+		{"unrelated request", `alice:bye(alice:render("OPTIONS sip:x SIP/2.0\nCall-ID: {{call_id}}\n"))`, "bye: OPTIONS sip:x is not in a dialog"},
 		{"ended", `alice:bye(ok)
 bob:reply(bob:expect("BYE"), 200)
 alice:expect { 200, method = "BYE" }
@@ -1019,6 +1025,41 @@ check(st.received > 0, "bob got no RTP on the G.711 stream")
 check(st.payload_types[0] == st.received, "expected only PCMU, got " .. st.payload_types[0] .. " of " .. st.received .. " packets")
 `)
 	wantStatus(t, res, log, Pass)
+}
+
+// TestRTPStartWithLocalSDP checks that the receiver gets only the common
+// codec on the stream accepted by both sides.
+func TestRTPStartWithLocalSDP(t *testing.T) {
+	const descriptions = setup + `
+local peer = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. alice.rtp_port .. " RTP/AVP 0 8\n" ..
+                       "m=audio " .. bob.rtp_port .. " RTP/AVP 0 8\n")
+local mine = sdp.parse("m=audio 0 RTP/AVP 8\nm=audio " .. alice.rtp_port .. " RTP/AVP 0\n")
+`
+	res, log := runLua(t, descriptions+`
+alice.rtp:start { to = peer, local_sdp = mine }
+sleep(80)
+alice.rtp:stop()
+local st = bob.rtp:stats()
+check(st.received > 0 and st.payload_types[0] == st.received, "expected PCMU on the second stream")
+check(alice.rtp:stats().received == 0, "RTP on the declined stream")
+`)
+	wantStatus(t, res, log, Pass)
+
+	for _, c := range []struct{ name, script, want string }{
+		{"unnegotiated codec", `alice.rtp:start { to = peer, local_sdp = mine, codec = 8 }`, "selected payload type 8 is missing from negotiated audio formats [0]"},
+		{"no common stream", `peer.media[2].port = 0
+alice.rtp:start { to = peer, local_sdp = mine }`, "no common PCMU or PCMA audio stream"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, log := runLua(t, descriptions+c.script+`
+error("continued after failed negotiation")
+`)
+			wantStatus(t, res, log, Fail)
+			if !strings.Contains(log, c.want) {
+				t.Errorf("missing %q in failure log:\n%s", c.want, log)
+			}
+		})
+	}
 }
 
 func TestRTPStartRejectsUnmatchedCodec(t *testing.T) {

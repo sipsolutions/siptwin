@@ -31,6 +31,11 @@ type Message struct {
 	StartLine string   // "INVITE sip:bob@example.com SIP/2.0" or "SIP/2.0 200 OK"
 	Headers   []Header // in message order
 	Body      []byte
+
+	// A strict-routed re-INVITE puts the target in its last Route.
+	// Keep it for a target refresh in the ACK, since the wire format
+	// alone cannot distinguish this Route from another proxy.
+	strictTarget string
 }
 
 // Header is one header line.

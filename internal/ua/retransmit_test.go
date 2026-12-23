@@ -144,6 +144,107 @@ func TestRetransmitNonInvite(t *testing.T) {
 	s.none(300*time.Millisecond, "a final response stops the repeats of a BYE")
 }
 
+// TestRetransmitNonInviteAfterProvisional checks the switch to T2.
+func TestRetransmitNonInviteAfterProvisional(t *testing.T) {
+	s := newSUT(t)
+	alice := s.newUA(Options{AutoRetransmit: true, T1: 20 * time.Millisecond})
+	send(t, alice, request(t, alice, "MESSAGE", 1, ""))
+	msg := s.next("MESSAGE")
+	s.send(response(msg, 100), alice)
+
+	// After the copy due at T1, the next comes T2 (80 ms) later.
+	s.next("MESSAGE")
+	start := time.Now()
+	s.next("MESSAGE")
+	if gap := time.Since(start); gap < 70*time.Millisecond {
+		t.Errorf("copies %v apart after a 100, want T2", gap)
+	}
+	s.send(response(msg, 200), alice)
+	s.none(200*time.Millisecond, "a final response stops the repeats of a MESSAGE")
+}
+
+// reliable183 builds a 183 that bob sends reliably (RFC 3262).
+func reliable183(inv *sip.Message, bob *UA, rseq string) *sip.Message {
+	resp := sip.NewResponse(inv, 183, "", bob.Tag())
+	resp.Set("Require", "100rel")
+	resp.Set("RSeq", rseq)
+	resp.Set("Content-Length", "0")
+	return resp
+}
+
+// prack builds the PRACK that the SUT sends to bob with this RAck.
+func prack(t *testing.T, bob *UA, rack string) *sip.Message {
+	t.Helper()
+	m := request(t, bob, "PRACK", 2, ";tag="+bob.Tag())
+	m.Set("RAck", rack)
+	return m
+}
+
+// TestRetransmitReliableProvisional checks the interval and both ways to
+// stop repeating a reliable response.
+func TestRetransmitReliableProvisional(t *testing.T) {
+	s := newSUT(t)
+	bob := s.newUA(Options{AutoRetransmit: true, T1: 20 * time.Millisecond})
+	inv := request(t, bob, "INVITE", 1, "")
+	s.send(inv, bob)
+	expect(t, bob, Spec{Want: []string{"INVITE"}})
+	reply(t, bob, inv, 180)
+	s.next("180")
+	s.none(60*time.Millisecond, "a provisional response without 100rel is sent once")
+
+	send(t, bob, reliable183(inv, bob, "1"))
+	start := time.Now()
+	s.next("183")
+	s.send(prack(t, bob, "2 1 INVITE"), bob)
+	expect(t, bob, Spec{Want: []string{"PRACK"}})
+
+	// A PRACK of another RSeq leaves the copies running. They come after
+	// T1, 2*T1, 4*T1 and 8*T1, at 20, 60, 140 and 300 ms: unlike other
+	// responses, the interval grows beyond T2 (RFC 3262 section 3).
+	for range 4 {
+		s.next("183")
+	}
+	if took := time.Since(start); took < 280*time.Millisecond {
+		t.Errorf("four copies took %v, want 300 ms", took)
+	}
+	s.send(prack(t, bob, "1 1 INVITE"), bob)
+	expect(t, bob, Spec{Want: []string{"PRACK"}})
+	s.none(400*time.Millisecond, "the PRACK stops the repeats of the 183")
+
+	send(t, bob, reliable183(inv, bob, "2"))
+	s.next("183")
+	reply(t, bob, inv, 486)
+	busy := s.next("486")
+	s.send(sip.NewAck(inv, busy, inv.Branch()), bob)
+	expect(t, bob, Spec{Want: []string{"ACK"}})
+	s.none(200*time.Millisecond, "a final response stops the repeats of a reliable 183")
+}
+
+// TestReliableForks checks two dialogs sharing the Call-ID, CSeq and RSeq.
+func TestReliableForks(t *testing.T) {
+	s := newSUT(t)
+	bob := s.newUA(Options{AutoRetransmit: true, T1: 40 * time.Millisecond})
+	first := request(t, bob, "INVITE", 4, ";tag=first")
+	second := request(t, bob, "INVITE", 4, ";tag=second")
+	for _, inv := range []*sip.Message{first, second} {
+		s.send(inv, bob)
+		got := expect(t, bob, Spec{Want: []string{"INVITE"}})
+		send(t, bob, reliable183(got, bob, "1"))
+		s.next("183")
+	}
+	reply(t, bob, first, 486)
+	s.send(sip.NewAck(first, s.next("486"), ""), bob)
+	expect(t, bob, Spec{Want: []string{"ACK"}})
+	if got := s.next("183"); got.ToTag() != second.ToTag() {
+		t.Fatalf("repeated 183 for %q, want %q", got.ToTag(), second.ToTag())
+	}
+	ack := request(t, bob, "PRACK", 5, ";tag=second")
+	ack.Set("RAck", "1 4 INVITE")
+	s.send(ack, bob)
+	expect(t, bob, Spec{Want: []string{"PRACK"}})
+	s.none(150*time.Millisecond, "both reliable responses have been settled")
+}
+
 func TestRetransmitGivesUp(t *testing.T) {
 	s := newSUT(t)
 	alice := s.newUA(Options{AutoRetransmit: true, T1: 5 * time.Millisecond})

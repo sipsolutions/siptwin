@@ -1,10 +1,6 @@
 package gen
 
-import (
-	"slices"
-	"strconv"
-	"strings"
-)
+import "slices"
 
 // match pairs s with earlier messages of this UA. Message builders, header
 // references and media negotiation all use the same pairs.
@@ -37,18 +33,13 @@ func match(s *step) {
 func acknowledged(s *step) *step {
 	m := s.msg.SIP
 	n, _ := m.CSeq()
-	var rseq string
+	var rseq int
 	if m.Method() == "PRACK" {
-		fields := strings.Fields(m.Get("RAck"))
-		if len(fields) != 3 || fields[2] != "INVITE" {
+		var ok bool
+		rseq, n, ok = m.RAck()
+		if !ok {
 			return nil
 		}
-		var err error
-		n, err = strconv.Atoi(fields[1])
-		if err != nil {
-			return nil
-		}
-		rseq = fields[0]
 	}
 	for _, p := range slices.Backward(s.ua.flow.history) {
 		resp := p.msg.SIP
@@ -60,8 +51,8 @@ func acknowledged(s *step) *step {
 			continue
 		}
 		code := resp.StatusCode()
-		if rseq != "" {
-			if code > 100 && code < 200 && resp.Requires("100rel") && resp.Get("RSeq") == rseq {
+		if rseq != 0 {
+			if resp.ReliableRSeq() == rseq {
 				return p
 			}
 		} else if code >= 200 && (code < 300 || resp.Branch() == m.Branch()) {

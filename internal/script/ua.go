@@ -150,8 +150,8 @@ func (e *Env) newUA(L *lua.LState) int {
 // of RFC 3261 section 17: 500 and 4000. T2 caps an interval that starts
 // at T1, so it cannot be shorter.
 func retransmitTimers(L *lua.LState, opts *lua.LTable) (t1, t2 time.Duration) {
-	ms1 := numberOption(L, opts, "t1", 500)
-	ms2 := numberOption(L, opts, "t2", 4000)
+	ms1 := numberOption(L, opts, "t1", lua.LNumber(ua.DefaultT1.Milliseconds()))
+	ms2 := numberOption(L, opts, "t2", lua.LNumber(ua.DefaultT2.Milliseconds()))
 	t1, t2 = milliseconds(ms1), milliseconds(ms2)
 	if t1 <= 0 {
 		L.RaiseError("t1 must be above 0, got %v", ms1)

@@ -1,6 +1,9 @@
 package sip
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // maxForwards is the Max-Forwards of the requests a UA starts (RFC 3261
 // section 8.1.1.6).
@@ -40,21 +43,25 @@ func NewAck(invite, resp *Message, newBranch string) *Message {
 	n, _ := invite.CSeq()
 	is2xx := resp.StatusCode() >= 200 && resp.StatusCode() < 300
 	uri, via := invite.RequestURI(), invite.Get("Via")
+	contact := resp.ContactURI()
 	if is2xx {
-		if contact := resp.ContactURI(); contact != "" {
+		via = WithHeaderParam(via, "branch", newBranch)
+		if contact != "" && invite.strictTarget == "" {
 			uri = contact
 		}
-		via = WithHeaderParam(via, "branch", newBranch)
 	}
-	m := &Message{StartLine: "ACK " + uri + " SIP/2.0"}
-	m.Add("Via", via)
-	m.Add("Max-Forwards", maxForwards)
+	var m *Message
 	if is2xx && invite.ToTag() == "" {
-		for _, route := range resp.RouteSet() {
-			m.Add("Route", route)
-		}
+		m = routedRequest("ACK", uri, via, resp.RouteSet())
 	} else {
+		m = routedRequest("ACK", uri, via, nil)
 		copyHeaders(m, invite, "route")
+		if is2xx && invite.strictTarget != "" && contact != "" {
+			last := &m.Headers[len(m.Headers)-1]
+			if last.Name == "Route" && last.Value == invite.strictTarget {
+				*last = Header{Name: "Route", Value: "<" + contact + ">"}
+			}
+		}
 	}
 	copyHeaders(m, invite, "from")
 	copyHeaders(m, resp, "to")
@@ -86,17 +93,49 @@ func NewInDialog(method string, invite, answer *Message, uac bool, target, via s
 	if target == "" {
 		target = AddrURI(remote)
 	}
-	m := &Message{StartLine: method + " " + target + " SIP/2.0"}
-	m.Add("Via", via)
-	m.Add("Max-Forwards", maxForwards)
-	for _, route := range routes {
-		m.Add("Route", route)
-	}
+	m := routedRequest(method, target, via, routes)
 	m.Add("From", local)
 	m.Add("To", remote)
 	m.Add("Call-ID", invite.CallID())
 	m.Add("CSeq", fmt.Sprintf("%d %s", n, method))
 	return m
+}
+
+// routedRequest applies RFC 3261 section 12.2.1.1. A strict first proxy
+// takes the Request-URI and the remote target becomes the last Route.
+func routedRequest(method, target, via string, routes []string) *Message {
+	m := &Message{}
+	if len(routes) > 0 {
+		if _, loose := URIParam(routes[0], "lr"); !loose {
+			m.strictTarget = "<" + target + ">"
+			target = strictURI(routes[0])
+			routes = append(routes[1:], m.strictTarget)
+		}
+	}
+	m.StartLine = method + " " + target + " SIP/2.0"
+	m.Add("Via", via)
+	m.Add("Max-Forwards", maxForwards)
+	for _, route := range routes {
+		m.Add("Route", route)
+	}
+	return m
+}
+
+// strictURI drops URI headers and the method parameter, which are not
+// allowed in a Request-URI (RFC 3261 section 19.1.1).
+func strictURI(route string) string {
+	uri := AddrURI(route)
+	start := strings.LastIndexByte(uri, '@') + 1
+	host, _, _ := strings.Cut(uri[start:], "?")
+	parts := strings.Split(host, ";")
+	keep := parts[:1]
+	for _, param := range parts[1:] {
+		name, _, _ := strings.Cut(param, "=")
+		if !strings.EqualFold(name, "method") {
+			keep = append(keep, param)
+		}
+	}
+	return uri[:start] + strings.Join(keep, ";")
 }
 
 // copyHeaders appends the header lines of src named canon (a canonical

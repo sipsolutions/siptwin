@@ -121,6 +121,14 @@ func TestCallRequests(t *testing.T) {
 	ackVia := strings.Replace(inviteVia, inv.Branch(), ackBranch, 1)
 	caller, callee := inv.Get("From"), ok.Get("To")
 
+	strict := ok.Clone()
+	strict.Set("Record-Route", routes[0]+", <sip:strict.example.org;method=INVITE;transport=udp?Subject=hello>;lr")
+	strictRoutes := []string{routes[0], strict.Get("Contact")}
+	const proxy = "sip:strict.example.org;transport=udp"
+	reinvite := NewInDialog("INVITE", inv, strict, true, strict.ContactURI(), uacVia, 8)
+	moved := NewResponse(reinvite, 200, "", "314159")
+	moved.Add("Contact", "<sip:bob@moved.example.org>")
+
 	for _, tt := range []struct {
 		name                          string
 		request                       *Message
@@ -135,6 +143,12 @@ func TestCallRequests(t *testing.T) {
 			"ACK", inv.RequestURI(), inviteVia, caller, busy.Get("To"), 7, inv.Values("Route"), ""},
 		{"ACK of 200", NewAck(inv, ok, ackBranch),
 			"ACK", ok.ContactURI(), ackVia, caller, callee, 7, reversedRoutes, inv.Get("Proxy-Authorization")},
+		{"strict ACK", NewAck(inv, strict, ackBranch),
+			"ACK", proxy, ackVia, caller, callee, 7, strictRoutes, inv.Get("Proxy-Authorization")},
+		{"strict re-INVITE", reinvite,
+			"INVITE", proxy, uacVia, caller, callee, 8, strictRoutes, ""},
+		{"strict ACK after a target refresh", NewAck(reinvite, moved, ackBranch),
+			"ACK", proxy, WithHeaderParam(uacVia, "branch", ackBranch), caller, callee, 8, []string{routes[0], moved.Get("Contact")}, ""},
 		{"UAC BYE", NewInDialog("BYE", inv, ok, true, ok.ContactURI(), uacVia, 8),
 			"BYE", ok.ContactURI(), uacVia, caller, callee, 8, reversedRoutes, ""},
 		{"UAS BYE", NewInDialog("BYE", inv, ok, false, inv.ContactURI(), uasVia, 1),

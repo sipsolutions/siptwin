@@ -232,10 +232,8 @@ func (m *Media) Formats() []string {
 	return nil
 }
 
-// G711 returns the format siptwin's RTP sends on this m= line: PCMA ("8")
-// when it is there, else PCMU ("0"), else "".
-func (m *Media) G711() string {
-	formats := m.Formats()
+// G711 prefers PCMA ("8") over PCMU ("0") and returns "" if neither is present.
+func G711(formats []string) string {
 	switch {
 	case slices.Contains(formats, "8"):
 		return "8"
@@ -326,12 +324,31 @@ func (s *SDP) Connection(m *Media) string {
 // Audio selects the first audio stream with a non-zero port and a G.711
 // codec. The SDP answer and the RTP sender must use the same stream.
 func (s *SDP) Audio() (*Media, bool) {
-	for _, m := range s.Media {
-		if m.Kind() == "audio" && m.Port() != 0 && m.G711() != "" {
-			return m, true
+	m, _ := s.AudioWith(nil)
+	return m, m != nil
+}
+
+// AudioWith selects the first active audio stream with G.711 and returns
+// its formats. With two descriptions, pair m= lines by position (RFC 3264
+// section 6) and keep only formats present on both sides.
+func (s *SDP) AudioWith(other *SDP) (*Media, []string) {
+	for i, m := range s.Media {
+		if m.Kind() != "audio" || m.Port() == 0 {
+			continue
+		}
+		formats := m.Formats()
+		if other != nil {
+			if i >= len(other.Media) || other.Media[i].Kind() != "audio" || other.Media[i].Port() == 0 {
+				continue
+			}
+			peer := other.Media[i].Formats()
+			formats = slices.DeleteFunc(formats, func(f string) bool { return !slices.Contains(peer, f) })
+		}
+		if G711(formats) != "" {
+			return m, formats
 		}
 	}
-	return nil, false
+	return nil, nil
 }
 
 // Direction returns the direction attribute that applies to m
@@ -379,7 +396,7 @@ func declined(om *Media) *Media {
 }
 
 func answerAudio(offer *SDP, om *Media, port int) *Media {
-	codec := om.G711()
+	codec := G711(om.Formats())
 	formats := []string{codec}
 	event := om.TelephoneEvent()
 	if event != "" {

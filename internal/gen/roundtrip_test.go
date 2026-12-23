@@ -165,6 +165,14 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) ([][]Message, []ca
 		}
 		calls = append(calls, call)
 	}
+	// Allow packets already in flight, then require silence during the
+	// generated expect_none waits on both sides.
+	last := replayed[len(replayed)-1]
+	for _, d := range ran {
+		if d.Time.Sub(last.Time) > 100*time.Millisecond && len(d.Payload) >= 12 && d.Payload[0]>>6 == 2 {
+			t.Fatalf("frame %d: RTP from %s to %s continued after the call ended", d.Frame, d.Src, d.Dst)
+		}
+	}
 	return calls, ran
 }
 
@@ -210,13 +218,14 @@ func checkPRACK(t *testing.T, resp, prack *sip.Message) {
 	}
 }
 
-// audioAddr returns the RTP address advertised in a replayed message.
-func audioAddr(t *testing.T, m Message) netip.AddrPort {
+// audioAddr returns the address advertised by m for the stream that
+// both sides accepted.
+func audioAddr(t *testing.T, m, other Message) netip.AddrPort {
 	t.Helper()
 	desc := sdp.Parse(string(m.SIP.Body))
-	audio, ok := desc.Audio()
-	if !ok {
-		t.Fatalf("frame %d: no G.711 audio", m.Frame)
+	audio, _ := desc.AudioWith(sdp.Parse(string(other.SIP.Body)))
+	if audio == nil {
+		t.Fatalf("frames %d and %d: no common G.711 audio", m.Frame, other.Frame)
 	}
 	addr, err := netip.ParseAddrPort(fmt.Sprintf("%s:%d", desc.Connection(audio), audio.Port()))
 	if err != nil || !addr.Addr().IsLoopback() {
@@ -229,7 +238,7 @@ func audioAddr(t *testing.T, m Message) netip.AddrPort {
 // addresses, after the answer and before the call ends.
 func checkRTP(t *testing.T, ran []capture.Datagram, offer, answer, end Message, pt byte) {
 	t.Helper()
-	a, b := audioAddr(t, offer), audioAddr(t, answer)
+	a, b := audioAddr(t, offer, answer), audioAddr(t, answer, offer)
 	var forward, reverse int
 	for _, d := range ran {
 		if d.Frame <= answer.Frame || d.Frame >= end.Frame {
@@ -308,6 +317,9 @@ func TestReplay(t *testing.T) {
 		calls, ran := playBothSides(t, platform, []leg{
 			{test: carrier, sut: b2buaA}, {test: proxy, sut: b2buaB},
 		})
+		if calls[0][0].SIP.CallID() == calls[1][0].SIP.CallID() {
+			t.Error("the two independent INVITEs must have distinct Call-IDs")
+		}
 		for _, m := range calls {
 			// Each leg ends with CANCEL, 200, 487, ACK.
 			n := len(m)

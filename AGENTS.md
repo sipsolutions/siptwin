@@ -194,14 +194,18 @@ hide the original failure.
   with the response's To. An ACK to a 2xx uses a fresh branch, the remote
   Contact, the dialog route set and the INVITE's credentials. Reverse
   Record-Route for received responses and retain its order for requests.
-  An ACK to a re-INVITE keeps the re-INVITE's Route headers.
+  A strict first route takes the Request-URI and puts the remote target
+  in the last Route (RFC 3261 section 12.2.1.1). An ACK to a re-INVITE
+  keeps the established route set.
 - `bye`, `reinvite` and `prack` build on the call tracking used by
   cleanup (`UA.DialogRequest` and `sip.NewInDialog`). They find the dialog
   of a message the UA sent or took by both tags, and send to the SUT's
   latest Contact through the dialog route set, one above the highest
   local CSeq. A re-INVITE carries the UA's Contact of the dialog. A PRACK
-  answers a reliable provisional response to the UA's own INVITE, goes
-  to its Contact and names its RSeq and CSeq in RAck (RFC 3262 section 7.2).
+  answers a reliable provisional response to the UA's own INVITE or
+  re-INVITE and names its RSeq and CSeq in RAck (RFC 3262 section 7.2).
+  Use the early route set for an initial INVITE and the established
+  route set for a re-INVITE in either direction.
 
 ### Receiving and waiting
 
@@ -253,9 +257,12 @@ sleeps. Automatically answered messages bypass the inbox.
 - Register retransmissions and dialog changes before the UDP write so a fast
   answer can find them. Retransmit the original bytes. Start at T1 (`t1`
   in `ua{}`, 500 ms) and double the interval. Stop repeating an INVITE on
-  any response. For other requests, wait for a final response. For INVITE
-  finals, wait for ACK. Cap the latter two intervals at T2 (`t2`, 4 s,
-  never below T1). Match ACK by dialog and CSeq number, adding the branch
+  any response. For other requests, wait for a final response and repeat
+  every T2 after a provisional one. For INVITE finals, wait for ACK. Cap
+  the latter two intervals at T2 (`t2`, 4 s, never below T1). Repeat a
+  reliable provisional response without a cap until the PRACK naming it
+  by dialog and RAck, or a final response to the INVITE (RFC 3262
+  section 3). Match ACK by dialog and CSeq number, adding the branch
   for non-2xx. Never schedule ACK itself. Stop all repeats on close or
   after 64 × T1.
 
@@ -328,9 +335,11 @@ next file starts.
 - Preserve SDP line order and unknown lines. `s:set` changes every matching
   line across the session and its media. Scope media edits to `s.media[i]`.
   Setting a direction replaces previous directions in that section.
-- Use `SDP.Audio` for both `sdp.answer` and `rtp:start`. Select the first
-  audio stream with a nonzero port and G.711. Prefer PCMA (8) over PCMU (0)
-  on that stream. Use media-level connection and direction before session
+- Use the same audio selection for `sdp.answer` and `rtp:start`. Select
+  the first audio stream with a nonzero port and G.711. With `local_sdp`,
+  pair media sections by position in `SDP.AudioWith` and require both
+  sides to accept the stream and codec. Prefer PCMA (8) over PCMU (0).
+  Use media-level connection and direction before session
   defaults. Mirror sendonly and recvonly, retain offered telephone-event
   and decline other streams with port zero.
 - An explicit `codec` of 8 or 0 must be present in the selected stream.
@@ -401,9 +410,9 @@ and timing agree. Omitting `-o` writes Lua to stdout.
    gaps over 50 ms. Set an incoming timeout to twice the gap only when that
    exceeds 5000 ms. In `media.go` start or retarget silence toward live SUT
    SDP after offer/answer, including early media and late offers. Stop on
-   disabled audio, BYE, CANCEL or failed initial INVITE. A failed re-INVITE
-   leaves existing media running, so ignore SDP in responses of 300 and
-   above (RFC 3261 section 14.1).
+   disabled audio, BYE or a cancelled or failed initial INVITE. A cancelled
+   or failed re-INVITE leaves existing media running. Ignore SDP in
+   responses of 300 and above (RFC 3261 section 14.1).
 9. **Write readable Lua.** Keep deterministic frame order, integer
    milliseconds, the capture basename and per-step frame and time comments.
    Assign globals only to referenced messages, using names such as
@@ -441,9 +450,8 @@ and timing agree. Omitting `-o` writes Lua to stdout.
 Multipart SDP, codecs beyond PCMA and PCMU, and replay of captured RTP
 payloads are unsupported. `gen` sends silence in place of captured audio
 and telephone events. Digest has no `-sess` algorithms, auth-int or AKA.
-Lua cannot set the retransmission timers T1 and T2. Scenarios use templates
-for BYE, PRACK and re-INVITE. Generation follows values within each UA and
-leaves values copied across legs literal.
+Generation still uses templates for BYE, PRACK and re-INVITE. It follows
+values within each UA and leaves values copied across legs literal.
 
 Possible extensions include TCP, TLS, WebSocket, IPv6, more dialog helpers
 and cross-leg data flow. Load testing, a terminal UI and SIPp XML migration

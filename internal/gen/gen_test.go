@@ -49,17 +49,17 @@ func TestGenerate(t *testing.T) {
 	}{
 		{"late offer", lateOffer, Options{SUT: []string{sut}}, []string{
 			"alice:ack(alice_invite, alice_200_invite, {\n  sdp = ",
-			`alice.rtp:start { to = alice_200_invite.sdp, send = "silence", codec = "8" }`,
+			`alice.rtp:start { to = alice_200_invite.sdp, local_sdp = alice_ack.sdp, send = "silence" }`,
 			"sleep(1000)\nalice.rtp:stop()",
 			"alice:expect_none(500)",
 		}},
 		{"offer in reliable 183", prackAnswer, Options{SUT: []string{sut}}, []string{
 			`RAck: {{alice_183_invite:header("RSeq")}} {{alice_183_invite.cseq}} INVITE`,
-			`alice.rtp:start { to = alice_183_invite.sdp, send = "silence", codec = "0" }`,
+			`alice.rtp:start { to = alice_183_invite.sdp, local_sdp = alice_prack.sdp, send = "silence" }`,
 			"alice:expect { 486, method = \"INVITE\" }\nalice.rtp:stop()",
 		}},
 		{"answer in PRACK", prackAnswer, Options{SUT: []string{alice}}, []string{
-			"alice_prack = alice:expect(\"PRACK\")\nalice.rtp:start { to = alice_prack.sdp, send = \"silence\" }",
+			"alice_prack = alice:expect(\"PRACK\")\nalice.rtp:start { to = alice_prack.sdp, local_sdp = alice_183_invite.sdp, send = \"silence\" }",
 		}},
 		{"replay addresses and received headers", twoLegs, Options{
 			SUT: []string{"10.0.0.2"}, Replay: map[string]string{

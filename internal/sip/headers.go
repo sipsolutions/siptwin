@@ -141,6 +141,36 @@ func (m *Message) CSeq() (int, string) {
 	return n, fields[1]
 }
 
+// ReliableRSeq returns the sequence number of a reliable provisional
+// response to an INVITE, or zero (RFC 3262 sections 3 and 7.1).
+func (m *Message) ReliableRSeq() int {
+	if code := m.StatusCode(); code <= 100 || code >= 200 || !m.Requires("100rel") {
+		return 0
+	}
+	if _, method := m.CSeq(); method != "INVITE" {
+		return 0
+	}
+	n, err := strconv.ParseUint(m.Get("RSeq"), 10, 31)
+	if err != nil {
+		return 0
+	}
+	return int(n)
+}
+
+// RAck returns the RSeq and INVITE CSeq named by a PRACK (RFC 3262 section 7.2).
+func (m *Message) RAck() (rseq, cseq int, ok bool) {
+	fields := strings.Fields(m.Get("RAck"))
+	if len(fields) != 3 || fields[2] != "INVITE" {
+		return 0, 0, false
+	}
+	r, err := strconv.ParseUint(fields[0], 10, 31)
+	if err != nil || r == 0 {
+		return 0, 0, false
+	}
+	c, err := strconv.ParseUint(fields[1], 10, 31)
+	return int(r), int(c), err == nil
+}
+
 func (m *Message) FromTag() string {
 	tag, _ := HeaderParam(m.Get("From"), "tag")
 	return tag

@@ -95,7 +95,9 @@ func (g *generator) generate() []stepCode {
 			if gap > minSleep {
 				c.before = append(c.before, fmt.Sprintf("sleep(%d)", gap.Milliseconds()))
 			}
-			c.before = append(c.before, rtpBefore(s)...)
+			if endsCall(s) {
+				c.before = append(c.before, rtpStop(s)...)
+			}
 			c.call = sendCode(s)
 		} else {
 			c.call = expectCode(s, gap)

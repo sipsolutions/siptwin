@@ -2,7 +2,6 @@ package ua
 
 import (
 	"fmt"
-	"slices"
 
 	"siptwin/internal/sip"
 )
@@ -49,49 +48,67 @@ func (u *UA) DialogRequest(method string, m *sip.Message) (*sip.Message, error) 
 
 // confirmed returns the dialog of m that a 2xx set up and no BYE ended.
 func (c *call) confirmed(m *sip.Message) (*callDialog, error) {
-	var found []*callDialog
-	for _, d := range c.dialogs {
-		if d.answer != nil && d.has(m) {
-			found = append(found, d)
+	var found *callDialog
+	if m.ToTag() != "" {
+		found = c.dialog(dialogOf(m, true))
+		if found == nil {
+			found = c.dialog(dialogOf(m, false))
+		}
+	} else if m.Method() == "INVITE" && m.TxKey() == c.invite.TxKey() && m.FromTag() == c.invite.FromTag() {
+		count := 0
+		for _, d := range c.dialogs {
+			if d.answer != nil {
+				found = d
+				count++
+			}
+		}
+		if count > 1 {
+			return nil, fmt.Errorf("%s set up %d dialogs", m.Summary(), count)
 		}
 	}
 	switch {
-	case len(found) == 0:
+	case found == nil || found.answer == nil:
 		return nil, fmt.Errorf("%s is not in a dialog a 2xx set up", m.Summary())
-	case len(found) > 1:
-		return nil, fmt.Errorf("%s set up %d dialogs", m.Summary(), len(found))
-	case found[0].ended:
+	case found.ended:
 		return nil, fmt.Errorf("the dialog of %s has ended", m.Summary())
 	}
-	return found[0], nil
+	return found, nil
 }
 
-// has reports whether m is in the dialog: its tags match in either
-// direction, or m has no To tag, as the initial INVITE.
-func (d *callDialog) has(m *sip.Message) bool {
-	from, to := m.FromTag(), m.ToTag()
-	return to == "" || (from == d.id.local && to == d.id.remote) || (from == d.id.remote && to == d.id.local)
-}
-
-// prack builds the PRACK of resp, a reliable provisional response to the
-// UA's INVITE. It goes to resp's Contact through resp's route set, and
-// its RAck names resp's RSeq and CSeq.
+// prack uses the provisional response's route set for an early dialog.
+// A re-INVITE in either direction keeps the established dialog's route set.
 func (u *UA) prack(c *call, resp *sip.Message, via string) (*sip.Message, error) {
-	n, method := resp.CSeq()
-	rseq := resp.Get("RSeq")
-	switch {
-	case resp.IsRequest() || resp.StatusCode() >= 200 || method != "INVITE":
+	tx := resp.TxKey()
+	if code := resp.StatusCode(); code <= 100 || code >= 200 || tx.Method != "INVITE" {
 		return nil, fmt.Errorf("want a provisional response to an INVITE, got %s", resp.Summary())
-	case rseq == "" || !slices.Contains(resp.OptionTags("Require"), "100rel"):
-		return nil, fmt.Errorf("%s is not reliable: it has no RSeq or no Require: 100rel", resp.Summary())
-	case !c.uac:
+	}
+	rseq := resp.ReliableRSeq()
+	if rseq == 0 {
+		return nil, fmt.Errorf("%s is not reliable: it needs a valid RSeq and Require: 100rel", resp.Summary())
+	}
+	initial := tx == c.invite.TxKey() && resp.FromTag() == c.invite.FromTag()
+	if initial && !c.uac {
 		return nil, fmt.Errorf("%s answers an INVITE UA %s received", resp.Summary(), u.opts.Name)
 	}
 	d := c.dialog(dialogOf(resp, false))
 	if d == nil || resp.ToTag() == "" {
 		return nil, fmt.Errorf("%s is not in a dialog of UA %s", resp.Summary(), u.opts.Name)
 	}
-	req := sip.NewInDialog("PRACK", c.invite, resp, true, resp.ContactURI(), via, d.cseq+1)
-	req.Add("RAck", fmt.Sprintf("%s %d %s", rseq, n, method))
+	if d.ended {
+		return nil, fmt.Errorf("the dialog of %s has ended", resp.Summary())
+	}
+	answer, target := resp, resp.ContactURI()
+	if !initial {
+		if d.reinvite == nil || tx != d.reinvite.TxKey() || d.answer == nil {
+			return nil, fmt.Errorf("%s does not answer an INVITE UA %s sent", resp.Summary(), u.opts.Name)
+		}
+		answer = d.answer
+		if target == "" {
+			state, _ := u.dialogs.active(d.id)
+			target = state.target
+		}
+	}
+	req := sip.NewInDialog("PRACK", c.invite, answer, c.uac, target, via, d.cseq+1)
+	req.Add("RAck", fmt.Sprintf("%d %d INVITE", rseq, tx.CSeq))
 	return req, nil
 }

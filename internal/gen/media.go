@@ -2,47 +2,43 @@ package gen
 
 import (
 	"fmt"
-	"slices"
 
 	"siptwin/internal/sdp"
 )
 
-// rtpBefore stops RTP before the UA sends BYE or CANCEL.
-func rtpBefore(s *step) []string {
-	if method := s.msg.SIP.Method(); method == "BYE" || method == "CANCEL" {
-		return rtpStop(s)
-	}
-	return nil
+// endsCall distinguishes cancellation of the initial INVITE from
+// cancellation of a re-INVITE, which leaves the session in place.
+func endsCall(s *step) bool {
+	m := s.msg.SIP
+	return m.Method() == "BYE" || (m.Method() == "CANCEL" && m.ToTag() == "")
 }
 
 // rtpAfter starts or retargets RTP when s completes an offer/answer
 // exchange. The destination always comes from the live peer SDP.
 func rtpAfter(s *step) []string {
-	if endsMedia(s) {
+	if (!s.sent && endsCall(s)) || failedInitialInvite(s) {
 		return rtpStop(s)
 	}
 	offer := offerOf(s)
 	if offer == nil {
 		return nil
 	}
-	offered, _ := sdp.Parse(string(offer.msg.SIP.Body)).Audio()
-	answered, _ := sdp.Parse(string(s.msg.SIP.Body)).Audio()
-	if offered == nil || answered == nil || !slices.Contains(offered.Formats(), answered.G711()) {
+	offered := sdp.Parse(string(offer.msg.SIP.Body))
+	answered := sdp.Parse(string(s.msg.SIP.Body))
+	if audio, _ := offered.AudioWith(answered); audio == nil {
 		if s.ua.flow.rtpStarted {
 			return rtpStop(s)
 		}
 		return []string{fmt.Sprintf("-- warning: frame %d has no negotiated PCMU/PCMA audio stream, so RTP is not started", s.msg.Frame)}
 	}
 
-	target, codec := s, ""
+	peer, local := s, offer
 	if s.sent {
-		// The live offer may include codecs the UA's answer declined.
-		target = offer
-		codec = ", codec = " + luaQuote(answered.G711())
+		peer, local = offer, s
 	}
 	s.ua.flow.rtpStarted = true
-	target.used = true
-	return []string{fmt.Sprintf("%s.rtp:start { to = %s.sdp, send = \"silence\"%s }", s.ua.name, target.name, codec)}
+	peer.used, local.used = true, true
+	return []string{fmt.Sprintf("%s.rtp:start { to = %s.sdp, local_sdp = %s.sdp, send = \"silence\" }", s.ua.name, peer.name, local.name)}
 }
 
 // offerOf returns the SDP offer answered by s, in either direction
@@ -56,7 +52,10 @@ func offerOf(s *step) *step {
 		// An ACK or PRACK can answer a late offer only when the
 		// INVITE had no SDP. A failure response is never an offer.
 		resp := s.response
-		if resp != nil && !req.msg.SIP.HasSDP() && resp.msg.SIP.StatusCode() < 300 && resp.msg.SIP.HasSDP() {
+		if resp == nil || req.msg.SIP.HasSDP() || resp.msg.SIP.StatusCode() >= 300 {
+			return nil
+		}
+		if resp.msg.SIP.HasSDP() && !earlierReliableSDP(resp) {
 			return resp
 		}
 		return nil
@@ -68,7 +67,9 @@ func offerOf(s *step) *step {
 	}
 	switch req.msg.SIP.Method() {
 	case "INVITE":
-		return req
+		if !earlierReliableSDP(s) {
+			return req
+		}
 	case "UPDATE":
 		if code >= 200 {
 			return req
@@ -83,6 +84,25 @@ func offerOf(s *step) *step {
 	return nil
 }
 
+// earlierReliableSDP reports whether this fork already exchanged SDP in
+// a reliable provisional response. Later INVITE responses cannot undo
+// media negotiated by PRACK or UPDATE (RFC 6337 section 3.1).
+func earlierReliableSDP(resp *step) bool {
+	for _, p := range resp.ua.flow.history {
+		if p == resp {
+			break
+		}
+		if p.request != resp.request {
+			continue
+		}
+		m := p.msg.SIP
+		if m.ToTag() == resp.msg.SIP.ToTag() && m.HasSDP() && m.ReliableRSeq() != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // rtpStop stops a running stream once.
 func rtpStop(s *step) []string {
 	if !s.ua.flow.rtpStarted {
@@ -92,15 +112,9 @@ func rtpStop(s *step) []string {
 	return []string{s.ua.name + ".rtp:stop()"}
 }
 
-// endsMedia reports whether step s ends the UA's media: a BYE or
-// CANCEL it receives, or a final failure response to the initial INVITE
-// either way. A failed re-INVITE leaves the call and its media as they were.
-func endsMedia(s *step) bool {
-	m := s.msg.SIP
-	if !s.sent && (m.Method() == "BYE" || m.Method() == "CANCEL") {
-		return true
-	}
-	if m.StatusCode() < 300 || s.request == nil {
+// failedInitialInvite excludes failed re-INVITEs, which leave media running.
+func failedInitialInvite(s *step) bool {
+	if s.msg.SIP.StatusCode() < 300 || s.request == nil {
 		return false
 	}
 	req := s.request.msg.SIP

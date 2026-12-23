@@ -26,6 +26,12 @@ import (
 	"siptwin/internal/sip"
 )
 
+// Default retransmission timers (RFC 3261 section 17).
+const (
+	DefaultT1 = 500 * time.Millisecond
+	DefaultT2 = 4 * time.Second
+)
+
 // Options configures a UA.
 type Options struct {
 	Name           string
@@ -73,10 +79,10 @@ type Incoming struct {
 // New opens the UA's socket and starts its reader goroutine.
 func New(opts Options) (*UA, error) {
 	if opts.T1 == 0 {
-		opts.T1 = 500 * time.Millisecond
+		opts.T1 = DefaultT1
 	}
 	if opts.T2 == 0 {
-		opts.T2 = 4 * time.Second
+		opts.T2 = DefaultT2
 	}
 	bind, err := parseBind(opts.Bind)
 	if err != nil {

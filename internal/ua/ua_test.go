@@ -271,11 +271,7 @@ func TestSkipping100relFails(t *testing.T) {
 	alice, bob := pair(t)
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	inv := expect(t, bob, Spec{Want: []string{"INVITE"}})
-	resp := sip.NewResponse(inv, 183, "", bob.Tag())
-	resp.Set("Require", "100rel")
-	resp.Set("RSeq", "1")
-	resp.Set("Content-Length", "0")
-	send(t, bob, resp)
+	send(t, bob, reliable183(inv, bob, "1"))
 	_, err := alice.Expect(t.Context(), Spec{Want: []string{"200"}, Skip: []string{"183"}, Timeout: time.Second})
 	if err == nil || !strings.Contains(err.Error(), "100rel") {
 		t.Errorf("want a 100rel error, got %v", err)

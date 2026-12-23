@@ -318,7 +318,7 @@ Content-Length: N
 }
 
 // lateOffer: alice's INVITE has no SDP; the offer comes in the 200 and
-// alice answers in the ACK.
+// alice declines the first stream and answers in the ACK.
 var lateOffer = []packet{
 	{0, alice, sut, `INVITE sip:+33123456@10.0.0.2:5060 SIP/2.0
 Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-l1
@@ -347,6 +347,7 @@ o=sut 1 1 IN IP4 10.0.0.2
 s=-
 c=IN IP4 10.0.0.2
 t=0 0
+m=audio 50002 RTP/AVP 0
 m=audio 50000 RTP/AVP 8 0
 `},
 	{210, alice, sut, `ACK sip:x@10.0.0.2:5060 SIP/2.0
@@ -364,6 +365,7 @@ o=alice 1 1 IN IP4 10.0.0.1
 s=-
 c=IN IP4 10.0.0.1
 t=0 0
+m=audio 0 RTP/AVP 0
 m=audio 40000 RTP/AVP 8
 `},
 	{1210, alice, sut, `BYE sip:x@10.0.0.2:5060 SIP/2.0

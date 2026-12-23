@@ -63,7 +63,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 				L.RaiseError("register: %v", err)
 			}
 		}
-		if _, err := a.sip.Send(m.Bytes(), m, dst); err != nil {
+		if _, err := a.sip.Send(m.Bytes(), m, dst, false); err != nil {
 			L.RaiseError("%v", err)
 		}
 		tx := m.TxKey()

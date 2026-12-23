@@ -198,7 +198,9 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   expose `m.retransmission` without advancing call state.
 - Register repeats and dialog changes before writing UDP. Repeat original
   bytes. Match ACK by dialog and CSeq, adding the branch for non-2xx. Never
-  schedule ACK. Stop all repeats on close or after 64 times T1.
+  schedule ACK. Stop all repeats on close or after 64 times T1. A send
+  with `lose = true` registers the message without writing it, so a
+  repeat or a cached answer delivers it. Log it as lost, never capture it.
 - The script owns call tracking. Synchronize shared dialog and retransmission
   state, logging and capture. Keep both Contacts per fork through successful
   re-INVITE and UPDATE, including automatic UPDATE. Preserve SIP send order,
@@ -319,11 +321,13 @@ capture point. Keep Lua readable alongside the trace.
 Multipart SDP, codecs beyond PCMA and PCMU, and replay of captured RTP
 payloads are unsupported. `gen` sends silence in place of captured audio
 and telephone events. Digest has no `-sess` algorithms, auth-int or AKA.
-Generation still uses templates for BYE, PRACK and re-INVITE. It follows
-values within each UA and leaves values copied across legs literal.
+`gen` writes BYE, PRACK and re-INVITE as templates and follows values
+within each UA only: values a B2BUA copies across legs stay literal.
 
-Possible extensions include TCP, TLS, WebSocket, more dialog helpers and
-cross-leg data flow. Load testing, a terminal UI, SIPp XML migration, IPv6,
-media beyond G.711 (other codecs and RTP replayed from a capture), Digest
-`-sess`, auth-int and AKA, and a built-in responder are outside the
-functional testing scope.
+Possible extensions include TCP, TLS and WebSocket. Load testing, a
+terminal UI and SIPp XML migration are outside the functional testing
+scope. Also out of scope: IPv6, media beyond G.711 (other codecs and RTP
+replayed from a capture), Digest `-sess`, auth-int and AKA, a built-in
+responder, a handler for unexpected requests outside a call, data flow
+across legs, the dialog helpers in generated scenarios, SIPp-style trace
+files, a retransmission cap and `gen -v`.

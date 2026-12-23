@@ -278,5 +278,5 @@ func (u *UA) end(c *call) {
 // call as it is: Hangup has nothing better to do.
 func (u *UA) sendBuilt(m *sip.Message, dst netip.AddrPort) {
 	m.UpdateContentLength()
-	_, _ = u.Send(m.Bytes(), m, dst)
+	_, _ = u.Send(m.Bytes(), m, dst, false)
 }

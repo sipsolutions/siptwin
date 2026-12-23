@@ -44,7 +44,7 @@ func send(t *testing.T, a *UA, m *sip.Message) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Send(m.Bytes(), m, dst); err != nil {
+	if _, err := a.Send(m.Bytes(), m, dst, false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -173,7 +173,7 @@ func TestHangupAnswersTakenBye(t *testing.T) {
 	via := fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", bob.LocalAddr(), sip.NewBranch())
 	bye := sip.NewInDialog("BYE", got, ok, false, got.ContactURI(), via, 1)
 	bye.UpdateContentLength()
-	if _, err := bob.Send(bye.Bytes(), bye, alice.LocalAddr()); err != nil {
+	if _, err := bob.Send(bye.Bytes(), bye, alice.LocalAddr(), false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := alice.Expect(t.Context(), Spec{Want: []string{"INFO"}, Timeout: time.Second}); err == nil {

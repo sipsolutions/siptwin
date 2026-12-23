@@ -16,7 +16,7 @@ import (
 func (e *Env) uaSend(L *lua.LState) int {
 	a := checkUA(L, 1)
 	opts := L.OptTable(4, L.NewTable())
-	checkOptions(L, opts, "send", "raw", "to")
+	checkOptions(L, opts, "send", "raw", "to", "lose")
 	raw := boolOption(L, opts, "raw", false)
 	to := stringOption(L, opts, "to")
 
@@ -44,12 +44,18 @@ func (e *Env) uaSend(L *lua.LState) int {
 	}
 
 	dst := a.destination(L, m, to)
-	return a.send(L, datagram, m, dst)
+	return a.send(L, datagram, m, dst, loseOption(L, opts))
+}
+
+// loseOption reads lose: the message is lost on its first transmission,
+// and the UA's repeat or its cached answer delivers it.
+func loseOption(L *lua.LState, opts *lua.LTable) bool {
+	return boolOption(L, opts, "lose", false)
 }
 
 // send returns the sent message to Lua, or no values for a raw non-SIP datagram.
-func (a *uaObj) send(L *lua.LState, datagram []byte, m *sip.Message, dst netip.AddrPort) int {
-	at, err := a.sip.Send(datagram, m, dst)
+func (a *uaObj) send(L *lua.LState, datagram []byte, m *sip.Message, dst netip.AddrPort, lose bool) int {
+	at, err := a.sip.Send(datagram, m, dst, lose)
 	if err != nil {
 		L.RaiseError("%v", err)
 	}
@@ -89,13 +95,13 @@ func (e *Env) uaReply(L *lua.LState) int {
 	req := checkMessage(L, 2)
 	code := L.CheckInt(3)
 	opts := L.OptTable(4, L.NewTable())
-	checkOptions(L, opts, "reply", "reason", "headers", "remove", "sdp", "body", "content_type")
+	checkOptions(L, opts, "reply", "reason", "headers", "remove", "sdp", "body", "content_type", "lose")
 	r := e.newRenderer(L, a, nil)
 
 	reason := stringOption(L, opts, "reason")
 	resp := sip.NewReply(req.msg, code, reason, a.sip.Tag(), a.sip.LocalAddr())
 	applyOptions(L, r, resp, opts)
-	return a.sendReply(L, req, resp)
+	return a.sendReply(L, req, resp, loseOption(L, opts))
 }
 
 // a:challenge(req [, {code, realm, algorithm}]) -> the sent 401 or 407
@@ -112,7 +118,7 @@ func (e *Env) uaChallenge(L *lua.LState) int {
 		L.ArgError(2, "challenge: ACK and CANCEL are never challenged (RFC 3261 section 22.1), got "+req.msg.Summary())
 	}
 	opts := L.OptTable(3, L.NewTable())
-	checkOptions(L, opts, "challenge", "code", "realm", "algorithm")
+	checkOptions(L, opts, "challenge", "code", "realm", "algorithm", "lose")
 	code := 407
 	if req.msg.Method() == "REGISTER" {
 		code = 401
@@ -130,16 +136,16 @@ func (e *Env) uaChallenge(L *lua.LState) int {
 		L.RaiseError("%v", err)
 	}
 	resp.UpdateContentLength()
-	return a.sendReply(L, req, resp)
+	return a.sendReply(L, req, resp, loseOption(L, opts))
 }
 
 // sendReply sends resp, the answer to req, where req came from.
-func (a *uaObj) sendReply(L *lua.LState, req *messageObj, resp *sip.Message) int {
+func (a *uaObj) sendReply(L *lua.LState, req *messageObj, resp *sip.Message, lose bool) int {
 	dst := req.src
 	if !dst.IsValid() { // a request built by the script itself
 		dst = a.destination(L, resp, "")
 	}
-	return a.send(L, resp.Bytes(), resp, dst)
+	return a.send(L, resp.Bytes(), resp, dst, lose)
 }
 
 // a:cancel(invite [, opts]) -> the sent CANCEL
@@ -196,7 +202,7 @@ func checkInvite(L *lua.LState, n int, fn string) *sip.Message {
 // requestOptions reads the options shared by the request builders.
 func requestOptions(L *lua.LState, n int, fn string) *lua.LTable {
 	opts := L.OptTable(n, L.NewTable())
-	checkOptions(L, opts, fn, "to", "headers", "remove", "sdp", "body", "content_type")
+	checkOptions(L, opts, fn, "to", "headers", "remove", "sdp", "body", "content_type", "lose")
 	return opts
 }
 
@@ -205,7 +211,7 @@ func requestOptions(L *lua.LState, n int, fn string) *lua.LTable {
 func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTable) int {
 	applyOptions(L, e.newRenderer(L, a, nil), m, opts)
 	dst := a.destination(L, m, stringOption(L, opts, "to"))
-	return a.send(L, m.Bytes(), m, dst)
+	return a.send(L, m.Bytes(), m, dst, loseOption(L, opts))
 }
 
 // applyOptions applies the options of reply, cancel, ack, bye, reinvite,

@@ -209,7 +209,7 @@ func (u *UA) answerUpdate(m *sip.Message, contact string) *sip.Message {
 // answer sends the response the reader built for req.
 func (u *UA) answer(req, resp *sip.Message, src netip.AddrPort) {
 	resp.UpdateContentLength()
-	at, err := u.transmit(resp.Bytes(), resp, src)
+	at, err := u.transmit(resp.Bytes(), resp, src, false)
 	if err != nil {
 		return
 	}

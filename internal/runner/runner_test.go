@@ -372,6 +372,8 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"t1 type", `ua { name = "carol", t1 = "fast" }`, `t1 must be a number, got "fast"`},
 		{"t1 zero", `ua { name = "carol", t1 = 0 }`, "t1 must be above 0, got 0"},
 		{"t2 below t1", `ua { name = "carol", t1 = 5000 }`, "t2 (4000) must be at least t1 (5000)"},
+		{"send lose", `alice:send(tpl, nil, {lose = "true"})`, `lose must be true or false, got "true"`},
+		{"reply lose", `alice:reply(req, 200, {lose = 1})`, `lose must be true or false, got "1"`},
 		{"method", `bob:expect { 200, method = false, timeout = 0 }`, "method must be a string"},
 		{"optional", `bob:expect { "MESSAGE", timeout = 0, optional = "false" }`, `optional must be true or false, got "false"`},
 		{"skip", `bob:expect { 200, skip = 180, timeout = 0 }`, "skip must be a table"},
@@ -746,6 +748,43 @@ bob:reply(first, 200)
 alice:expect(200)
 `)
 	wantStatus(t, res, log, Pass)
+}
+
+// TestPacketLoss loses alice's INVITE and her ACK: the INVITE arrives as
+// her repeat after T1, the ACK as her answer to bob's next copy of the 200.
+func TestPacketLoss(t *testing.T) {
+	res, log := runLua(t, `
+local bob   = ua { name = "bob",   bind = "127.0.0.1:0", t1 = 50 }
+local alice = ua { name = "alice", bind = "127.0.0.1:0", t1 = 50,
+                   remote = bob.local_ip .. ":" .. bob.local_port }
+local invite = alice:send([[
+INVITE sip:bob@{{remote_ip}}:{{remote_port}} SIP/2.0
+Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
+From: <sip:alice@{{local_ip}}>;tag={{tag}}
+To: <sip:bob@{{remote_ip}}>
+Call-ID: {{call_id}}
+CSeq: 1 INVITE
+Contact: <sip:alice@{{local_ip}}:{{local_port}}>
+]], nil, { lose = true })
+local inv = bob:expect("INVITE")
+check(inv.time - invite.time >= 45, "the INVITE came after T1")
+bob:reply(inv, 200)
+local ok = alice:expect { 200, method = "INVITE" }
+
+local ack = alice:ack(invite, ok, { lose = true })
+check(bob:expect("ACK").time - ack.time >= 45, "the ACK came with the next copy of the 200")
+`)
+	wantStatus(t, res, log, Pass)
+	for _, want := range []string{
+		" (lost)\n", "WARN retransmission of 200 OK (INVITE)\n", "ACK sip:127.0.0.1:",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log has no %q:\n%s", want, log)
+		}
+	}
+	if n := strings.Count(log, "(lost)"); n != 2 {
+		t.Errorf("%d lost messages in the log, want 2:\n%s", n, log)
+	}
 }
 
 // dialogCall sets up a call for the dialog helpers: alice's INVITE gets a

@@ -212,8 +212,11 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   `Close` for earlier write errors.
 - On FAIL or ERROR, `Env.Hangup` runs UAs concurrently under one independent
   one-second deadline. Drain queued messages first. Answer outstanding BYE
-  and CANCEL with 200. Follow [cleanup behavior](README.md#behavior), including
-  ACK before BYE for every fork, re-INVITE final or 2xx crossing CANCEL.
+  and CANCEL with 200, and wait for the ACK of a failure response to an
+  INVITE the UA received. Follow [cleanup behavior](README.md#behavior),
+  including ACK before BYE for every fork, the SUT's ACK of the UA's 2xx
+  before its BYE until the deadline, re-INVITE final or 2xx crossing
+  CANCEL.
 - Leave hangup to the script on PASS. Always remember Call-IDs, close SIP and
   RTP sockets and stop their goroutines before the next file.
 

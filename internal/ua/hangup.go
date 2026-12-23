@@ -21,6 +21,7 @@ type call struct {
 	cancel   *sip.Message   // a CANCEL the UA still has to answer
 	final    bool           // the initial INVITE got a final response
 	ack      *sip.Message   // ACK still due for a non-2xx final
+	owedAck  *ackKey        // the SUT's ACK still due for the UA's non-2xx final
 	dialogs  []*callDialog
 }
 
@@ -32,6 +33,7 @@ type callDialog struct {
 	cseq        int          // highest local CSeq, including early requests such as PRACK
 	reinvite    *sip.Message // the UA's re-INVITE awaiting a final response
 	ack         *sip.Message // ACK still due for an INVITE final
+	owedAck     bool         // the SUT's ACK still due for the UA's 2xx
 	byeSent     bool
 	incomingBye *sip.Message // a BYE the UA still has to answer
 }
@@ -39,7 +41,7 @@ type callDialog struct {
 // callUp reports whether the call needs cleanup. An outgoing INVITE with no
 // response needs neither a CANCEL nor a wait for a final response.
 func (u *UA) callUp(c *call) bool {
-	if c.cancel != nil || c.ack != nil {
+	if c.cancel != nil || c.ack != nil || c.owedAck != nil {
 		return true
 	}
 	if !c.final && (!c.uac || c.got1xx) {
@@ -113,8 +115,14 @@ func (c *call) request(m *sip.Message, sent bool, d *callDialog) {
 		if sent && c.ack != nil && ackKeyFor(m) == ackKeyFor(c.ack) {
 			c.ack = nil
 		}
+		if !sent && c.owedAck != nil && ackKeyFor(m) == *c.owedAck {
+			c.owedAck = nil
+		}
 		if sent && d != nil && d.ack != nil && tx.CSeq == d.ack.TxKey().CSeq {
 			d.ack = nil
+		}
+		if !sent && d != nil && d.owedAck && tx.CSeq == c.invite.TxKey().CSeq {
+			d.owedAck = false
 		}
 	case "INVITE":
 		if sent && d != nil {
@@ -139,8 +147,13 @@ func (c *call) inviteResponse(m *sip.Message, id dialog) {
 	if code < 200 {
 		c.got1xx = true
 	} else {
-		if code >= 300 && c.uac && !c.final {
-			c.ack = sip.NewAck(c.invite, m, "", nil)
+		if code >= 300 && !c.final {
+			if c.uac {
+				c.ack = sip.NewAck(c.invite, m, "", nil)
+			} else {
+				key := ackKeyFor(m)
+				c.owedAck = &key
+			}
 		}
 		c.final = true
 	}
@@ -159,6 +172,8 @@ func (c *call) inviteResponse(m *sip.Message, id dialog) {
 		d.answer = m.Clone()
 		if c.uac {
 			d.ack = sip.NewAck(c.invite, m, sip.NewBranch(), nil)
+		} else {
+			d.owedAck = true
 		}
 	}
 }
@@ -204,12 +219,15 @@ func (u *UA) CallsUp() bool {
 //   - a 487 while an INVITE the UA received rings;
 //   - the ACK of any unacknowledged INVITE final, including a re-INVITE;
 //   - a BYE in each dialog the INVITE set up, to the SUT's latest Contact.
+//     As the callee, the UA sends it once the SUT acknowledged its 2xx
+//     (RFC 3261 section 15), or at the deadline without that ACK.
 //
 // It takes the messages already in the inbox first, so that a 200 the
 // script never took is acknowledged and followed by a BYE rather than a
-// CANCEL. It then waits until deadline for the answers, and answers a
-// BYE or a CANCEL of the SUT with 200. It runs even after Ctrl-C: the
-// deadline bounds it.
+// CANCEL. It then waits until deadline for the answers, including the
+// SUT's ACK of a failure response the UA sent, and answers a BYE or a
+// CANCEL of the SUT with 200. It runs even after Ctrl-C: the deadline
+// bounds it.
 func (u *UA) Hangup(deadline time.Time) {
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
@@ -220,13 +238,16 @@ func (u *UA) Hangup(deadline time.Time) {
 	}
 	for {
 		for _, c := range u.calls {
-			u.end(c)
+			u.end(c, false)
 		}
 		if !u.CallsUp() {
 			return
 		}
 		select {
 		case <-timer.C:
+			for _, c := range u.calls {
+				u.end(c, true)
+			}
 			return
 		case r := <-u.inbox:
 			u.take(r)
@@ -248,8 +269,9 @@ func (u *UA) take(r Incoming) {
 // end sends what the call needs next to be over (see Hangup). What it
 // sends is tracked like any message the UA sends, so a second call of end
 // does not send it again. A BYE or CANCEL the script took but did not
-// answer gets its 200 first.
-func (u *UA) end(c *call) {
+// answer gets its 200 first. At the deadline, a BYE no longer waits for
+// the ACK of the UA's 2xx.
+func (u *UA) end(c *call, deadline bool) {
 	if c.cancel != nil {
 		u.sendBuilt(sip.NewResponse(c.cancel, 200, "", u.tag), u.requestSrc[c.cancel.TxKey()])
 	}
@@ -268,7 +290,7 @@ func (u *UA) end(c *call) {
 		if d.ack != nil {
 			u.sendBuilt(d.ack, c.peer)
 		}
-		if state, active := u.dialogs.active(d.id); active && d.answer != nil && !d.byeSent {
+		if state, active := u.dialogs.active(d.id); active && d.answer != nil && !d.byeSent && (!d.owedAck || deadline) {
 			u.sendBuilt(u.inDialog("BYE", c, d, state), c.peer)
 		}
 	}

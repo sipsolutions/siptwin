@@ -308,8 +308,8 @@ The top of the file lists the addresses that `-v` can change: `a` and `b` for th
 - **Dialog routing.** If the first route URI lacks `lr`, the UA puts that URI in the Request-URI and the remote target in the last Route header (RFC 3261 section 12.2.1.1). The UDP destination still follows `remote` or `to`.
 - **Automatic answers.** A UA answers OPTIONS pings outside a dialog with 200, even while the script sleeps, unless `auto_options = false`. These answers appear in the log with `(answered 200 automatically)` and the pings never reach `expect`. Requests within a dialog, such as INFO, NOTIFY, UPDATE or a session refresh, always reach the script.
 - **Stray messages.** Late messages that belong to no test, such as those of an earlier file, are logged and ignored.
-- **Calls left up.** When a file fails or stops, siptwin drains queued messages and rejects pending incoming INVITEs with 487. It cancels a pending outgoing INVITE only after a provisional response such as 100 Trying or 180 Ringing. If no response arrived, it moves on without waiting.
-- **Established dialogs.** During cleanup, siptwin sends any missing ACKs and ends each answering fork with its own BYE. The BYE uses the latest Contact from a successful INVITE, re-INVITE or UPDATE.
+- **Calls left up.** When a file fails or stops, siptwin drains queued messages and rejects pending incoming INVITEs with 487. It waits for the SUT's ACK of a failure response to an incoming INVITE, so the ACK appears in the log, for at most the one second the cleanup takes. It cancels a pending outgoing INVITE only after a provisional response such as 100 Trying or 180 Ringing. If no response arrived, it moves on without waiting.
+- **Established dialogs.** During cleanup, siptwin sends any missing ACKs and ends each answering fork with its own BYE. The BYE uses the latest Contact from a successful INVITE, re-INVITE or UPDATE. A UA that answered the INVITE sends its BYE once the SUT has acknowledged the 200 (RFC 3261 section 15), or at the end of the cleanup's second if no ACK came.
 
 
 ## API reference

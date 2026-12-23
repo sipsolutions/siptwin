@@ -131,21 +131,24 @@ func TestHangupOfTheUAC(t *testing.T) {
 func TestHangupOfTheUAS(t *testing.T) {
 	alice, bob := pair(t)
 
-	// A ringing INVITE gets a 487.
-	send(t, alice, request(t, alice, "INVITE", 1, ""))
+	// A ringing INVITE gets a 487, and Hangup waits for its ACK.
+	ringing := request(t, alice, "INVITE", 1, "")
+	send(t, alice, ringing)
 	expect(t, bob, Spec{Want: []string{"INVITE"}})
-	bob.Hangup(time.Now().Add(time.Second))
-	expect(t, alice, Spec{Want: []string{"487"}, Method: "INVITE"})
+	wait := hangup(bob)
+	send(t, alice, sip.NewAck(ringing, expect(t, alice, Spec{Want: []string{"487"}, Method: "INVITE"}), "", nil))
+	wait()
 
 	// An answered call gets a BYE to the INVITE's Contact, with From and
-	// To swapped.
+	// To swapped, once the SUT acknowledged the 200.
 	alice.NewCall()
 	inv := request(t, alice, "INVITE", 1, "")
 	inv.Add("Contact", "<sip:alice@"+alice.LocalAddr().String()+">")
 	send(t, alice, inv)
 	reply(t, bob, expect(t, bob, Spec{Want: []string{"INVITE"}}), 200)
-	wait := hangup(bob)
-	expect(t, alice, Spec{Want: []string{"200"}, Method: "INVITE"})
+	wait = hangup(bob)
+	ok := expect(t, alice, Spec{Want: []string{"200"}, Method: "INVITE"})
+	send(t, alice, sip.NewAck(inv, ok, sip.NewBranch(), nil))
 	bye := expect(t, alice, Spec{Want: []string{"BYE"}})
 	if bye.RequestURI() != "sip:alice@"+alice.LocalAddr().String() || bye.FromTag() != bob.Tag() || bye.ToTag() != alice.Tag() {
 		t.Errorf("BYE in the wrong dialog:\n%s", bye)
@@ -194,7 +197,7 @@ func TestHangupAnswersTakenBye(t *testing.T) {
 }
 
 // A CANCEL the script took while it expected something else gets its 200,
-// then the INVITE its 487.
+// then the INVITE its 487, which the SUT acknowledges.
 func TestHangupAnswersTakenCancel(t *testing.T) {
 	alice, bob := pair(t)
 	inv := request(t, alice, "INVITE", 1, "")
@@ -206,10 +209,10 @@ func TestHangupAnswersTakenCancel(t *testing.T) {
 	}
 	wait := hangup(bob)
 	expect(t, alice, Spec{Want: []string{"200"}, Method: "CANCEL"})
-	expect(t, alice, Spec{Want: []string{"487"}, Method: "INVITE"})
+	send(t, alice, sip.NewAck(inv, expect(t, alice, Spec{Want: []string{"487"}, Method: "INVITE"}), "", nil))
 	wait()
 	if bob.CallsUp() {
-		t.Error("the call ended with the 487")
+		t.Error("the call ended with the ACK of the 487")
 	}
 }
 

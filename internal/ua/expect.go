@@ -105,11 +105,14 @@ func (u *UA) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 }
 
 // ExpectNone checks that no message of the test arrives for d. Stray
-// messages are logged and ignored, as in Expect.
+// messages are logged and ignored, as in Expect. A message already queued
+// fails too, and the error says how long before the check it arrived,
+// such as during another UA's wait.
 //
 // The returned error describes a test failure, except ctx.Err() when the
 // run is interrupted.
 func (u *UA) ExpectNone(ctx context.Context, d time.Duration) error {
+	start := time.Now()
 	wait := u.newWait(d)
 	defer wait.timer.Stop()
 	r, ok, err := wait.next(ctx)
@@ -117,6 +120,9 @@ func (u *UA) ExpectNone(ctx context.Context, d time.Duration) error {
 		return err
 	}
 	u.taken(Received, r)
+	if r.At.Before(start) {
+		return fmt.Errorf("expect_none: unexpected %s, already received %d ms earlier", r.Msg.Summary(), start.Sub(r.At).Milliseconds())
+	}
 	return fmt.Errorf("expect_none: unexpected %s within %d ms", r.Msg.Summary(), d.Milliseconds())
 }
 

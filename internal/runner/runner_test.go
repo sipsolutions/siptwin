@@ -311,23 +311,38 @@ check_no_body(m, "a=sendonly")
 	}
 }
 
+// TestExpectNone fails on a message that comes during the wait, here a
+// repeat after T1 of a lost send, and on one queued before it, as during
+// another UA's wait.
 func TestExpectNone(t *testing.T) {
-	res, log := runLua(t, setup+`
+	const send = `
+local bob   = ua { name = "bob",   bind = "127.0.0.1:0" }
+local alice = ua { name = "alice", bind = "127.0.0.1:0", t1 = 100,
+                   remote = bob.local_ip .. ":" .. bob.local_port }
 bob:expect_none(50)
-alice:send [[
+alice:send([[
 MESSAGE sip:bob@x SIP/2.0
 Call-ID: {{call_id}}
 CSeq: 1 MESSAGE
-]]
-bob:expect_none(1000)
-log("not reached")
-`)
-	wantStatus(t, res, log, Fail)
-	if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Msg, "expect_none: unexpected MESSAGE") {
-		t.Errorf("failures %+v", res.Failures)
-	}
-	if strings.Contains(log, "not reached") {
-		t.Error("expect_none must stop the file")
+]], nil, { lose = %t })
+`
+	for _, c := range []struct {
+		name, wait, want, end string
+		lose                  bool
+	}{
+		{"during the wait", "bob:expect_none(1000)", "expect_none: unexpected MESSAGE sip:bob@x within 1000 ms", "", true},
+		{"before the wait", "sleep(100)\nbob:expect_none(0)", "expect_none: unexpected MESSAGE sip:bob@x, already received ", " ms earlier", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, log := runLua(t, fmt.Sprintf(send, c.lose)+c.wait+"\nlog(\"not reached\")\n")
+			wantStatus(t, res, log, Fail)
+			if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Msg, c.want) || !strings.HasSuffix(res.Failures[0].Msg, c.end) {
+				t.Errorf("failures %+v, want %q ... %q", res.Failures, c.want, c.end)
+			}
+			if strings.Contains(log, "not reached") {
+				t.Error("expect_none must stop the file")
+			}
+		})
 	}
 }
 

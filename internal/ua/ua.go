@@ -38,7 +38,6 @@ type Options struct {
 	Bind           string          // "ip:port", ":port", "ip", or "" for any free port
 	Remote         string          // "ip:port" or "ip" (port 5060) requests are sent to; may be empty
 	AutoOptions    bool            // answer out-of-dialog OPTIONS with 200 OK
-	AutoAnswer     bool            // answer INFO, NOTIFY, OPTIONS and UPDATE in active dialogs with 200 OK (answer.go)
 	AutoRetransmit bool            // retransmit (retransmit.go); when off, copies of messages reach Expect
 	T1, T2         time.Duration   // retransmission timers; 500 ms and 4 s when zero
 	OldCallIDs     map[string]bool // Call-IDs of earlier test files; read-only

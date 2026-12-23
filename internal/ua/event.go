@@ -16,7 +16,7 @@ const (
 	Skipped                         // Expect let the message through (Spec.Skip)
 	Stray                           // the message is not part of this test
 	Retransmission                  // the message is a copy of one already received, dropped
-	AutoAnswered                    // the reader answered the request with 200 (AutoOptions, AutoAnswer)
+	AutoAnswered                    // the reader answered an OPTIONS ping with 200 (AutoOptions)
 	Dropped                         // the datagram is not valid SIP
 )
 

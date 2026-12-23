@@ -188,10 +188,10 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
 
 ### Automatic behavior and cleanup
 
-- Keep [automatic answers](internal/ua/answer.go) and [retransmissions](internal/ua/retransmit.go)
-  running while Lua sleeps. Bypass the inbox for automatic replies. Follow the
-  [documented rules](README.md#behavior) for session timers, supported extensions
-  and repeat intervals. A timer refresh needs exactly one valid Session-Expires.
+- Keep [automatic OPTIONS answers](internal/ua/answer.go) and
+  [retransmissions](internal/ua/retransmit.go) running while Lua sleeps.
+  Bypass the inbox for automatic replies. Follow the [documented rules](README.md#behavior)
+  for repeat intervals. Requests within a dialog always reach the script.
 - Share `sip.DupFilter` with capture extraction. Match identical bytes from
   one source. Include the peer in response cache keys. In automatic mode
   warn, resend the cached response or ACK and drop the duplicate. Otherwise
@@ -203,9 +203,9 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   repeat or a cached answer delivers it. Log it as lost, never capture it.
 - The script owns call tracking. Synchronize shared dialog and retransmission
   state, logging and capture. Keep both Contacts per fork through successful
-  re-INVITE and UPDATE, including automatic UPDATE. Preserve SIP send order,
-  actual timestamps and visibility of skipped, stray, repeated and automatic
-  traffic. Check capture `Close` for earlier write errors.
+  re-INVITE and UPDATE. Preserve SIP send order, actual timestamps and
+  visibility of skipped, stray, repeated and automatic traffic. Check capture
+  `Close` for earlier write errors.
 - On FAIL or ERROR, `Env.Hangup` runs UAs concurrently under one independent
   one-second deadline. Drain queued messages first. Answer outstanding BYE
   and CANCEL with 200. Follow [cleanup behavior](README.md#behavior), including
@@ -331,6 +331,7 @@ Possible extensions include TCP, TLS and WebSocket. Load testing, a
 terminal UI and SIPp XML migration are outside the functional testing
 scope. Also out of scope: IPv6, media beyond G.711 (other codecs and RTP
 replayed from a capture), Digest `-sess`, auth-int and AKA, a built-in
-responder, a handler for unexpected requests outside a call, data flow
+responder, a handler for unexpected requests outside a call, automatic
+answers within a call (session timer negotiation included), data flow
 across legs, the dialog helpers in generated scenarios, SIPp-style trace
 files, a retransmission cap and `gen -v`.

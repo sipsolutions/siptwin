@@ -264,7 +264,7 @@ $ siptwin run --vars lab1.vars first_call.lua
 
 `-v` values win over the file. Values in `vars` are strings. Numeric options accept them directly, so `expires = vars.expires` with `-v expires=0` unregisters. An invalid number raises a script error.
 
-`auto_options`, `auto_answer`, `auto_retransmit`, `optional` and `raw` require booleans. To keep the default when a variable is absent, use `optional = vars.optional == "true"` or `auto_options = vars.auto_options ~= "false"`.
+`auto_options`, `auto_retransmit`, `optional` and `raw` require booleans. To keep the default when a variable is absent, use `optional = vars.optional == "true"` or `auto_options = vars.auto_options ~= "false"`.
 
 
 ## Command line
@@ -316,11 +316,10 @@ The top of the file lists the addresses that `-v` can change: `a` and `b` for th
 - **Packet loss.** A send with `lose = true` loses the first transmission: the UA writes nothing, but keeps the transaction as if it had sent the message. Its repeat after `t1`, or its cached answer to the SUT's next copy, delivers the message. A lost ACK, for example, goes out when the SUT repeats its 200. The log marks the lost send with `(lost)`, and `--pcap` leaves it out. With `auto_retransmit = false`, a lost message is never sent. To test how the SUT repeats its own messages, create the UA with `auto_retransmit = false` and expect the copies, which carry `m.retransmission`.
 - **Duplicates.** The UA answers copies from the SUT with its cached response or ACK. The log marks resent messages with `(retransmission)`. With `auto_retransmit = false`, the UA sends each message once and copies reach `expect` with `m.retransmission` set.
 - **Dialog routing.** If the first route URI lacks `lr`, the UA puts that URI in the Request-URI and the remote target in the last Route header (RFC 3261 section 12.2.1.1). The UDP destination still follows `remote` or `to`.
-- **Automatic answers.** A UA answers OPTIONS pings with 200 by default. With `auto_answer = true`, it also answers INFO, NOTIFY, OPTIONS and UPDATE in active dialogs, even while the script sleeps. A dialog is active from the 2xx to its initial INVITE until the final response to its BYE. The Call-ID and both tags must match. Automatically answered requests appear in the log with `(answered 200 automatically)` and never reach `expect`.
-- **UPDATE and session timers.** An automatic 200 preserves the UA's advertised Contact. The script handles UPDATE with SDP and requests that require unsupported extensions. For a session refresh, the UA answers automatically only when the peer supports `timer`, the interval is at least 90 seconds and the peer can remain the refresher (`refresher=uac` or omitted).
+- **Automatic answers.** A UA answers OPTIONS pings outside a dialog with 200, even while the script sleeps, unless `auto_options = false`. These answers appear in the log with `(answered 200 automatically)` and the pings never reach `expect`. Requests within a dialog, such as INFO, NOTIFY, UPDATE or a session refresh, always reach the script.
 - **Stray messages.** Late messages that belong to no test, such as those of an earlier file, are logged and ignored.
 - **Calls left up.** When a file fails or stops, siptwin drains queued messages and rejects pending incoming INVITEs with 487. It cancels a pending outgoing INVITE only after a provisional response such as 100 Trying or 180 Ringing. If no response arrived, it moves on without waiting.
-- **Established dialogs.** During cleanup, siptwin sends any missing ACKs and ends each answering fork with its own BYE. The BYE uses the latest Contact from a successful INVITE, re-INVITE or UPDATE, including an UPDATE accepted by `auto_answer`.
+- **Established dialogs.** During cleanup, siptwin sends any missing ACKs and ends each answering fork with its own BYE. The BYE uses the latest Contact from a successful INVITE, re-INVITE or UPDATE.
 
 
 ## API reference
@@ -332,7 +331,7 @@ All times are in milliseconds. Omit an option or set it to `nil` to use its defa
 
 | Call | What it does |
 |---|---|
-| `ua{ name, bind, remote, rtp_port, auto_options, auto_answer, auto_retransmit, t1, t2 }` | Creates a UA. Only `name` is required. `bind` is `"ip:port"`, `":port"` or `"ip"`; without it the UA takes a free port. `remote` is `"ip[:port]"` (port 5060 by default). The UA answers OPTIONS pings by itself unless `auto_options = false`, INFO, NOTIFY, OPTIONS and UPDATE in its active calls when `auto_answer = true` (see [Behavior](#behavior)), and handles retransmissions unless `auto_retransmit = false`. `t1` (default 500) and `t2` (default 4000, at least `t1`) are the retransmission timers of RFC 3261 section 17. |
+| `ua{ name, bind, remote, rtp_port, auto_options, auto_retransmit, t1, t2 }` | Creates a UA. Only `name` is required. `bind` is `"ip:port"`, `":port"` or `"ip"`; without it the UA takes a free port. `remote` is `"ip[:port]"` (port 5060 by default). The UA answers OPTIONS pings outside calls by itself unless `auto_options = false` (see [Behavior](#behavior)), and handles retransmissions unless `auto_retransmit = false`. `t1` (default 500) and `t2` (default 4000, at least `t1`) are the retransmission timers of RFC 3261 section 17. |
 | `a.name`, `a.local_ip`, `a.local_port`, `a.remote_ip`, `a.remote_port`, `a.rtp_port`, `a.call_id`, `a.tag` | The UA's values, also usable in templates. |
 | `a:new_call()` | Starts a new call: a new Call-ID and tag. |
 

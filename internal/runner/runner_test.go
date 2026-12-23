@@ -382,7 +382,6 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 	for _, c := range []struct{ name, script, want string }{
 		{"remote", `ua { name = "carol", remote = false }`, "remote must be a string"},
 		{"auto_options", `ua { name = "carol", auto_options = "false" }`, `auto_options must be true or false, got "false"`},
-		{"auto_answer", `ua { name = "carol", auto_answer = "false" }`, `auto_answer must be true or false, got "false"`},
 		{"auto_retransmit", `ua { name = "carol", auto_retransmit = "false" }`, `auto_retransmit must be true or false, got "false"`},
 		{"t1 type", `ua { name = "carol", t1 = "fast" }`, `t1 must be a number, got "fast"`},
 		{"t1 zero", `ua { name = "carol", t1 = 0 }`, "t1 must be above 0, got 0"},
@@ -529,99 +528,6 @@ bob:expect("ACK")
 	wantStatus(t, res, log, Fail)
 	if len(res.Failures) != 1 || !strings.HasSuffix(res.Failures[0].Msg, "Proxy-Authorization: the response does not match the password of alice") {
 		t.Errorf("failures %v, want a wrong password\n%s", res.Failures, log)
-	}
-}
-
-func TestAutoAnswer(t *testing.T) {
-	res, log := runLua(t, `
-local bob   = ua { name = "bob",   bind = "127.0.0.1:0", auto_answer = true }
-local alice = ua { name = "alice", bind = "127.0.0.1:0", auto_answer = true,
-                   remote = bob.local_ip .. ":" .. bob.local_port }
-local inv = alice:send [[
-INVITE sip:bob@{{remote_ip}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-From: <sip:alice@{{local_ip}}>;tag={{tag}}
-To: <sip:bob@{{remote_ip}}>
-Call-ID: {{call_id}}
-CSeq: 1 INVITE
-Contact: <sip:alice@{{local_ip}}:{{local_port}};transport=udp>
-]]
-local contact = "<sip:bob@" .. bob.local_ip .. ":" .. bob.local_port .. ">"
-bob:reply(bob:expect("INVITE"), 200, { headers = { Contact = contact } })
-local ok = alice:expect(200)
-alice:ack(inv, ok)
-bob:expect("ACK")
-
-bob:send([[
-UPDATE {{inv:contact_uri()}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-From: {{ok:header("To")}}
-To: {{ok:header("From")}}
-Call-ID: {{ok.call_id}}
-CSeq: 1 UPDATE
-Contact: {{ok:header("Contact")}}
-]], { ok = ok, inv = inv }, { to = alice.local_ip .. ":" .. alice.local_port })
-local reply = bob:expect { 200, method = "UPDATE" }
-check(reply:header("Contact") == inv:header("Contact"), "UPDATE must preserve the caller's Contact")
-
-local to, cseq = ok:header("To"), 1
-local function request(method, headers, to_header)
-  cseq = cseq + 1
-  return alice:render([[
-{{method}} sip:bob@{{remote_ip}} SIP/2.0
-Via: SIP/2.0/UDP {{local_ip}}:{{local_port}};branch={{branch}}
-From: <sip:alice@{{local_ip}}>;tag={{tag}}
-To: {{to}}
-Call-ID: {{call_id}}
-CSeq: {{cseq}} {{method}}
-{{headers}}
-]], { method = method, cseq = cseq, to = to_header or to, headers = headers or "" })
-end
-
-for _, method in ipairs { "INFO", "NOTIFY", "OPTIONS", "UPDATE" } do
-  alice:send(request(method))
-  local resp = alice:expect { 200, method = method }
-  if method == "UPDATE" then
-    check(resp:header("Contact") == contact, "UPDATE must preserve the callee's Contact")
-  end
-end
-alice:send(request("UPDATE", "Supported: timer\nSession-Expires: 90"))
-local refresh = alice:expect { 200, method = "UPDATE" }
-check(refresh:header("Session-Expires") == "90;refresher=uac", "the SUT must stay the refresher")
-check_header(refresh, "Require", "timer")
-bob:expect_none(100)
-
-local offer = request("UPDATE")
-offer:set("Content-Type", "application/sdp")
-offer.body = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 0\r\n"
-for _, m in ipairs {
-  offer,
-  request("UPDATE", "Supported: timer\nSession-Expires: 1800;refresher=uas"),
-  request("UPDATE", "Supported: timer\nSession-Expires: bogus"),
-  request("UPDATE", "Supported: timer\nSession-Expires: 89;refresher=uac"),
-  request("UPDATE", "Supported: timer\nSession-Expires:"),
-  request("INFO", "Require: foo"),
-  request("INFO", nil, "<sip:bob@" .. bob.local_ip .. ">;tag=wrong"),
-} do
-  alice:send(m)
-  bob:reply(bob:expect(m.method), 403)
-  alice:expect { 403, method = m.method }
-end
-
-alice:send(request("BYE"))
-bob:reply(bob:expect("BYE"), 200)
-alice:expect { 200, method = "BYE" }
-alice:send(request("INFO"))
-bob:reply(bob:expect("INFO"), 481)
-alice:expect { 481, method = "INFO" }
-
-alice:new_call()
-alice:send(request("INFO"))
-alice:expect_none(200)
-`)
-	wantStatus(t, res, log, Pass)
-	if n := strings.Count(log, "(answered 200 automatically)"); n != 6 {
-		t.Errorf("%d requests answered automatically, want 6\n%s", n, log)
 	}
 }
 

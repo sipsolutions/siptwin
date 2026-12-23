@@ -97,10 +97,10 @@ func checkUA(L *lua.LState, n int) *uaObj {
 	return nil
 }
 
-// ua{ name, bind?, remote?, rtp_port?, auto_options?, auto_answer?, auto_retransmit?, t1?, t2? }
+// ua{ name, bind?, remote?, rtp_port?, auto_options?, auto_retransmit?, t1?, t2? }
 func (e *Env) newUA(L *lua.LState) int {
 	opts := L.CheckTable(1)
-	checkOptions(L, opts, "ua", "name", "bind", "remote", "rtp_port", "auto_options", "auto_answer", "auto_retransmit", "t1", "t2")
+	checkOptions(L, opts, "ua", "name", "bind", "remote", "rtp_port", "auto_options", "auto_retransmit", "t1", "t2")
 	name := stringOption(L, opts, "name")
 	if name == "" {
 		L.ArgError(1, "ua{} needs a name")
@@ -112,7 +112,6 @@ func (e *Env) newUA(L *lua.LState) int {
 		Bind:           stringOption(L, opts, "bind"),
 		Remote:         stringOption(L, opts, "remote"),
 		AutoOptions:    boolOption(L, opts, "auto_options", true),
-		AutoAnswer:     boolOption(L, opts, "auto_answer", false),
 		AutoRetransmit: boolOption(L, opts, "auto_retransmit", true),
 		T1:             t1,
 		T2:             t2,

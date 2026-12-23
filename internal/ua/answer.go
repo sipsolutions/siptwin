@@ -2,16 +2,13 @@ package ua
 
 import (
 	"net/netip"
-	"slices"
-	"strconv"
-	"strings"
 	"sync"
 
 	"siptwin/internal/sip"
 )
 
-// The reader answers OPTIONS pings and, with AutoAnswer, some requests
-// in active dialogs. It can do so even while the script sleeps.
+// The reader answers OPTIONS pings outside dialogs, even while the script
+// sleeps. It also tracks the dialogs that DialogRequest and the cleanup use.
 
 // dialog identifies a dialog by its Call-ID and both tags (RFC 3261 section 12).
 type dialog struct {
@@ -49,7 +46,7 @@ type dialogRequest struct {
 }
 
 type dialogState struct {
-	contact    string // the UA's Contact header for automatic replies
+	contact    string // the UA's Contact header for a re-INVITE
 	target     string // the SUT's Contact URI for BYE
 	localCSeq  int    // latest successful refresh sent by the UA
 	remoteCSeq int    // latest successful refresh sent by the SUT
@@ -139,71 +136,13 @@ func (ds *dialogs) active(d dialog) (dialogState, bool) {
 	return state, ok && !state.ended
 }
 
-// autoAnswer returns the 200 OK the reader sends for m, or nil when m
-// goes to the script.
+// autoAnswer returns the 200 OK the reader sends for an OPTIONS ping
+// outside a dialog, or nil when m goes to the script.
 func (u *UA) autoAnswer(m *sip.Message) *sip.Message {
-	method := m.Method()
-	switch {
-	case !m.IsRequest():
-		return nil
-	case m.ToTag() == "":
-		if u.opts.AutoOptions && method == "OPTIONS" {
-			return sip.NewResponse(m, 200, "", u.optionsTag)
-		}
-		return nil
-	case !u.opts.AutoAnswer:
+	if !u.opts.AutoOptions || !m.IsRequest() || m.Method() != "OPTIONS" || m.ToTag() != "" {
 		return nil
 	}
-	state, active := u.dialogs.active(dialogOf(m, false))
-	if !active {
-		return nil
-	}
-	switch method {
-	case "INFO", "NOTIFY", "OPTIONS":
-		if len(m.OptionTags("Require")) > 0 {
-			return nil
-		}
-		return sip.NewResponse(m, 200, "", "")
-	case "UPDATE":
-		return u.answerUpdate(m, state.contact)
-	default:
-		return nil
-	}
-}
-
-// answerUpdate returns the 200 OK to an UPDATE, with the Contact RFC 3311
-// requires, or nil when the script must answer it: an UPDATE with SDP
-// carries an offer.
-//
-// A session timer (RFC 4028 section 9) is accepted only if the SUT keeps
-// refreshing, because the UA never sends refreshes: the SUT must support
-// timers and leave the refresher to itself or unset. The 200 then copies
-// Session-Expires with refresher=uac, and requires timer.
-func (u *UA) answerUpdate(m *sip.Message, contact string) *sip.Message {
-	if m.HasSDP() || slices.ContainsFunc(m.OptionTags("Require"), func(tag string) bool { return tag != "timer" }) {
-		return nil
-	}
-	resp := sip.NewResponse(m, 200, "", "")
-	resp.Add("Contact", u.contact(contact))
-	values := m.Values("Session-Expires")
-	if len(values) == 0 {
-		return resp
-	}
-	if len(values) != 1 || !slices.Contains(m.OptionTags("Supported"), "timer") {
-		return nil
-	}
-	expires := values[0]
-	interval, _, _ := strings.Cut(expires, ";")
-	seconds, err := strconv.ParseUint(strings.TrimSpace(interval), 10, 32)
-	if err != nil || seconds < 90 { // RFC 4028 section 4
-		return nil
-	}
-	if refresher, ok := sip.HeaderParam(expires, "refresher"); ok && !strings.EqualFold(refresher, "uac") {
-		return nil
-	}
-	resp.Add("Session-Expires", sip.WithHeaderParam(expires, "refresher", "uac"))
-	resp.Add("Require", "timer")
-	return resp
+	return sip.NewResponse(m, 200, "", u.optionsTag)
 }
 
 // answer sends the response the reader built for req.

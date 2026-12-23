@@ -26,8 +26,10 @@ const minSleep = 50 * time.Millisecond
 // defaultTimeout is expect's default; longer waits get an explicit timeout.
 const defaultTimeout = 5 * time.Second
 
-// quietEnd is how long each UA checks, at the end of the scenario, that
-// the SUT sends nothing more.
+// quietEnd is how long the first UA waits, at the end of the scenario,
+// for the SUT to send nothing more. The other UAs then check what reached
+// them meanwhile, without waiting again: expect_none(0) still sees queued
+// messages.
 const quietEnd = 500 * time.Millisecond
 
 // Generate writes the scenario that plays every endpoint of the capture
@@ -420,9 +422,17 @@ func (g *generator) write(source string, codes []stepCode) string {
 			b.WriteString(line + "\n")
 		}
 	}
-	b.WriteString("\n-- nothing more from the SUT\n")
-	for _, a := range g.uaList {
-		fmt.Fprintf(&b, "%s:expect_none(%d)\n", a.name, quietEnd.Milliseconds())
+	b.WriteString("\n-- nothing more from the SUT")
+	if len(g.uaList) > 1 {
+		fmt.Fprintf(&b, ": %s waits, the others check what came meanwhile", g.uaList[0].name)
+	}
+	b.WriteString("\n")
+	for i, a := range g.uaList {
+		ms := int64(0)
+		if i == 0 {
+			ms = quietEnd.Milliseconds()
+		}
+		fmt.Fprintf(&b, "%s:expect_none(%d)\n", a.name, ms)
 	}
 	return b.String()
 }

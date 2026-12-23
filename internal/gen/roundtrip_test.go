@@ -170,7 +170,7 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) ([]replayLeg, []ca
 		calls = append(calls, call)
 	}
 	// Allow packets already in flight, then require silence during the
-	// generated expect_none waits on both sides.
+	// generated quiet ending.
 	last := replayed[len(replayed)-1]
 	for _, d := range ran {
 		if d.Time.Sub(last.Time) > 100*time.Millisecond && len(d.Payload) >= 12 && d.Payload[0]>>6 == 2 {

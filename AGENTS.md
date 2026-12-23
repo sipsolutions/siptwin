@@ -258,7 +258,9 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
 ## Generating scenarios
 
 Follow [Start from a real call](README.md#start-from-a-real-call) and use one
-capture point. Keep Lua readable alongside the trace.
+capture point. Keep Lua readable alongside the trace, editable and
+deterministic. Add no inference of relationships between messages beyond
+the rules below: a literal the author can edit beats a guessed reference.
 
 1. Read pcap or pcapng with Ethernet, VLAN, Linux SLL/SLL2 or NULL. Reassemble
    IPv4, retain frames and times and filter non-SIP, duplicates and Call-IDs
@@ -288,8 +290,9 @@ capture point. Keep Lua readable alongside the trace.
    INVITE. Ignore SDP on 300 and above. Failed re-INVITEs keep existing media.
 7. Emit deterministic frame order, integer milliseconds, capture basename and
    step comments. Name only referenced messages. Escape captured `{{` and
-   choose safe Lua long brackets. End with `expect_none(500)` per UA and
-   leave content checks to the author.
+   choose safe Lua long brackets. End with `expect_none(500)` on the first
+   UA and `expect_none(0)` on the others, which still see what was queued
+   during that wait. Leave content checks to the author.
 
 ## Testing conventions
 

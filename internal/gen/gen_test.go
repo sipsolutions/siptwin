@@ -62,6 +62,7 @@ func TestGenerate(t *testing.T) {
 			"to = alice_prack.sdp", "local_sdp = alice_183_invite.sdp",
 		}},
 		{"captured addresses and received headers", twoLegs, Options{SUT: []string{"10.0.0.2"}}, []string{
+			"alice waits, the others check what came meanwhile\nalice:expect_none(500)\nbob:expect_none(0)\n",
 			`bind = vars.a or "10.0.0.1:5060"`,
 			`remote = vars.sb or vars.sut or "10.0.0.2:5080"`,
 			`X-Call-Ref: {{bob_invite:header("X-Call-Ref")}}`,

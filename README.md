@@ -297,7 +297,7 @@ The generated scenario:
 - sends and expects the messages in the capture's order, with the capture's timing;
 - follows the SUT's values at run time (tags, Contact, route set) instead of the captured ones;
 - checks the order of the messages, not their content: add `check_` lines where it matters;
-- ends with `expect_none(500)` on each UA, so an extra message from the SUT fails the test;
+- ends with `expect_none(500)` on the first UA and `expect_none(0)` on the other, which checks what reached it during that wait, so an extra message from the SUT fails the test;
 - answers 401 and 407 challenges when run with `-v password=...`.
 
 The generated scenario sends G.711 silence to the live peer address and port of the first audio stream accepted by both sides. The captured SDP directions determine which UA sends, including during early media, hold and resume. Late offers can be answered in ACK or PRACK (RFC 3262). The generator leaves out captured RTP payloads.
@@ -364,7 +364,7 @@ Choose one body option. Use `sdp` for an SDP object or template, or `body` for a
 |---|---|
 | `a:expect("BYE")`, `a:expect(200)` | Waits for this request or response, and returns it. |
 | `a:expect{ 200, 486, "BYE", method = "INVITE", skip = {100, 180}, timeout = 10000, optional = true }` | Waits for any of the messages listed and returns the first. `method` is the method the responses answer, `skip` the messages to let by, `timeout` defaults to 5000. With `optional = true`, `expect` returns `nil` on timeout. |
-| `a:expect_none(ms)` | Fails if a message arrives within `ms`. |
+| `a:expect_none(ms)` | Fails if a message arrives within `ms`, or was already queued, in which case the failure says how many milliseconds earlier it was received. |
 
 
 ### Messages

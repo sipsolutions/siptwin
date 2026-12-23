@@ -40,15 +40,15 @@ else
 end
 
 -- Bob sends one provisional response. A SUT may also send 100 Trying.
--- With a 183, alice sends a tone and bob echoes it before answering.
+-- With a 183, both send early media before bob answers.
 local progress = alice:expect { 180, 183, method = "INVITE", skip = { 100 } }
 if progress.status == 183 then
-  bob.rtp:start   { to = inv.sdp,      send = "echo" }
+  bob.rtp:start   { to = inv.sdp,      send = "silence" }
   alice.rtp:start { to = progress.sdp, send = "tone" }
   sleep(200)
   alice.rtp:stop()
   bob.rtp:stop()
-  check(alice.rtp:stats().received > 0, "alice heard no early media back")
+  check(alice.rtp:stats().received > 0, "alice got no early media from bob")
 end
 
 if answer == "busy" then

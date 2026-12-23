@@ -346,32 +346,6 @@ CSeq: 1 MESSAGE
 	}
 }
 
-func TestOptionalExpect(t *testing.T) {
-	res, log := runLua(t, setup+`
-check(bob:expect { "MESSAGE", timeout = 50, optional = true } == nil, "a timeout must return nil")
-alice:send [[
-MESSAGE sip:bob@x SIP/2.0
-Call-ID: {{call_id}}
-CSeq: 1 MESSAGE
-]]
-local m = bob:expect { "MESSAGE", optional = true }
-check(m and m.cseq == 1, "expect must return the matching message")
-bob:reply(m, 200)
-alice:expect { 486, optional = true }
-log("not reached")
-`)
-	wantStatus(t, res, log, Fail)
-	if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Msg, "expect 486: unexpected 200") {
-		t.Errorf("an unexpected message must still fail, failures %+v", res.Failures)
-	}
-	if !strings.Contains(log, "bob  expect MESSAGE: timeout after 50 ms (optional)") {
-		t.Errorf("the timeout must be logged:\n%s", log)
-	}
-	if strings.Contains(log, "not reached") {
-		t.Error("an unexpected message must stop the file")
-	}
-}
-
 // TestInvalidOptions checks that invalid Lua options raise ERROR and name the problem.
 func TestInvalidOptions(t *testing.T) {
 	const prelude = setup + `
@@ -389,7 +363,6 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"send lose", `alice:send(tpl, nil, {lose = "true"})`, `lose must be true or false, got "true"`},
 		{"reply lose", `alice:reply(req, 200, {lose = 1})`, `lose must be true or false, got "1"`},
 		{"method", `bob:expect { 200, method = false, timeout = 0 }`, "method must be a string"},
-		{"optional", `bob:expect { "MESSAGE", timeout = 0, optional = "false" }`, `optional must be true or false, got "false"`},
 		{"skip", `bob:expect { 200, skip = 180, timeout = 0 }`, "skip must be a table"},
 		{"skip entry", `bob:expect { 200, skip = {false}, timeout = 0 }`, "skip entries must be methods or statuses"},
 		{"send raw", `alice:send(tpl, nil, {raw = "false"})`, `raw must be true or false, got "false"`},
@@ -413,7 +386,7 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"local_sdp", `alice.rtp:start { to = target, local_sdp = false }`, "local_sdp must be an SDP object"},
 		{"send", `alice.rtp:start { to = target, send = false }`, "send must be a string"},
 		{"unknown ua option", `ua { name = "carol", auto_anwer = true }`, `ua: unknown option "auto_anwer"`},
-		{"unknown expect option", `bob:expect { 200, "BYE", methdo = "INVITE", optional = true, timeout = 0 }`, `expect: unknown option "methdo"`},
+		{"unknown expect option", `bob:expect { 200, "BYE", methdo = "INVITE", timeout = 0 }`, `expect: unknown option "methdo"`},
 		{"unknown reply option", `alice:reply(req, 200, {header = "X-Test: 1"})`, `reply: unknown option "header"`},
 		{"challenge ACK", `alice:challenge(alice:render("ACK sip:bob@x SIP/2.0\n"))`, "challenge: ACK and CANCEL are never challenged"},
 		{"challenge code", `alice:challenge(req, {code = 403})`, "challenge: 403 Forbidden"},

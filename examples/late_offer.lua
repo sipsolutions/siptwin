@@ -44,7 +44,7 @@ local ack = bob:expect("ACK")
 check(ack.sdp ~= nil, "the ACK carries no answer")
 
 alice.rtp:start { to = ok.sdp,  send = "tone" }
-bob.rtp:start   { to = ack.sdp, send = "echo" }
+bob.rtp:start   { to = ack.sdp, send = "silence" }
 sleep(1000)
 
 bob.rtp:stop()
@@ -55,4 +55,4 @@ alice.rtp:stop()
 alice:reply(bye, 200)
 bob:expect { 200, method = "BYE" }
 
-check(alice.rtp:stats().received > 20, "alice got no echoed media")
+check(alice.rtp:stats().received > 20, "alice got no media from bob")

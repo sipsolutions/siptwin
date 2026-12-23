@@ -44,8 +44,8 @@ func (s *Session) DTMF(digits string, duration, pause time.Duration) (<-chan str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
-	case !s.sending || s.mode == Echo:
-		return nil, errors.New("start the stream first, with silence or tone")
+	case !s.sending:
+		return nil, errors.New("start the stream first")
 	case s.eventPT == 0:
 		return nil, errors.New("the SDP has no telephone-event")
 	case digits == "":

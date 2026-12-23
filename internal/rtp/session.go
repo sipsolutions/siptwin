@@ -1,8 +1,7 @@
 // Package rtp is siptwin's "level 1" media: one UDP socket that sends a
-// 20 ms G.711 packet every 20 ms (silence, a 1 kHz tone, or an echo of
-// the audio it receives), sends DTMF as RFC 4733 telephone-events (dtmf.go),
-// counts the packets it receives per payload type, and decodes the DTMF
-// digits among them.
+// 20 ms G.711 packet every 20 ms (silence or a 1 kHz tone), sends DTMF as
+// RFC 4733 telephone-events (dtmf.go), counts the packets it receives per
+// payload type, and decodes the DTMF digits among them.
 //
 // Two goroutines run for the session's lifetime: a reader, and a ticker
 // that sends silence, tone or DTMF while the session sends them. A mutex guards
@@ -28,7 +27,6 @@ type Mode string
 const (
 	Silence Mode = "silence"
 	Tone    Mode = "tone" // 1 kHz
-	Echo    Mode = "echo" // each received payload of our payload type, under our own header
 )
 
 // Payload types siptwin can send.
@@ -207,13 +205,13 @@ func (s *Session) tick() {
 func (s *Session) tickLocked() {
 	if s.dtmf != nil {
 		s.sendDTMFLocked()
-	} else if s.sending && s.mode != Echo {
+	} else if s.sending {
 		s.sendAudioLocked(payload(s.mode, s.pt))
 	}
 }
 
-// sendAudioLocked sends an audio payload: 20 ms of silence or tone, or
-// an echoed payload. The timestamp then moves on by its samples.
+// sendAudioLocked sends 20 ms of silence or tone. The timestamp then
+// moves on by its samples.
 func (s *Session) sendAudioLocked(body []byte) {
 	s.sendLocked(s.pt, s.marker, s.timestamp, body)
 	s.timestamp += uint32(len(body)) // #nosec G115 -- one datagram; G.711 has one byte per sample
@@ -269,11 +267,6 @@ func (s *Session) read() {
 		s.types[p.pt]++
 		if s.eventPT != 0 && p.pt == s.eventPT {
 			s.receiveEventLocked(p)
-		}
-		// Echo only our own audio: not telephone-events, comfort noise or
-		// another codec, which would go out labelled as our codec.
-		if s.sending && s.mode == Echo && p.pt == s.pt {
-			s.sendAudioLocked(p.payload)
 		}
 		s.mu.Unlock()
 	}

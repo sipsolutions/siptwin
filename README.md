@@ -4,7 +4,7 @@ siptwin tests a SIP server by playing the user agents (UAs) around it. A scenari
 
 It can also turn the pcap of a real call into a scenario to replay.
 
-Scope: SIP over UDP and IPv4, one call per scenario file (with 1 or 2 legs), and G.711 RTP (silence, a tone or an echo). It is made for functional tests, not load tests.
+Scope: SIP over UDP and IPv4, one call per scenario file (with 1 or 2 legs), and G.711 RTP (silence or a tone). It is made for functional tests, not load tests.
 
 
 ## Contents
@@ -111,11 +111,11 @@ bob:expect("ACK")
 
 ```lua
 alice.rtp:start { to = ok.sdp,  send = "tone" }
-bob.rtp:start   { to = inv.sdp, send = "echo" }
+bob.rtp:start   { to = inv.sdp }
 sleep(2000)
 alice.rtp:stop()
 bob.rtp:stop()
-check(alice.rtp:stats().received > 0, "alice heard nothing back")
+check(alice.rtp:stats().received > 0, "alice got no media from bob")
 ```
 
 alice sends a tone to the address in bob's SDP, and bob sends back what he gets. `check` records a failure when its condition is false, and the script goes on.
@@ -158,7 +158,7 @@ The exit code is 0 when all files pass, 1 when one fails, and 2 on an error.
 
 ## Next steps
 
-[examples/](examples) has complete scenarios that run on 127.0.0.1 with no SUT: a call with RTP echo, CANCEL, a 302 redirect, a late offer, hold, header and SDP injection, branching on the answer, and REGISTER.
+[examples/](examples) has complete scenarios that run on 127.0.0.1 with no SUT: a call with RTP, CANCEL, a 302 redirect, a late offer, hold, header and SDP injection, branching on the answer, and REGISTER.
 
 
 ### Check what the SUT sent
@@ -195,16 +195,7 @@ until resp.status >= 200
 
 `skip` names the messages that may arrive in the meantime and that the script does not care about: they are logged with `(skipped)`, and `expect` keeps waiting. Any message neither listed nor skipped fails the test. Here the SUT's 100 Trying is skipped, while 180 and 183 are listed because the script acts on them. `skip` takes methods too, as in `skip = { "OPTIONS" }`.
 
-Run `siptwin run -v answer=early examples/branch.lua` to see [Alice send a tone and check Bob's echo](examples/branch.lua) between the 183 and the 200.
-
-With `optional = true`, `expect` returns `nil` on timeout. Unexpected messages still fail the test.
-
-```lua
-local notify = bob:expect { "NOTIFY", timeout = 2000, optional = true }
-if notify then
-  bob:reply(notify, 200)
-end
-```
+Run `siptwin run -v answer=early examples/branch.lua` to see [Alice and Bob exchange early media](examples/branch.lua) between the 183 and the 200.
 
 
 ### Add or change headers and SDP
@@ -264,7 +255,7 @@ $ siptwin run --vars lab1.vars first_call.lua
 
 `-v` values win over the file. Values in `vars` are strings. Numeric options accept them directly, so `expires = vars.expires` with `-v expires=0` unregisters. An invalid number raises a script error.
 
-`auto_options`, `auto_retransmit`, `optional` and `raw` require booleans. To keep the default when a variable is absent, use `optional = vars.optional == "true"` or `auto_options = vars.auto_options ~= "false"`.
+`auto_options`, `auto_retransmit`, `lose` and `raw` require booleans. To keep the default when a variable is absent, use `raw = vars.raw == "true"` or `auto_options = vars.auto_options ~= "false"`.
 
 
 ## Command line
@@ -362,7 +353,7 @@ Choose one body option. Use `sdp` for an SDP object or template, or `body` for a
 | Call | What it does |
 |---|---|
 | `a:expect("BYE")`, `a:expect(200)` | Waits for this request or response, and returns it. |
-| `a:expect{ 200, 486, "BYE", method = "INVITE", skip = {100, 180}, timeout = 10000, optional = true }` | Waits for any of the messages listed and returns the first. `method` is the method the responses answer, `skip` the messages to let by, `timeout` defaults to 5000. With `optional = true`, `expect` returns `nil` on timeout. |
+| `a:expect{ 200, 486, "BYE", method = "INVITE", skip = {100, 180}, timeout = 10000 }` | Waits for any of the messages listed and returns the first. `method` is the method the responses answer, `skip` the messages to let by, `timeout` defaults to 5000. |
 | `a:expect_none(ms)` | Fails if a message arrives within `ms`, or was already queued, in which case the failure says how many milliseconds earlier it was received. |
 
 
@@ -390,7 +381,7 @@ Choose one body option. Use `sdp` for an SDP object or template, or `body` for a
 | `sdp.answer(offer, {ip, port})` | Accepts the first audio stream with a non-zero port and PCMA or PCMU. Prefers PCMA on that stream, includes telephone-event when offered, and declines the other streams. |
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
 | `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | Edits one media section. Setting a direction with `set_attr` replaces any existing `sendrecv`, `sendonly`, `recvonly` or `inactive` in that section. |
-| `a.rtp:start{ to = sdp, local_sdp, codec, send }` | Selects the same audio stream as `sdp.answer` by default. With `local_sdp`, pairs the local and peer media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default), `"tone"` or `"echo"`. |
+| `a.rtp:start{ to = sdp, local_sdp, codec, send }` | Selects the same audio stream as `sdp.answer` by default. With `local_sdp`, pairs the local and peer media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default) or `"tone"`. |
 | `a.rtp:stop()` | Stops sending. Receiving and counting continue. |
 | `a.rtp:stats()` | Returns `{sent, received, lost, src, payload_types, digits}`. `payload_types[8]` counts received PCMA packets. A payload type that never arrived counts as 0. |
 | `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"` or `"tone"`, to an SDP with telephone-event. |

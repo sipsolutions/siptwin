@@ -17,6 +17,12 @@ header or SDP line, and deliberately send unusual messages.
 
 ## Working in this repository
 
+- Before adding a feature, answer three questions concretely: which real SUT
+  behavior it lets a test check, whether the existing Lua API can already
+  express it clearly, and whether the benefit justifies the cost of code,
+  docs and maintenance. SIPp support alone is no reason. The scenarios in
+  `local/` and `examples/` are not representative of real use, so their uses
+  of a feature are no evidence.
 - Start with the relevant package and its tests. Fix shared protocol behavior
   in one place so handwritten and generated scenarios agree.
 - Commit tests for features only: a Lua API, a `gen` behavior or a runtime
@@ -45,7 +51,7 @@ need local UDP sockets.
 | --- | --- |
 | `make build` | Build `cmd/bin/siptwin`. The binary directory is ignored. |
 | `make test` | Run `go test ./...`. |
-| `go test -count=1 -run TestOptionalExpect ./internal/runner` | Run a focused Lua regression test and its related cases. |
+| `go test -count=1 -run TestExpectNone ./internal/runner` | Run a focused Lua regression test and its related cases. |
 | `go test -race -count=1 ./internal/ua ./internal/runner` | Check concurrent SIP and script behavior. |
 | `go test -count=1 ./internal/gen` | Check emitted Lua and replay it against the other side of a call. |
 | `make examples` | Build and run all `examples/*.lua` through the CLI. |
@@ -182,9 +188,9 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   requests except unknown CANCEL. Remember transactions and track calls
   even for skipped and unexpected messages.
 - Match alternatives before `skip`. Only responses use the `method` filter.
-  Skipping 101-199 with `Require: 100rel` fails. Optional waits return nil
-  only on timeout. Both waits inspect the initial queue even at zero.
-  Strays and skips never extend the deadline.
+  Skipping 101-199 with `Require: 100rel` fails. A timeout always fails.
+  Both waits inspect the initial queue even at zero. Strays and skips never
+  extend the deadline.
 
 ### Automatic behavior and cleanup
 
@@ -245,9 +251,8 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   Keep the reader and ticker for the session lifetime and guard state and
   statistics with the mutex. Receive before start and after stop. Repeated
   starts update destination, payload types and mode.
-- Send silence or a 1 kHz tone in 20 ms frames of 160 samples. Echo only
-  the selected audio type under local SSRC, sequence number and timestamp.
-  Count loss per SSRC and every payload type, returning zero for unseen types.
+- Send silence or a 1 kHz tone in 20 ms frames of 160 samples. Count loss
+  per SSRC and every payload type, returning zero for unseen types.
 - DTMF blocks until the last packet or cancellation. Follow the [RTP API](README.md#api-reference)
   for modes and timing. Events replace audio on the same sequence, with a
   fixed timestamp per digit, increasing duration and three end packets.
@@ -327,11 +332,11 @@ and telephone events. Digest has no `-sess` algorithms, auth-int or AKA.
 `gen` writes BYE, PRACK and re-INVITE as templates and follows values
 within each UA only: values a B2BUA copies across legs stay literal.
 
-Possible extensions include TCP, TLS and WebSocket. Load testing, a
-terminal UI and SIPp XML migration are outside the functional testing
-scope. Also out of scope: IPv6, media beyond G.711 (other codecs and RTP
-replayed from a capture), Digest `-sess`, auth-int and AKA, a built-in
-responder, a handler for unexpected requests outside a call, automatic
-answers within a call (session timer negotiation included), data flow
-across legs, the dialog helpers in generated scenarios, SIPp-style trace
-files, a retransmission cap and `gen -v`.
+Possible extensions include TCP, TLS and WebSocket. Load testing, a terminal
+UI and SIPp XML migration are outside the functional testing scope. Also out
+of scope: IPv6, media beyond G.711 (other codecs and RTP replayed from a
+capture), Digest `-sess`, auth-int and AKA, a built-in responder, a handler
+for unexpected requests outside a call, an RTP echo, optional waits in
+`expect`, automatic answers within a call (session timer negotiation
+included), data flow across legs, the dialog helpers in generated scenarios,
+SIPp-style trace files, a retransmission cap and `gen -v`.

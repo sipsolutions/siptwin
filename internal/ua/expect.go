@@ -18,7 +18,6 @@ type Spec struct {
 	Transaction *sip.TxKey    // the request a response must answer, if set
 	Skip        []string      // statuses ("180") or methods ("OPTIONS") to let through while waiting
 	Timeout     time.Duration // how long to wait
-	Optional    bool          // a timeout is not a failure
 }
 
 // String returns the alternatives in the script's order, such as
@@ -61,8 +60,7 @@ func key(m *sip.Message) string {
 //
 // The returned error describes a test failure, except ctx.Err() when the
 // run is interrupted. When the failure is a message, Expect returns that
-// message along with the error. When spec.Optional is set, a timeout
-// returns no message (a nil Msg) and no error.
+// message along with the error.
 func (u *UA) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 	wait := u.newWait(spec.Timeout)
 	defer wait.timer.Stop()
@@ -71,8 +69,6 @@ func (u *UA) Expect(ctx context.Context, spec Spec) (Incoming, error) {
 		switch {
 		case err != nil:
 			return Incoming{}, err
-		case !ok && spec.Optional:
-			return Incoming{}, nil
 		case !ok:
 			return Incoming{}, fmt.Errorf("expect %s: timeout after %d ms", spec, spec.Timeout.Milliseconds())
 		}

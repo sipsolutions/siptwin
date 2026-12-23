@@ -53,7 +53,7 @@ alice:ack(invite, ok)
 bob:expect("ACK")
 
 alice.rtp:start { to = ok.sdp,  send = "silence" }
-bob.rtp:start   { to = inv.sdp, send = "echo" }
+bob.rtp:start   { to = inv.sdp, send = "tone" }
 sleep(2000)
 
 alice.rtp:stop()
@@ -63,4 +63,5 @@ bob.rtp:stop()
 bob:reply(bye, 200)
 alice:expect { 200, method = "BYE" }
 
-check(alice.rtp:stats().received > 50, "alice got no echoed media")
+check(alice.rtp:stats().received > 50, "alice got no media from bob")
+check(bob.rtp:stats().received > 50, "bob got no media from alice")

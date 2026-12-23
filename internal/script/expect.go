@@ -1,8 +1,6 @@
 package script
 
 import (
-	"fmt"
-
 	lua "github.com/yuin/gopher-lua"
 
 	"siptwin/internal/ua"
@@ -16,19 +14,13 @@ func (e *Env) expectFailed(L *lua.LState, msg string) {
 	e.failNow(L, msg)
 }
 
-// a:expect(spec) -> the received message, or nil when an optional wait
-// times out
+// a:expect(spec) -> the received message
 func (e *Env) uaExpect(L *lua.LState) int {
 	a := checkUA(L, 1)
 	spec := parseSpec(L, 2)
 	in, err := a.sip.Expect(e.ctx, spec)
 	if err != nil {
 		e.expectFailed(L, err.Error())
-	}
-	if in.Msg == nil {
-		e.print(fmt.Sprintf("%s  expect %s: timeout after %d ms (optional)", a.sip.Name(), spec, spec.Timeout.Milliseconds()))
-		L.Push(lua.LNil)
-		return 1
 	}
 	return pushReceived(L, in)
 }
@@ -46,7 +38,7 @@ func (e *Env) uaExpectNone(L *lua.LState) int {
 const specUsage = `expect a method ("INVITE"), a status (200) or a table ({200, 486, method = "INVITE"})`
 
 // parseSpec reads "INVITE", 200 or
-// {200, 486, method=, skip=, timeout=, optional=}.
+// {200, 486, method=, skip=, timeout=}.
 func parseSpec(L *lua.LState, n int) ua.Spec {
 	var spec ua.Spec
 	t, ok := L.Get(n).(*lua.LTable)
@@ -54,10 +46,9 @@ func parseSpec(L *lua.LState, n int) ua.Spec {
 		t = L.NewTable()
 		t.Append(L.Get(n))
 	}
-	checkOptions(L, t, "expect", "method", "timeout", "optional", "skip")
+	checkOptions(L, t, "expect", "method", "timeout", "skip")
 	spec.Method = stringOption(L, t, "method")
 	spec.Timeout = milliseconds(numberOption(L, t, "timeout", 5000))
-	spec.Optional = boolOption(L, t, "optional", false)
 	if skip := tableOption(L, t, "skip"); skip != nil {
 		skip.ForEach(func(_, s lua.LValue) {
 			if !lua.LVCanConvToString(s) {

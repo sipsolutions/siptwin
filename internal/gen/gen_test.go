@@ -61,15 +61,9 @@ func TestGenerate(t *testing.T) {
 		{"answer in PRACK", prackAnswer, Options{SUT: []string{alice}}, []string{
 			"to = alice_prack.sdp", "local_sdp = alice_183_invite.sdp",
 		}},
-		{"replay addresses and received headers", twoLegs, Options{
-			SUT: []string{"10.0.0.2"}, Replay: map[string]string{
-				"a": "192.0.2.1:5061", "b": "192.0.2.3", "sut": "192.0.2.2", "sb": "192.0.2.2:5080",
-			},
-		}, []string{
-			`bind = vars.a or "192.0.2.1:5061"`,
-			`bind = vars.b or "192.0.2.3:0"`,
-			`remote = vars.sa or vars.sut or "192.0.2.2:5060"`,
-			`remote = vars.sb or vars.sut or "192.0.2.2:5080"`,
+		{"captured addresses and received headers", twoLegs, Options{SUT: []string{"10.0.0.2"}}, []string{
+			`bind = vars.a or "10.0.0.1:5060"`,
+			`remote = vars.sb or vars.sut or "10.0.0.2:5080"`,
 			`X-Call-Ref: {{bob_invite:header("X-Call-Ref")}}`,
 			`BYE {{bob_invite:contact_uri()}} SIP/2.0`,
 		}},

@@ -2,13 +2,10 @@ package gen
 
 import (
 	"fmt"
-	"maps"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
-
-	"siptwin/internal/ua"
 )
 
 // sutAddrs are the SUT's addresses. A zero port matches any port.
@@ -31,32 +28,6 @@ func parseSUT(list []string) (sutAddrs, error) {
 		sut = append(sut, ap)
 	}
 	return sut, nil
-}
-
-// parseReplay checks the replay addresses given with siptwin gen -v against
-// the capture's UAs. The names are those of siptwin run -v: a UA's
-// address ("a"), its SUT address ("sa"), or "sut" for every SUT address.
-func parseReplay(replay map[string]string, uaList []*uaInfo) (map[string]netip.AddrPort, error) {
-	names := []string{"sut"}
-	for _, a := range uaList {
-		names = append(names, bindVar(a.name), sutVar(a.name))
-	}
-	addrs := map[string]netip.AddrPort{}
-	for _, name := range slices.Sorted(maps.Keys(replay)) {
-		if !slices.Contains(names, name) {
-			return nil, fmt.Errorf("-v %s: no such name in this capture (names: %s)", name, strings.Join(names, ", "))
-		}
-		parse := ua.ParseAddrPort
-		if name == "a" || name == "b" {
-			parse = ua.ParseBind
-		}
-		ap, err := parse(replay[name])
-		if err != nil || !ap.Addr().Is4() || replay[name] == "" {
-			return nil, fmt.Errorf("-v %s=%s: want an IPv4 ip:port or ip", name, replay[name])
-		}
-		addrs[name] = ap
-	}
-	return addrs, nil
 }
 
 func (s sutAddrs) has(ap netip.AddrPort) bool {

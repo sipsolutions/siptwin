@@ -306,7 +306,7 @@ A reply that echoes an `X-` header reads it from the live request. Settings such
 
 The generator keeps unmatched credentials as captured, including their original URI. When several Digest credentials share a header name and realm, it keeps all of them because `authorize` would replace them with one value. Captured credentials may need editing if the SUT issues a fresh nonce.
 
-The top of the file lists the addresses that `-v` can change: `a` and `b` for the UAs, `sa` and `sb` for the SUT address each one talks to, and `sut` for all of them. Pass the same `-v` to `gen` to make them the defaults. With either command, a bare IP uses a free port for a UA bind and port 5060 for a SUT address.
+The top of the file lists the addresses that `-v` can change: `a` and `b` for the UAs, `sa` and `sb` for the SUT address each one talks to, and `sut` for all of them. A bare IP uses a free port for a UA bind and port 5060 for a SUT address.
 
 
 ## Behavior

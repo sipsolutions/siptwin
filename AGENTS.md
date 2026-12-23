@@ -263,8 +263,8 @@ capture point. Keep Lua readable alongside the trace.
    without INVITE.
 2. In [roles.go](internal/gen/roles.go) keep SUT crossings, list skipped
    frames, assign alice and bob by first appearance and preserve each remote.
-   Reject no crossings or a third endpoint. Resolve `sa` or `sb`, then `sut`,
-   then the generated default. `gen -v` sets defaults, `run -v` overrides them.
+   Reject no crossings or a third endpoint. Resolve the vars `sa` or `sb`,
+   then `sut`, then the captured address.
 3. Match opposite directions by transaction. Qualify response waits by CSeq
    method. Emit live `reply` calls with differences from `sip.NewReply`,
    including removals. Use `ack` and `cancel` only when URI and builder headers

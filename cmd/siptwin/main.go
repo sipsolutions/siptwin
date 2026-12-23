@@ -220,11 +220,6 @@ func genCommand(args []string, stdout, stderr io.Writer) int {
 	fs := pflag.NewFlagSet("siptwin gen", pflag.ContinueOnError)
 	sut := fs.StringSlice("sut", nil, "SUT addresses in the capture (required); comma-separated:\n"+
 		"ip[:port]; ip alone matches all its ports")
-	vars := fs.StringArrayP("var", "v", nil, "default address instead of the capture's; repeatable:\n"+
-		"a=ip[:port]    alice's bind (b for bob)\n"+
-		"sa=ip[:port]   the SUT address alice talks to (sb for bob)\n"+
-		"sut=ip[:port]  every SUT address\n"+
-		"omitted port: free for binds, 5060 for SUT addresses")
 	out := fs.StringP("out", "o", "", "output file (default: standard output)")
 	if code, ok := parseFlags(fs, args, stderr); !ok {
 		return code
@@ -233,12 +228,7 @@ func genCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "siptwin gen: want one capture file")
 		return exitError
 	}
-	replay, err := parseVars(*vars)
-	if err != nil {
-		fmt.Fprintln(stderr, "siptwin gen:", err)
-		return exitError
-	}
-	if err := generate(fs.Arg(0), *out, gen.Options{SUT: *sut, Replay: replay}, stdout); err != nil {
+	if err := generate(fs.Arg(0), *out, gen.Options{SUT: *sut}, stdout); err != nil {
 		fmt.Fprintln(stderr, "siptwin gen:", err)
 		return exitError
 	}

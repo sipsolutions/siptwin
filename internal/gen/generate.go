@@ -1,11 +1,9 @@
 package gen
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
-	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,14 +15,8 @@ import (
 
 // Options configures Generate.
 type Options struct {
-	SUT []string // the SUT's addresses in the capture: "ip:port", or "ip" for any port
-	// Replay sets the addresses the scenario uses by default, instead of
-	// the capture's: "a" (alice), "sa" (the SUT address alice talks to), or
-	// "sut" for every SUT address, to "ip:port" or "ip". A bare IP uses
-	// a free port for a bind and port 5060 for a SUT address. These
-	// are the names siptwin run -v overrides.
-	Replay map[string]string
-	Source string // the capture's file name, for the header comment
+	SUT    []string // the SUT's addresses in the capture: "ip:port", or "ip" for any port
+	Source string   // the capture's file name, for the header comment
 }
 
 // minSleep is the smallest gap reproduced with sleep(); shorter gaps are
@@ -53,13 +45,8 @@ func Generate(datagrams []capture.Datagram, opts Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	replay, err := parseReplay(opts.Replay, uaList)
-	if err != nil {
-		return "", err
-	}
 	g := &generator{
 		uaList:  uaList,
-		replay:  replay,
 		steps:   steps,
 		skipped: skipped,
 		start:   steps[0].msg.Time,
@@ -70,7 +57,6 @@ func Generate(datagrams []capture.Datagram, opts Options) (string, error) {
 
 type generator struct {
 	uaList  []*uaInfo
-	replay  map[string]netip.AddrPort // default addresses set with -v, by name
 	steps   []*step
 	skipped []int     // frames that do not go to or from the SUT
 	start   time.Time // time of the first step
@@ -397,13 +383,6 @@ func (g *generator) write(source string, codes []stepCode) string {
 	for _, a := range g.uaList {
 		fmt.Fprintf(&b, "-- %-6s %-21s %-21s -v %s=ip:port -v %s=ip:port\n", a.name, a.addr, a.remote, bindVar(a.name), sutVar(a.name))
 	}
-	if len(g.replay) > 0 {
-		var set []string
-		for _, name := range slices.Sorted(maps.Keys(g.replay)) {
-			set = append(set, name+"="+g.replay[name].String())
-		}
-		fmt.Fprintf(&b, "--\n-- Replay addresses (siptwin gen -v): %s\n", strings.Join(set, " "))
-	}
 	for _, a := range g.uaList {
 		if a.flow.authorizes {
 			fmt.Fprintf(&b, "--\n-- %s answers digest challenges: pass -v password=...\n", a.name)
@@ -419,10 +398,9 @@ func (g *generator) write(source string, codes []stepCode) string {
 	b.WriteString("--\n-- The SUT must send each leg to its UA's address.\n")
 	b.WriteString("-- Sleeps reproduce the capture, which must come from a single capture point.\n\n")
 	for _, a := range g.uaList {
-		bind, remote := g.defaults(a)
-		fmt.Fprintf(&b, "local %s = ua { name = %s, bind = vars.%s or %s,\n", a.name, luaQuote(a.name), bindVar(a.name), luaQuote(bind.String()))
+		fmt.Fprintf(&b, "local %s = ua { name = %s, bind = vars.%s or %s,\n", a.name, luaQuote(a.name), bindVar(a.name), luaQuote(a.addr.String()))
 		indent := strings.Repeat(" ", len("local  = ua { ")+len(a.name)) // under "name ="
-		fmt.Fprintf(&b, "%sremote = vars.%s or vars.sut or %s }\n", indent, sutVar(a.name), luaQuote(remote.String()))
+		fmt.Fprintf(&b, "%sremote = vars.%s or vars.sut or %s }\n", indent, sutVar(a.name), luaQuote(a.remote.String()))
 	}
 	for i, s := range g.steps {
 		from, to := "sut", s.ua.name
@@ -447,14 +425,6 @@ func (g *generator) write(source string, codes []stepCode) string {
 		fmt.Fprintf(&b, "%s:expect_none(%d)\n", a.name, quietEnd.Milliseconds())
 	}
 	return b.String()
-}
-
-// defaults returns the addresses UA a uses when siptwin run gets no -v:
-// those set with siptwin gen -v, else the capture's.
-func (g *generator) defaults(a *uaInfo) (bind, remote netip.AddrPort) {
-	bind = cmp.Or(g.replay[bindVar(a.name)], a.addr)
-	remote = cmp.Or(g.replay[sutVar(a.name)], g.replay["sut"], a.remote)
-	return bind, remote
 }
 
 // offset formats a time offset as "+1.234s".

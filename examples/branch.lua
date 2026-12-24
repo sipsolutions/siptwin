@@ -43,8 +43,8 @@ end
 -- With a 183, both send early media before bob answers.
 local progress = alice:expect { 180, 183, method = "INVITE", skip = { 100 } }
 if progress.status == 183 then
-  bob.rtp:start   { to = inv.sdp,      send = "silence" }
-  alice.rtp:start { to = progress.sdp, send = "tone" }
+  bob.rtp:start   { remote_sdp = inv.sdp,      send = "silence" }
+  alice.rtp:start { remote_sdp = progress.sdp, send = "tone" }
   sleep(200)
   alice.rtp:stop()
   bob.rtp:stop()

@@ -66,16 +66,16 @@ func checkRTP(L *lua.LState, n int) *rtp.Session {
 	return nil
 }
 
-// a.rtp:start{ to = sdp, local_sdp?, codec?, send = "silence" | "tone" }
+// a.rtp:start{ remote_sdp = sdp, local_sdp?, codec?, send = "silence" | "tone" }
 func (e *Env) rtpStart(L *lua.LState) int {
 	session := checkRTP(L, 1)
 	opts := L.CheckTable(2)
-	checkOptions(L, opts, "rtp:start", "to", "local_sdp", "codec", "send")
-	to, ok := opts.RawGetString("to").(*lua.LUserData)
+	checkOptions(L, opts, "rtp:start", "remote_sdp", "local_sdp", "codec", "send")
+	ud, ok := opts.RawGetString("remote_sdp").(*lua.LUserData)
 	if !ok {
-		L.ArgError(2, "rtp:start needs to = <sdp>")
+		L.ArgError(2, "rtp:start needs remote_sdp = <sdp>")
 	}
-	peer := checkSDPValue(L, to)
+	remote := checkSDPValue(L, ud)
 	var local *sdp.SDP
 	if v := opts.RawGetString("local_sdp"); v != lua.LNil {
 		ud, ok := v.(*lua.LUserData)
@@ -84,14 +84,14 @@ func (e *Env) rtpStart(L *lua.LState) int {
 		}
 		local = checkSDPValue(L, ud)
 	}
-	media, _, formats := peer.AudioWith(local)
+	media, _, formats := remote.AudioWith(local)
 	if media == nil {
 		if local != nil {
-			e.failNow(L, fmt.Sprintf("rtp:start: no common PCMU or PCMA audio stream in local SDP (%s) and peer SDP (%s)", local.Summary(), peer.Summary()))
+			e.failNow(L, fmt.Sprintf("rtp:start: no common PCMU or PCMA audio stream in local SDP (%s) and remote SDP (%s)", local.Summary(), remote.Summary()))
 		}
-		e.failNow(L, "rtp:start: the peer SDP has no audio stream with a non-zero port and PCMU (0) or PCMA (8): "+peer.Summary())
+		e.failNow(L, "rtp:start: the remote SDP has no audio stream with a non-zero port and PCMU (0) or PCMA (8): "+remote.Summary())
 	}
-	addr := net.JoinHostPort(peer.Connection(media), strconv.Itoa(media.Port()))
+	addr := net.JoinHostPort(remote.Connection(media), strconv.Itoa(media.Port()))
 	dst, err := netip.ParseAddrPort(addr)
 	if err != nil {
 		L.RaiseError("rtp:start: the SDP audio address %q (from c= and m=) is not ip:port", addr)
@@ -110,7 +110,7 @@ func (e *Env) rtpStart(L *lua.LState) int {
 		L.ArgError(2, "rtp:start: unsupported codec "+codec+" (expected 0 or 8)")
 	}
 	if !slices.Contains(formats, codec) {
-		source := "peer SDP"
+		source := "remote SDP"
 		if local != nil {
 			source = "negotiated"
 		}

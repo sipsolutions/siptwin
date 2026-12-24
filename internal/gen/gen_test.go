@@ -55,11 +55,11 @@ func TestGenerate(t *testing.T) {
 		}},
 		{"offer in reliable 183", prackAnswer, Options{SUT: []string{sut}}, []string{
 			`RAck: {{alice_183_invite:header("RSeq")}} {{alice_183_invite.cseq}} INVITE`,
-			"to = alice_183_invite.sdp", "local_sdp = alice_prack.sdp",
+			"remote_sdp = alice_183_invite.sdp", "local_sdp = alice_prack.sdp",
 			"alice.rtp:stop()",
 		}},
 		{"answer in PRACK", prackAnswer, Options{SUT: []string{alice}}, []string{
-			"to = alice_prack.sdp", "local_sdp = alice_183_invite.sdp",
+			"remote_sdp = alice_prack.sdp", "local_sdp = alice_183_invite.sdp",
 		}},
 		{"captured addresses and received headers", twoLegs, Options{SUT: []string{"10.0.0.2"}}, []string{
 			"alice waits, the others check what came meanwhile\nalice:expect_none(500)\nbob:expect_none(0)\n",

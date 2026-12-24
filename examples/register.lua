@@ -43,7 +43,7 @@ alice:send(again)
 
 local reg = registrar:expect("REGISTER")
 check_auth(reg, asked, "alice", "secret")
-check(reg:header("Expires") == "60", "alice did not ask for 60 s")
+check_header_match(reg, "Expires", "^60$")
 -- the registrar answers with the binding it keeps
 registrar:reply(reg, 200, { headers = { Contact = reg:header("Contact") .. ";expires=60" } })
 
@@ -66,6 +66,6 @@ registrar:expect { 200, method = "OPTIONS" }
 alice:send(register_tpl, { cseq = 3, expires = 0 })
 local unreg = registrar:expect("REGISTER")
 check(unreg.cseq == 3 and unreg.call_id == reg.call_id, "the unregister must continue the registration")
-check(unreg:header("Expires") == "0", "not an unregister")
+check_header_match(unreg, "Expires", "^0$")
 registrar:reply(unreg, 200)
 alice:expect { 200, method = "REGISTER" }

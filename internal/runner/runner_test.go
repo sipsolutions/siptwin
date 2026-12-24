@@ -378,9 +378,9 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"password", `alice:register { user = "a", password = false, timeout = 0 }`, "password must be a string"},
 		{"expires", `alice:register { user = "a", expires = 0.5, timeout = 0 }`, "expires must be a whole number, got 0.5"},
 		{"ip", `sdp.answer(target, {ip = false, port = 4000})`, "ip must be a string"},
-		{"codec", `alice.rtp:start { to = target, codec = false }`, "codec must be a string or number"},
-		{"local_sdp", `alice.rtp:start { to = target, local_sdp = false }`, "local_sdp must be an SDP object"},
-		{"send", `alice.rtp:start { to = target, send = false }`, "send must be a string"},
+		{"codec", `alice.rtp:start { remote_sdp = target, codec = false }`, "codec must be a string or number"},
+		{"local_sdp", `alice.rtp:start { remote_sdp = target, local_sdp = false }`, "local_sdp must be an SDP object"},
+		{"send", `alice.rtp:start { remote_sdp = target, send = false }`, "send must be a string"},
 		{"unknown ua option", `ua { name = "carol", auto_anwer = true }`, `ua: unknown option "auto_anwer"`},
 		{"unknown expect option", `bob:expect { 200, "BYE", methdo = "INVITE", timeout = 0 }`, `expect: unknown option "methdo"`},
 		{"unknown reply option", `alice:reply(req, 200, {header = "X-Test: 1"})`, `reply: unknown option "header"`},
@@ -884,8 +884,8 @@ end
 local event = "a=rtpmap:101 telephone-event/8000\n"
 `
 	res, log := runLua(t, offer+`
-bob.rtp:start { to = offer(alice.rtp_port, "0 101", event) }
-alice.rtp:start { to = offer(bob.rtp_port, "0 101", event) }
+bob.rtp:start { remote_sdp = offer(alice.rtp_port, "0 101", event) }
+alice.rtp:start { remote_sdp = offer(bob.rtp_port, "0 101", event) }
 alice.rtp:dtmf("12", { duration = 40, pause = 200 })
 alice.rtp:stop()
 local st = waitForPackets(101, 8)
@@ -900,7 +900,7 @@ check(st.received == st.payload_types[0] + st.payload_types[101], "bob got other
 	}
 
 	res, log = runLua(t, offer+`
-alice.rtp:start { to = offer(bob.rtp_port, "0 101", event) }
+alice.rtp:start { remote_sdp = offer(bob.rtp_port, "0 101", event) }
 alice.rtp:dtmf("12", { pause = 20 })
 `)
 	wantStatus(t, res, log, Error)
@@ -909,7 +909,7 @@ alice.rtp:dtmf("12", { pause = 20 })
 	}
 
 	res, log = runLua(t, offer+`
-alice.rtp:start { to = offer(bob.rtp_port, "0", "") }
+alice.rtp:start { remote_sdp = offer(bob.rtp_port, "0", "") }
 alice.rtp:dtmf("1")
 `)
 	wantStatus(t, res, log, Error)
@@ -924,7 +924,7 @@ func TestRTPStartUsesExplicitCodec(t *testing.T) {
 	res, log := runLua(t, mediaSetup+`
 local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio 4000 RTP/AVP 18\nm=audio " ..
   bob.rtp_port .. " RTP/AVP 0 8\n")
-alice.rtp:start { to = target, codec = 0 }
+alice.rtp:start { remote_sdp = target, codec = 0 }
 local st = waitForPackets(0, 1)
 alice.rtp:stop()
 check(st.received > 0, "bob got no RTP on the G.711 stream")
@@ -942,7 +942,7 @@ local peer = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. alice.rtp_port .. " RTP
 local mine = sdp.parse("m=audio 0 RTP/AVP 8\nm=audio " .. alice.rtp_port .. " RTP/AVP 0\n")
 `
 	res, log := runLua(t, descriptions+`
-alice.rtp:start { to = peer, local_sdp = mine }
+alice.rtp:start { remote_sdp = peer, local_sdp = mine }
 local st = waitForPackets(0, 1)
 alice.rtp:stop()
 check(st.received > 0 and st.payload_types[0] == st.received, "expected PCMU on the second stream")
@@ -951,9 +951,9 @@ check(alice.rtp:stats().received == 0, "RTP on the declined stream")
 	wantStatus(t, res, log, Pass)
 
 	for _, c := range []struct{ name, script, want string }{
-		{"unnegotiated codec", `alice.rtp:start { to = peer, local_sdp = mine, codec = 8 }`, "selected payload type 8 is missing from negotiated audio formats [0]"},
+		{"unnegotiated codec", `alice.rtp:start { remote_sdp = peer, local_sdp = mine, codec = 8 }`, "selected payload type 8 is missing from negotiated audio formats [0]"},
 		{"no common stream", `peer.media[2].port = 0
-alice.rtp:start { to = peer, local_sdp = mine }`, "no common PCMU or PCMA audio stream"},
+alice.rtp:start { remote_sdp = peer, local_sdp = mine }`, "no common PCMU or PCMA audio stream"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res, log := runLua(t, descriptions+c.script+`
@@ -970,11 +970,11 @@ error("continued after failed negotiation")
 func TestRTPStartRejectsUnmatchedCodec(t *testing.T) {
 	res, log := runLua(t, setup+`
 local offer = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP/AVP 8 101\n")
-alice.rtp:start { to = offer, codec = "0" }
+alice.rtp:start { remote_sdp = offer, codec = "0" }
 error("continued after codec mismatch")
 `)
 	wantStatus(t, res, log, Fail)
-	if !strings.Contains(log, "selected payload type 0 is missing from peer SDP audio formats [8 101]") {
+	if !strings.Contains(log, "selected payload type 0 is missing from remote SDP audio formats [8 101]") {
 		t.Errorf("missing codec mismatch in failure log:\n%s", log)
 	}
 }

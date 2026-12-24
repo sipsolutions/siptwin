@@ -43,7 +43,7 @@ func rtpAfter(s *step) []string {
 	}
 	s.ua.flow.rtpStarted = true
 	peer.used, local.used = true, true
-	return []string{fmt.Sprintf("%s.rtp:start { to = %s.sdp, local_sdp = %s.sdp, send = \"silence\" }", s.ua.name, peer.name, local.name)}
+	return []string{fmt.Sprintf("%s.rtp:start { remote_sdp = %s.sdp, local_sdp = %s.sdp, send = \"silence\" }", s.ua.name, peer.name, local.name)}
 }
 
 // offerOf returns the SDP offer answered by s, in either direction

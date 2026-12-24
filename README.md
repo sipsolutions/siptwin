@@ -110,15 +110,15 @@ bob:expect("ACK")
 ### 5. Talk
 
 ```lua
-alice.rtp:start { to = ok.sdp,  send = "tone" }
-bob.rtp:start   { to = inv.sdp }
+alice.rtp:start { remote_sdp = ok.sdp,  send = "tone" }
+bob.rtp:start   { remote_sdp = inv.sdp }
 sleep(2000)
 alice.rtp:stop()
 bob.rtp:stop()
 check(alice.rtp:stats().received > 0, "alice got no media from bob")
 ```
 
-alice sends a tone to the address in bob's SDP, and bob sends back what he gets. `check` records a failure when its condition is false, and the script goes on.
+Each UA sends RTP to the address in the other's SDP: alice a tone, bob silence, the default. `check` records a failure when its condition is false, and the script goes on.
 
 
 ### 6. Alice hangs up
@@ -188,7 +188,7 @@ local resp
 repeat
   resp = alice:expect { 180, 183, 200, 486, method = "INVITE", skip = { 100 } }
   if resp.status == 183 then
-    alice.rtp:start { to = resp.sdp }   -- early media
+    alice.rtp:start { remote_sdp = resp.sdp }   -- early media
   end
 until resp.status >= 200
 ```
@@ -380,7 +380,7 @@ Choose one body option. Use `sdp` for an SDP object or template, or `body` for a
 | `sdp.answer(offer, {ip, port})` | Accepts the first audio stream with a non-zero port and PCMA or PCMU. Prefers PCMA on that stream, includes telephone-event when offered, and declines the other streams. |
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
 | `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | Edits one media section. Setting a direction with `set_attr` replaces any existing `sendrecv`, `sendonly`, `recvonly` or `inactive` in that section. |
-| `a.rtp:start{ to = sdp, local_sdp, codec, send }` | Selects the same audio stream as `sdp.answer` by default. With `local_sdp`, pairs the local and peer media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default) or `"tone"`. |
+| `a.rtp:start{ remote_sdp = sdp, local_sdp, codec, send }` | Selects the same audio stream as `sdp.answer` by default. `remote_sdp` is the other side's SDP, which gives the destination. With `local_sdp`, pairs the local and remote media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default) or `"tone"`. |
 | `a.rtp:stop()` | Stops sending. Receiving and counting continue. |
 | `a.rtp:stats()` | Returns `{sent, received, lost, src, payload_types, digits}`. `payload_types[8]` counts received PCMA packets. A payload type that never arrived counts as 0. |
 | `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"` or `"tone"`, to an SDP with telephone-event. |

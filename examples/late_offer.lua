@@ -22,7 +22,7 @@ Contact: <sip:alice@{{local_ip}}:{{local_port}}>
 ]]
 
 local inv = bob:expect("INVITE")
-check(inv.sdp == nil, "a late offer INVITE has no SDP")
+check_no_body(inv)
 
 -- the offer is a template, rendered with bob's values
 bob:reply(inv, 200, { sdp = [[
@@ -41,10 +41,10 @@ local answer = sdp.answer(ok.sdp, { ip = alice.local_ip, port = alice.rtp_port }
 alice:ack(invite, ok, { sdp = answer })
 
 local ack = bob:expect("ACK")
-check(ack.sdp ~= nil, "the ACK carries no answer")
+check_body(ack)
 
-alice.rtp:start { to = ok.sdp,  send = "tone" }
-bob.rtp:start   { to = ack.sdp, send = "silence" }
+alice.rtp:start { remote_sdp = ok.sdp,  send = "tone" }
+bob.rtp:start   { remote_sdp = ack.sdp, send = "silence" }
 sleep(1000)
 
 bob.rtp:stop()

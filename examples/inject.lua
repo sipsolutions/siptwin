@@ -46,10 +46,10 @@ local invite = alice:send(m)
 
 local inv = bob:expect("INVITE")
 check(inv.to_user == callee, "wrong callee: " .. tostring(inv.to_user))
-check(inv:header("P-Asserted-Identity") ~= nil, "no P-Asserted-Identity")
-check(inv:param("Diversion", "reason") == "unconditional", "no Diversion reason")
-check(inv:header("User-Agent") == nil, "User-Agent was not removed")
-check(inv.body:find("a=ptime:30", 1, true), "no a=ptime:30 in the offer")
+check_header(inv, "P-Asserted-Identity")
+check_header(inv, "Diversion", "reason=unconditional")
+check_no_header(inv, "User-Agent")
+check_body(inv, "a=ptime:30")
 
 -- request values go into the 183: a table of headers, and an SDP
 -- attribute; sdp.answer picks PCMA, siptwin's default codec
@@ -73,12 +73,12 @@ Retry-After: 30
 })
 
 local progress = alice:expect { 183, method = "INVITE" }
-check(progress:header("X-Caller") == caller, "X-Caller was not copied")
-check(progress.sdp:get("a") == "x-caller:" .. caller, "no a=x-caller in the SDP")
-check(progress.sdp.media[1]:get("m") == "audio " .. bob.rtp_port .. " RTP/AVP 8 101", "bob did not answer PCMA")
+check_header(progress, "X-Caller", caller)
+check_body(progress, "a=x-caller:" .. caller)
+check_body(progress, "m=audio " .. bob.rtp_port .. " RTP/AVP 8 101")
 
 local busy = alice:expect { 486, method = "INVITE" }
 check(busy.reason == "Busy Here (test)", "wrong reason phrase: " .. tostring(busy.reason))
-check(busy:param("Reason", "cause") == "17", "no Q.850 cause 17")
+check_header(busy, "Reason", "cause=17")
 alice:ack(invite, busy)
 bob:expect("ACK")

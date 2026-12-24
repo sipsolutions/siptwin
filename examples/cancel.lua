@@ -38,7 +38,7 @@ alice:cancel(invite, { headers = [[Reason: Q.850;cause=16;text="Normal call clea
 
 local cancel = bob:expect("CANCEL")
 check(cancel:branch() == inv:branch(), "the CANCEL must have the INVITE's branch")
-check(cancel:param("Reason", "cause") == "16", "the CANCEL has no Q.850 cause 16")
+check_header(cancel, "Reason", "cause=16")
 bob:reply(cancel, 200)
 bob:reply(inv, 487)
 

@@ -45,15 +45,15 @@ bob:reply(inv, 200, {
 })
 
 local ok = alice:expect { 200, method = "INVITE", skip = { 180 } }
-check(ok:header("X-Echo-From") == "alice", "X-Echo-From not copied")
+check_header(ok, "X-Echo-From", "alice")
 
 -- ack() builds the ACK from the INVITE and the 200 (RFC 3261): to the
 -- 200's Contact, through its route set, with a new branch.
 alice:ack(invite, ok)
 bob:expect("ACK")
 
-alice.rtp:start { to = ok.sdp,  send = "silence" }
-bob.rtp:start   { to = inv.sdp, send = "tone" }
+alice.rtp:start { remote_sdp = ok.sdp,  send = "silence" }
+bob.rtp:start   { remote_sdp = inv.sdp, send = "tone" }
 sleep(2000)
 
 alice.rtp:stop()

@@ -25,6 +25,7 @@ import (
 
 // Env is the state of one running test file.
 type Env struct {
+	Dir        string // the scenario's directory, where relative paths start
 	Vars       map[string]string
 	OldCallIDs map[string]bool // Call-IDs of earlier files; read-only
 	Tap        func(at time.Time, src, dst netip.AddrPort, datagram []byte)

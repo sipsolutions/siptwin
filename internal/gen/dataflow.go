@@ -4,6 +4,7 @@ import (
 	"iter"
 	"slices"
 	"strings"
+	"time"
 
 	"siptwin/internal/sip"
 )
@@ -17,6 +18,7 @@ type flow struct {
 	branches   map[string]*step // a branch -> the UA's request that first used it
 	history    []*step          // the UA's earlier steps, oldest first
 	rtpStarted bool             // the scenario has started the UA's RTP
+	firstStart time.Time        // the capture time of the UA's first rtp:start
 	authorizes bool             // the UA answers digest challenges with vars.password
 }
 

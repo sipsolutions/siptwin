@@ -1,10 +1,13 @@
 package script
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +15,7 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
+	"siptwin/internal/capture"
 	"siptwin/internal/rtp"
 	"siptwin/internal/sdp"
 )
@@ -76,7 +80,7 @@ func checkRTP(L *lua.LState, n int) *rtp.Session {
 	return nil
 }
 
-// a.rtp:start{ remote_sdp = sdp, local_sdp?, codec?, send = "silence" | "tone" | "echo", rtcp?, rtcp_interval? }
+// a.rtp:start{ remote_sdp = sdp, local_sdp?, codec?, send = "silence" | "tone" | "echo" | "file.wav" | "file.pcap", rtcp?, rtcp_interval? }
 func (e *Env) rtpStart(L *lua.LState) int {
 	session := checkRTP(L, 1)
 	opts := L.CheckTable(2)
@@ -131,16 +135,25 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	if n, err := strconv.ParseUint(event, 10, 7); err == nil && slices.Contains(formats, event) {
 		eventPT = uint8(n)
 	}
-	mode := rtp.Mode(stringOption(L, opts, "send"))
-	switch mode {
-	case "":
-		mode = rtp.Silence
-	case rtp.Silence, rtp.Tone, rtp.Echo:
+	send := cmp.Or(stringOption(L, opts, "send"), string(rtp.Silence))
+	var start func()
+	switch file := e.path(send); strings.ToLower(filepath.Ext(send)) {
+	case ".wav":
+		samples := wavFile(L, file)
+		start = func() { session.Play(dst, pt, eventPT, file, samples) }
+	case ".pcap", ".pcapng":
+		datagrams := pcapFile(L, file)
+		start = func() { session.Replay(dst, pt, eventPT, file, datagrams) }
 	default:
-		L.ArgError(2, `send must be "silence", "tone" or "echo"`)
+		switch mode := rtp.Mode(send); mode {
+		case rtp.Silence, rtp.Tone, rtp.Echo:
+			start = func() { session.Start(dst, pt, eventPT, mode) }
+		default:
+			L.ArgError(2, `send must be "silence", "tone", "echo", a .wav or a .pcap file`)
+		}
 	}
 	interval := rtcpInterval(L, opts)
-	if interval > 0 && mode == rtp.Echo {
+	if interval > 0 && send == string(rtp.Echo) {
 		L.ArgError(2, `use either rtcp or send = "echo"`)
 	}
 	mux := localMedia != nil && hasAttr(media, "rtcp-mux") && hasAttr(localMedia, "rtcp-mux")
@@ -148,9 +161,47 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	if err != nil {
 		e.failNow(L, "rtp:start: "+err.Error())
 	}
-	session.Start(dst, pt, eventPT, mode)
+	start()
 	session.RTCP(rtcpDst, mux, interval)
 	return 0
+}
+
+// path returns where a file the scenario names is: a relative path starts
+// at the scenario's directory, so a scenario and its files move together.
+func (e *Env) path(name string) string {
+	if filepath.IsAbs(name) {
+		return name
+	}
+	return filepath.Join(e.Dir, name)
+}
+
+// wavFile reads the samples of a WAV file.
+func wavFile(L *lua.LState, path string) []int16 {
+	data, err := os.ReadFile(path) // #nosec G304 -- the scenario names the audio it plays
+	if err != nil {
+		L.RaiseError("rtp:start: %v", err)
+	}
+	samples, err := rtp.ParseWAV(data)
+	if err != nil {
+		L.RaiseError("rtp:start: %s: %v", path, err)
+	}
+	return samples
+}
+
+// pcapFile reads every UDP datagram of a capture, timed from the first.
+func pcapFile(L *lua.LState, path string) []rtp.Recorded {
+	datagrams, err := capture.ReadUDP(path)
+	if err != nil {
+		L.RaiseError("rtp:start: %v", err)
+	}
+	if len(datagrams) == 0 {
+		L.RaiseError("rtp:start: %s has no UDP datagram", path)
+	}
+	recorded := make([]rtp.Recorded, len(datagrams))
+	for i, d := range datagrams {
+		recorded[i] = rtp.Recorded{At: d.Time.Sub(datagrams[0].Time), Datagram: d.Payload}
+	}
+	return recorded
 }
 
 // rtcpInterval reads rtcp and rtcp_interval: 0 when the session sends no

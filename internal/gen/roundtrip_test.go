@@ -107,13 +107,18 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) ([]replayLeg, []ca
 	dir := t.TempDir()
 	files := map[string]string{}
 	for side, sutAddrs := range map[string][]string{"test": testSUT, "twin": twinSUT} {
-		code, err := Generate(original, Options{SUT: sutAddrs, Source: "ladder.pcap"})
+		code, media, err := Generate(original, Options{SUT: sutAddrs, Source: "ladder.pcap", Media: side})
 		if err != nil {
 			t.Fatal(err)
 		}
 		files[side] = filepath.Join(dir, side+".lua")
 		if err := os.WriteFile(files[side], []byte(code), 0o644); err != nil {
 			t.Fatal(err)
+		}
+		for name, datagrams := range media {
+			if err := capture.Write(filepath.Join(dir, name), datagrams); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 
@@ -281,6 +286,19 @@ func TestReplay(t *testing.T) {
 		checkACK(t, invite.SIP, ok.SIP, leg.find(t, "1 ACK", 0).SIP)
 		checkDialogRequest(t, ok.SIP, bye.SIP)
 		checkRTP(t, ran, invite, ok, bye, rtp.PCMU)
+		from := audioAddr(t, invite, ok)
+		var sent []capture.Datagram
+		for _, d := range ran {
+			if d.Src == from {
+				sent = append(sent, d)
+			}
+		}
+		if len(sent) != 2 || string(sent[0].Payload) != aliceRTP1 || string(sent[1].Payload) != aliceRTP2 {
+			t.Fatalf("alice sent %d datagrams, want her 2 captured after the 200, as they were", len(sent))
+		}
+		if gap := sent[1].Time.Sub(sent[0].Time); gap < 390*time.Millisecond || gap > 410*time.Millisecond {
+			t.Errorf("alice's datagrams went %v apart, want the captured 400 ms", gap)
+		}
 	})
 	t.Run("late offer", func(t *testing.T) {
 		calls, ran := playBothSides(t, lateOffer, []leg{{test: alice, sut: sut}})

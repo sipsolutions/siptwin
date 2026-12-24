@@ -18,6 +18,15 @@ type packet struct {
 	text     string // a SIP message, or anything else (RTP)
 }
 
+// alice's RTP in basicCall: a packet before the answer, which opens a
+// NAT binding and comes before her rtp:start, then two packets 400 ms
+// apart.
+const (
+	aliceEarly = "\x80\x00\x00\x00\x00\x00\x00\x00\x12\x34\x56\x78\xff\xff"
+	aliceRTP1  = "\x80\x00\x00\x01\x00\x00\x00\xa0\x12\x34\x56\x78\xa9\xa0\xa9\x29"
+	aliceRTP2  = "\x80\x00\x00\x02\x00\x00\x0d\x20\x12\x34\x56\x78\x29\x20\x29\xa9"
+)
+
 // basicCall: alice calls through the SUT, which record-routes; the capture
 // also holds an OPTIONS ping, RTP and a retransmitted 200.
 var basicCall = []packet{
@@ -70,6 +79,7 @@ CSeq: 1 OPTIONS
 Content-Length: N
 
 `},
+	{400, rtpA, rtpSUT, aliceEarly},
 	{1120, sut, alice, `SIP/2.0 200 OK
 Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-a1;rport=5060
 Record-Route: <sip:10.0.0.2;lr>
@@ -101,7 +111,8 @@ CSeq: 1 ACK
 Content-Length: N
 
 `},
-	{1130, rtpA, rtpSUT, "\x80\x00\x00\x01\x00\x00\x00\xa0\x12\x34\x56\x78\xff\xff\xff\xff"},
+	{1130, rtpA, rtpSUT, aliceRTP1},
+	{1530, rtpA, rtpSUT, aliceRTP2},
 	{1600, sut, alice, `SIP/2.0 200 OK
 Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-a1;rport=5060
 Record-Route: <sip:10.0.0.2;lr>

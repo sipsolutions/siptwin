@@ -4,7 +4,7 @@ siptwin tests a SIP server by playing the user agents (UAs) around it. A scenari
 
 It can also turn the pcap of a real call into a scenario to replay.
 
-Scope: SIP over UDP and IPv4, one call per scenario file (with 1 or 2 legs), and G.711 RTP (silence, a tone or an echo) with RTCP. It is made for functional tests, not load tests.
+Scope: SIP over UDP and IPv4, one call per scenario file (with 1 or 2 legs), and G.711 RTP (silence, a tone, a WAV file, captured packets or an echo) with RTCP. It is made for functional tests, not load tests.
 
 
 ## Contents
@@ -267,6 +267,11 @@ siptwin run [flags] file.lua...
       --pcap path       record all SIP and RTP traffic to a pcap file
       --verbose         log full messages, not only their first line
       --timeout 10m     stop the run after this long (default: no limit)
+
+siptwin gen [flags] capture.pcap
+      --sut ip[:port],...  the SUT's addresses in the capture (required)
+  -o, --out base           write the scenario to base.lua, with or without .lua (default: standard output)
+  -m, --media              also save each UA's captured RTP as base_alice_rtp.pcap, for the scenario to send (needs -o)
 ```
 
 The files run one after another. Ctrl-C or `--timeout` stops the file that runs, and the files after it are counted as not run.
@@ -291,7 +296,9 @@ The generated scenario:
 - ends with `expect_none(500)` on the first UA and `expect_none(0)` on the other, which checks what reached it during that wait, so an extra message from the SUT fails the test;
 - answers 401 and 407 challenges when run with `-v password=...`.
 
-The generated scenario sends G.711 silence to the live peer address and port of the first audio stream accepted by both sides. The captured SDP directions determine which UA sends, including during early media, hold and resume. Late offers can be answered in ACK or PRACK (RFC 3262). The generator leaves out captured RTP payloads.
+The generated scenario sends RTP to the live peer address and port of the first audio stream accepted by both sides. The captured SDP directions determine which UA sends, including during early media, hold and resume. Late offers can be answered in ACK or PRACK (RFC 3262).
+
+With `-m`, each UA sends the RTP it sent in the capture: `siptwin gen --sut 10.0.0.2 -m -o call call.pcap` writes `call.lua`, `call_alice_rtp.pcap` and `call_bob_rtp.pcap`, side by side. Each file holds the datagrams the UA sent from the audio address of its SDP, from its first `rtp:start` on, RFC 4733 events included. The scenario sends them as they are, each at its captured time after the first, and nothing in between or after, so the call must negotiate the captured payload types. Without `-m`, the UAs send silence. The media files hold the captured voice, so they are as sensitive as the capture.
 
 A reply that echoes an `X-` header reads it from the live request. Settings such as `Accept-Language` and `Max-Forwards` retain their captured values.
 
@@ -305,7 +312,7 @@ The top of the file lists the addresses that `-v` can change: `a` and `b` for th
 - **Destination.** Requests are sent to the UA's `remote`, whatever their Request-URI and Route headers; responses are sent to the source address of the request they answer. The `to = "ip[:port]"` option overrides the destination.
 - **Retransmissions.** Over UDP, the first retry comes after `t1`. The interval doubles until the UA has waited 64 times `t1`. An INVITE stops on any response. Other requests and INVITE final responses use a maximum interval of `t2` and stop on a final response or ACK, respectively. After a provisional response, a non-INVITE request repeats every `t2`. A reliable provisional response (RFC 3262) repeats until the matching PRACK or a final response to that INVITE in the same dialog.
 - **Duplicates.** The UA answers copies from the SUT with its cached response or ACK. The log marks resent messages with `(retransmission)`. With `auto_retransmit = false`, the UA sends each message once and copies reach `expect` with `m.retransmission` set.
-- **Dialog routing.** If the first route URI lacks `lr`, the UA puts that URI in the Request-URI and the remote target in the last Route header (RFC 3261 section 12.2.1.1). The UDP destination still follows `remote` or `to`.
+- **Dialog routing.** Requests within a dialog carry the remote target in the Request-URI and the route set in Route headers: every proxy is taken for a loose router, and strict routing (RFC 3261 section 12.2.1.1) is unsupported. The UDP destination still follows `remote` or `to`.
 - **Automatic answers.** A UA answers OPTIONS pings outside a dialog with 200, even while the script sleeps, unless `auto_options = false`. These answers appear in the log with `(answered 200 automatically)` and the pings never reach `expect`. Requests within a dialog, such as INFO, NOTIFY, UPDATE or a session refresh, always reach the script.
 - **Stray messages.** Late messages that belong to no test, such as those of an earlier file, are logged and ignored.
 - **Calls left up.** When a file fails or stops, siptwin drains queued messages and rejects pending incoming INVITEs with 487. It waits for the SUT's ACK of a failure response to an incoming INVITE, so the ACK appears in the log, for at most the one second the cleanup takes. It cancels a pending outgoing INVITE only after a provisional response such as 100 Trying or 180 Ringing. If no response arrived, it moves on without waiting.
@@ -380,10 +387,10 @@ Choose one body option. Use `sdp` for an SDP object or template, or `body` for a
 | `sdp.answer(offer, {ip, port})` | Accepts the first audio stream with a non-zero port and PCMA or PCMU. Prefers PCMA on that stream, includes telephone-event when offered, and declines the other streams. |
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
 | `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | Edits one media section. Setting a direction with `set_attr` replaces any existing `sendrecv`, `sendonly`, `recvonly` or `inactive` in that section. |
-| `a.rtp:start{ remote_sdp = sdp, local_sdp, codec, send, rtcp, rtcp_interval }` | Selects the same audio stream as `sdp.answer` by default. `remote_sdp` is the other side's SDP, which gives the destination. With `local_sdp`, pairs the local and remote media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default), `"tone"` or `"echo"`, which sends back each datagram received on the RTP or RTCP port, RTP or not, unchanged and as it arrives. Only RTP counts in the RTP stats. For `rtcp` and `rtcp_interval`, see RTCP below. |
+| `a.rtp:start{ remote_sdp = sdp, local_sdp, codec, send, rtcp, rtcp_interval }` | Selects the same audio stream as `sdp.answer` by default. `remote_sdp` is the other side's SDP, which gives the destination. With `local_sdp`, pairs the local and remote media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default), `"tone"`, `"echo"`, which sends back each datagram received on the RTP or RTCP port, RTP or not, unchanged and as it arrives, or the path of a `.wav` or `.pcap` file, relative to the scenario's directory. Only RTP counts in the RTP stats. A `.wav` file holds 8 kHz mono audio in 16-bit PCM, A-law or mu-law, sent in the selected codec, then silence. A `.pcap` or `.pcapng` file is sent datagram by datagram: every UDP datagram as it is, each at its time after the first, and nothing in between or after. A file keeps its own clock from its first `start`: what comes due while the stream is stopped, or a WAV frame due during DTMF, is skipped, and starting again with the same file resumes it at the current time. Another format is an error. For `rtcp` and `rtcp_interval`, see RTCP below. |
 | `a.rtp:stop()` | Stops sending. Receiving and counting continue. |
 | `a.rtp:stats()` | Returns `{sent, received, lost, src, payload_types, digits, rtcp}`. `payload_types[8]` counts received PCMA packets. A payload type that never arrived counts as 0. |
-| `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"` or `"tone"`, to an SDP with telephone-event. |
+| `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"`, `"tone"` or a WAV file, to an SDP with telephone-event. |
 
 `digits` lists received DTMF digits such as `"12#"` in arrival order, each event once per source and RTP timestamp. Only complete reports matching the telephone-event payload type in the SDP passed to `start` contribute digits. Packets received before `start` or with a different payload type still count in `payload_types`.
 

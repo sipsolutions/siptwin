@@ -49,9 +49,13 @@ func TestGenerate(t *testing.T) {
 	}{
 		{"late offer", lateOffer, Options{SUT: []string{sut}}, []string{
 			"alice:ack(alice_invite, alice_200_invite,",
-			"local_sdp = alice_ack.sdp",
+			`local_sdp = alice_ack.sdp, send = "silence" }`,
 			"sleep(1000)", "alice.rtp:stop()",
 			"alice:expect_none(500)",
+		}},
+		{"captured RTP", basicCall, Options{SUT: []string{sut}, Media: "call"}, []string{
+			"-- alice sends call_alice_rtp.pcap beside this file: the RTP it sent in the\n-- capture, as it was and at its times.",
+			`local_sdp = alice_invite.sdp, send = "call_alice_rtp.pcap" }`,
 		}},
 		{"offer in reliable 183", prackAnswer, Options{SUT: []string{sut}}, []string{
 			`RAck: {{alice_183_invite:header("RSeq")}} {{alice_183_invite.cseq}} INVITE`,
@@ -75,7 +79,7 @@ func TestGenerate(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Generate(ladderDatagrams(tt.ladder), tt.opts)
+			got, _, err := Generate(ladderDatagrams(tt.ladder), tt.opts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -93,13 +97,34 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+// TestMedia checks the media file of gen -m: the datagrams alice sent
+// from the audio address of her SDP, as captured, from her first
+// rtp:start on, and none without -m.
+func TestMedia(t *testing.T) {
+	datagrams := ladderDatagrams(basicCall)
+	_, files, err := Generate(datagrams, Options{SUT: []string{sut}, Media: "call"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range files["call_alice_rtp.pcap"] {
+		got = append(got, string(d.Payload))
+	}
+	if want := []string{aliceRTP1, aliceRTP2}; len(files) != 1 || !slices.Equal(got, want) {
+		t.Errorf("%d files, alice's holding %q, want %q", len(files), got, want)
+	}
+	if _, files, _ := Generate(datagrams, Options{SUT: []string{sut}}); len(files) != 0 {
+		t.Errorf("%d media files without Media", len(files))
+	}
+}
+
 func TestExtract(t *testing.T) {
 	msgs := Extract(ladderDatagrams(basicCall))
 	var frames []int
 	for _, m := range msgs {
 		frames = append(frames, m.Frame)
 	}
-	want := []int{1, 2, 3, 5, 6, 9, 10}
+	want := []int{1, 2, 3, 6, 7, 11, 12}
 	if !slices.Equal(frames, want) {
 		t.Errorf("extracted frames %v, want %v after filtering OPTIONS, RTP and retransmissions", frames, want)
 	}
@@ -115,11 +140,11 @@ func TestErrors(t *testing.T) {
 		{[]string{"nowhere"}, "is not an IPv4"},
 		{[]string{"10.0.0.9:5060"}, "no message goes to or from the SUT"},
 	} {
-		if _, err := Generate(datagrams, Options{SUT: c.sut}); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, _, err := Generate(datagrams, Options{SUT: c.sut}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("--sut %v: got %v, want an error containing %q", c.sut, err, c.want)
 		}
 	}
-	if _, err := Generate(nil, Options{SUT: []string{sut}}); err == nil {
+	if _, _, err := Generate(nil, Options{SUT: []string{sut}}); err == nil {
 		t.Error("an empty capture must be an error")
 	}
 }

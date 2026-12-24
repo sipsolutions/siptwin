@@ -17,6 +17,7 @@ import (
 type Options struct {
 	SUT    []string // the SUT's addresses in the capture: "ip:port", or "ip" for any port
 	Source string   // the capture's file name, for the header comment
+	Media  string   // the scenario's base name, "call" for call_alice_rtp.pcap beside it; "" sends silence
 }
 
 // minSleep is the smallest gap reproduced with sleep(); shorter gaps are
@@ -33,19 +34,26 @@ const defaultTimeout = 5 * time.Second
 const quietEnd = 500 * time.Millisecond
 
 // Generate writes the scenario that plays every endpoint of the capture
-// except the SUT.
-func Generate(datagrams []capture.Datagram, opts Options) (string, error) {
+// except the SUT. With opts.Media, it also returns the media files the
+// scenario sends: by name, the datagrams to write beside it.
+func Generate(datagrams []capture.Datagram, opts Options) (string, map[string][]capture.Datagram, error) {
 	sut, err := parseSUT(opts.SUT)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	msgs := Extract(datagrams)
 	if len(msgs) == 0 {
-		return "", errors.New("the capture has no SIP call (no INVITE)")
+		return "", nil, errors.New("the capture has no SIP call (no INVITE)")
 	}
 	uaList, steps, skipped, err := buildSteps(msgs, sut)
 	if err != nil {
-		return "", err
+		return "", nil, err
+	}
+	collectRTP(datagrams, steps)
+	for _, a := range uaList {
+		if opts.Media != "" && len(a.rtp) > 0 {
+			a.media = fmt.Sprintf("%s_%s_rtp.pcap", opts.Media, a.name)
+		}
 	}
 	g := &generator{
 		uaList:  uaList,
@@ -54,7 +62,15 @@ func Generate(datagrams []capture.Datagram, opts Options) (string, error) {
 		start:   steps[0].msg.Time,
 	}
 	code := g.generate()
-	return g.write(opts.Source, code), nil
+	files := map[string][]capture.Datagram{}
+	for _, a := range uaList {
+		if a.media != "" && !a.flow.firstStart.IsZero() {
+			files[a.media] = a.rtp
+		} else {
+			a.media = ""
+		}
+	}
+	return g.write(opts.Source, code), files, nil
 }
 
 type generator struct {
@@ -391,6 +407,12 @@ func (g *generator) write(source string, codes []stepCode) string {
 	for _, a := range g.uaList {
 		if a.flow.authorizes {
 			fmt.Fprintf(&b, "--\n-- %s answers digest challenges: pass -v password=...\n", a.name)
+		}
+	}
+	for _, a := range g.uaList {
+		if a.media != "" {
+			fmt.Fprintf(&b, "--\n-- %s sends %s beside this file: the RTP it sent in the\n"+
+				"-- capture, as it was and at its times.\n", a.name, a.media)
 		}
 	}
 	if len(g.skipped) > 0 {

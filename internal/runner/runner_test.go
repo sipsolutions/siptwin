@@ -3,13 +3,18 @@ package runner
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"siptwin/internal/capture"
 )
 
 // runLua runs a script and returns its result and log.
@@ -381,7 +386,8 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"codec", `alice.rtp:start { remote_sdp = target, codec = false }`, "codec must be a string or number"},
 		{"local_sdp", `alice.rtp:start { remote_sdp = target, local_sdp = false }`, "local_sdp must be an SDP object"},
 		{"send", `alice.rtp:start { remote_sdp = target, send = false }`, "send must be a string"},
-		{"send value", `alice.rtp:start { remote_sdp = target, send = "loud" }`, `send must be "silence", "tone" or "echo"`},
+		{"send value", `alice.rtp:start { remote_sdp = target, send = "loud" }`, `send must be "silence", "tone", "echo", a .wav or a .pcap file`},
+		{"send file", `alice.rtp:start { remote_sdp = target, send = "missing.wav" }`, "missing.wav: no such file"},
 		{"rtcp", `alice.rtp:start { remote_sdp = target, rtcp = "yes" }`, `rtcp must be true or false, got "yes"`},
 		{"rtcp_interval alone", `alice.rtp:start { remote_sdp = target, rtcp_interval = 100 }`, "rtcp_interval requires rtcp"},
 		{"rtcp_interval", `alice.rtp:start { remote_sdp = target, rtcp = true, rtcp_interval = 10 }`, "rtcp_interval must be at least 20, got 10"},
@@ -1057,6 +1063,111 @@ alice.rtp:start { remote_sdp = peer, local_sdp = mine }`, Fail, "no common PCMU 
 				t.Errorf("missing %q in log:\n%s", c.want, log)
 			}
 		})
+	}
+}
+
+// wavFile returns a WAV file of 16-bit PCM samples, 8 kHz mono.
+func wavFile(samples []int16) []byte {
+	le16, le32 := binary.LittleEndian.AppendUint16, binary.LittleEndian.AppendUint32
+	b := append(le32([]byte("RIFF"), uint32(36+2*len(samples))), "WAVEfmt "...)
+	b = le16(le16(le32(b, 16), 1), 1)
+	b = le16(le16(le32(le32(b, 8000), 16000), 2), 16)
+	b = le32(append(b, "data"...), uint32(2*len(samples)))
+	for _, v := range samples {
+		b = le16(b, uint16(v))
+	}
+	return b
+}
+
+// TestRTPSendFile checks send with a file, whose relative path starts at
+// the scenario's directory: a WAV file goes in the negotiated codec, then
+// silence; a pcap goes datagram by datagram, as they are, at their times.
+// A file that cannot be read is an ERROR.
+func TestRTPSendFile(t *testing.T) {
+	dir := t.TempDir()
+	cycle := []int16{0, 5657, 8000, 5657, 0, -5657, -8000, -5657}
+	for name, data := range map[string][]byte{
+		"tone.wav": wavFile(slices.Repeat(cycle, 20)),
+		"bad.wav":  []byte("RIFX"),
+		"bad.pcap": []byte("not a capture"),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src, dst := netip.MustParseAddrPort("192.0.2.1:4000"), netip.MustParseAddrPort("192.0.2.2:4000")
+	captured := []capture.Datagram{
+		{Time: time.Unix(1000, 0), Src: src, Dst: dst, Payload: []byte("\x80\x08\x00\x01 an RTP header and payload")},
+		{Time: time.Unix(1000, 100e6), Src: src, Dst: dst, Payload: []byte("not RTP, 100 ms later")},
+	}
+	if err := capture.Write(filepath.Join(dir, "call.pcap"), captured); err != nil {
+		t.Fatal(err)
+	}
+	type arrival struct {
+		datagram []byte
+		at       time.Time
+	}
+	run := func(send string) (Result, string, []arrival) {
+		peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { peer.Close() })
+		var got []arrival
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				buf := make([]byte, 1500)
+				if err := peer.SetReadDeadline(time.Now().Add(300 * time.Millisecond)); err != nil {
+					return
+				}
+				n, err := peer.Read(buf)
+				if err != nil {
+					return
+				}
+				got = append(got, arrival{buf[:n], time.Now()})
+			}
+		}()
+		file := filepath.Join(dir, "test.lua")
+		code := fmt.Sprintf(`
+local a = ua { name = "alice", bind = "127.0.0.1:0" }
+a.rtp:start { remote_sdp = sdp.parse("c=IN IP4 127.0.0.1\nm=audio %d RTP/AVP 8\n"), send = %q }
+sleep(150)
+`, peer.LocalAddr().(*net.UDPAddr).Port, send)
+		if err := os.WriteFile(file, []byte(code), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var log bytes.Buffer
+		res := New(Options{Log: &log}).Run(t.Context(), file)
+		<-done
+		return res, log.String(), got
+	}
+
+	res, log, got := run("tone.wav")
+	wantStatus(t, res, log, Pass)
+	tone, silence := bytes.Repeat([]byte{0xd5, 0x83, 0x8a, 0x83, 0xd5, 0x03, 0x0a, 0x03}, 20), bytes.Repeat([]byte{0xd5}, 160)
+	for i, want := range [][]byte{tone, silence} {
+		if i >= len(got) || len(got[i].datagram) != 172 || !bytes.Equal(got[i].datagram[12:], want) {
+			t.Fatalf("packet %d of %d: want 12 bytes of header and % x...", i+1, len(got), want[:8])
+		}
+	}
+
+	res, log, got = run("call.pcap")
+	wantStatus(t, res, log, Pass)
+	if len(got) != 2 || string(got[0].datagram) != string(captured[0].Payload) || string(got[1].datagram) != string(captured[1].Payload) {
+		t.Fatalf("sent %d datagrams, want the 2 captured, as they are", len(got))
+	}
+	if gap := got[1].at.Sub(got[0].at); gap < 90*time.Millisecond || gap > 110*time.Millisecond {
+		t.Errorf("datagrams %v apart, want the captured 100 ms", gap)
+	}
+
+	for name, want := range map[string]string{"bad.wav": "bad.wav: not a WAV file", "bad.pcap": "bad.pcap: "} {
+		res, log, _ = run(name)
+		wantStatus(t, res, log, Error)
+		if !strings.Contains(res.Err, want) {
+			t.Errorf("error %q, want %q", res.Err, want)
+		}
 	}
 }
 

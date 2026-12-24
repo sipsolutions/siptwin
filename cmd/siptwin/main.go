@@ -220,7 +220,10 @@ func genCommand(args []string, stdout, stderr io.Writer) int {
 	fs := pflag.NewFlagSet("siptwin gen", pflag.ContinueOnError)
 	sut := fs.StringSlice("sut", nil, "SUT addresses in the capture (required); comma-separated:\n"+
 		"ip[:port]; ip alone matches all its ports")
-	out := fs.StringP("out", "o", "", "output file (default: standard output)")
+	out := fs.StringP("out", "o", "", "base name of the output: the scenario goes to BASE.lua\n"+
+		"(default: standard output)")
+	media := fs.BoolP("media", "m", false, "also save the captured RTP of each UA as BASE_UA_rtp.pcap,\n"+
+		"for the scenario to send; needs -o (default: silence)")
 	if code, ok := parseFlags(fs, args, stderr); !ok {
 		return code
 	}
@@ -228,31 +231,52 @@ func genCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "siptwin gen: want one capture file")
 		return exitError
 	}
-	if err := generate(fs.Arg(0), *out, gen.Options{SUT: *sut}, stdout); err != nil {
+	if err := generate(fs.Arg(0), *out, *media, gen.Options{SUT: *sut}, stdout); err != nil {
 		fmt.Fprintln(stderr, "siptwin gen:", err)
 		return exitError
 	}
 	return exitPass
 }
 
-// generate writes the scenario of the capture at path to out, or to stdout
-// when out is "".
-func generate(path, out string, opts gen.Options, stdout io.Writer) error {
+// generate writes the scenario of the capture at path to base.lua, or to
+// stdout when base is "", and with media the captured RTP it sends to
+// base_<ua>_rtp.pcap. The media goes first, so that no scenario names
+// missing media.
+func generate(path, base string, media bool, opts gen.Options, stdout io.Writer) error {
+	if media && base == "" {
+		return errors.New("-m needs -o, whose base name the media files take")
+	}
 	datagrams, err := capture.ReadUDP(path)
 	if err != nil {
 		return err
 	}
+	base = strings.TrimSuffix(base, ".lua")
 	opts.Source = filepath.Base(path)
-	code, err := gen.Generate(datagrams, opts)
+	if media {
+		opts.Media = filepath.Base(base)
+	}
+	code, files, err := gen.Generate(datagrams, opts)
 	if err != nil {
 		return err
 	}
-	if out == "" {
+	if base == "" {
 		_, err = io.WriteString(stdout, code)
 		return err
 	}
-	if err := checkOutput(out, path); err != nil {
-		return err
+	out := base + ".lua"
+	outputs := []string{out}
+	for name := range files {
+		outputs = append(outputs, filepath.Join(filepath.Dir(base), name))
+	}
+	for _, file := range outputs {
+		if err := checkOutput(file, path); err != nil {
+			return err
+		}
+	}
+	for name, datagrams := range files {
+		if err := capture.Write(filepath.Join(filepath.Dir(base), name), datagrams); err != nil {
+			return err
+		}
 	}
 	return os.WriteFile(out, []byte(code), 0o644) // #nosec G306 -- a scenario is source code, meant to be shared
 }

@@ -1,8 +1,14 @@
 package gen
 
 import (
+	"cmp"
 	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
 
+	"siptwin/internal/capture"
 	"siptwin/internal/sdp"
 )
 
@@ -42,8 +48,40 @@ func rtpAfter(s *step) []string {
 		return rtpStop(s)
 	}
 	s.ua.flow.rtpStarted = true
+	if a := s.ua; a.flow.firstStart.IsZero() {
+		a.flow.firstStart = s.msg.Time
+		a.rtp = slices.DeleteFunc(a.rtp, func(d capture.Datagram) bool { return d.Time.Before(s.msg.Time) })
+		if len(a.rtp) == 0 {
+			a.media = ""
+		}
+	}
 	peer.used, local.used = true, true
-	return []string{fmt.Sprintf("%s.rtp:start { remote_sdp = %s.sdp, local_sdp = %s.sdp, send = \"silence\" }", s.ua.name, peer.name, local.name)}
+	send := cmp.Or(s.ua.media, "silence")
+	return []string{fmt.Sprintf("%s.rtp:start { remote_sdp = %s.sdp, local_sdp = %s.sdp, send = %s }", s.ua.name, peer.name, local.name, luaQuote(send))}
+}
+
+// collectRTP gives each UA the datagrams it sent in the capture from
+// the audio addresses of its own SDP: RTP of every payload type,
+// telephone-events included, and RTCP when multiplexed.
+func collectRTP(datagrams []capture.Datagram, steps []*step) {
+	sources := map[netip.AddrPort]*uaInfo{}
+	for _, s := range steps {
+		if !s.sent || !s.msg.SIP.HasSDP() {
+			continue
+		}
+		desc := sdp.Parse(string(s.msg.SIP.Body))
+		for _, m := range desc.Media {
+			addr, err := netip.ParseAddrPort(net.JoinHostPort(desc.Connection(m), strconv.Itoa(m.Port())))
+			if m.Kind() == "audio" && m.Port() != 0 && err == nil {
+				sources[addr] = s.ua
+			}
+		}
+	}
+	for _, d := range datagrams {
+		if a := sources[d.Src]; a != nil {
+			a.rtp = append(a.rtp, d)
+		}
+	}
 }
 
 // offerOf returns the SDP offer answered by s, in either direction

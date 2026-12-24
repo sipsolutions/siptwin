@@ -77,6 +77,7 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 	defer L.Close()
 	L.SetContext(ctx)
 	env := &script.Env{
+		Dir:        filepath.Dir(file),
 		Vars:       r.opts.Vars,
 		OldCallIDs: r.oldCallIDs,
 		Tap:        r.opts.Tap,

@@ -36,16 +36,17 @@ type dtmfSend struct {
 
 // DTMF sends digits (0-9, *, #, A-D) as RFC 4733 telephone-events, in
 // place of the audio. Each digit lasts duration, and pause separates two
-// digits, with audio meanwhile. The repeats of a digit's end packet take
-// the first 40 ms of the pause, so a pause is at least 40 ms.
+// digits, with audio meanwhile: the events replace the frames of a WAV file
+// due during a digit. The repeats of a digit's end packet take the first
+// 40 ms of the pause, so a pause is at least 40 ms.
 //
 // DTMF returns a channel that is closed once the last packet is sent.
 func (s *Session) DTMF(digits string, duration, pause time.Duration) (<-chan struct{}, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
-	case !s.sending || s.mode == Echo:
-		return nil, errors.New("start the stream first, with silence or tone")
+	case !s.sending || s.mode == Echo || s.mode == Replay:
+		return nil, errors.New("start the stream first, with silence, tone or a WAV file")
 	case s.eventPT == 0:
 		return nil, errors.New("the SDP has no telephone-event")
 	case digits == "":
@@ -72,13 +73,14 @@ func (s *Session) DTMF(digits string, duration, pause time.Duration) (<-chan str
 	return s.dtmf.done, nil
 }
 
-// sendDTMFLocked sends one event packet or one tick of audio between
-// digits. The audio clock advances even while the event timestamp stays put.
-func (s *Session) sendDTMFLocked() {
+// sendDTMFLocked sends one event packet or, between digits, the audio
+// of this tick. The audio clock advances even while the event timestamp
+// stays put.
+func (s *Session) sendDTMFLocked(audio []byte) {
 	d := s.dtmf
 	if d.audioLeft > 0 {
 		d.audioLeft--
-		s.sendAudioLocked(payload(s.mode, s.pt))
+		s.sendAudioLocked(audio)
 		return
 	}
 	if d.sent == 0 {

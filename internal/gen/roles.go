@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"siptwin/internal/capture"
 )
 
 // sutAddrs are the SUT's addresses. A zero port matches any port.
@@ -38,9 +40,11 @@ func (s sutAddrs) has(ap netip.AddrPort) bool {
 
 // uaInfo is an endpoint siptwin plays.
 type uaInfo struct {
-	name   string         // "alice" or "bob"
-	addr   netip.AddrPort // its address in the capture
-	remote netip.AddrPort // the SUT address it talked to
+	name   string             // "alice" or "bob"
+	addr   netip.AddrPort     // its address in the capture
+	remote netip.AddrPort     // the SUT address it talked to
+	media  string             // the pcap of its captured RTP, or "" for silence
+	rtp    []capture.Datagram // what it sent from the audio addresses of its SDP
 	flow   *flow
 }
 

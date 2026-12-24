@@ -91,7 +91,7 @@ func TestEcho(t *testing.T) {
 	a := newSession(t)
 	dst, receive := receiver(t)
 	a.Start(dst, PCMU, 101, Echo)
-	if _, err := a.DTMF("1", 100*time.Millisecond, 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "silence or tone") {
+	if _, err := a.DTMF("1", 100*time.Millisecond, 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "silence, tone or a WAV file") {
 		t.Errorf("DTMF during an echo: got %v", err)
 	}
 	peer, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(loopback, uint16(a.Port()))))

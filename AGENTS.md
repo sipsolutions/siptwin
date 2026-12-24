@@ -38,8 +38,9 @@ header or SDP line, and deliberately send unusual messages.
   runnable on loopback without an external SUT.
 - Use synthetic data. Never commit customer captures or their identifying
   details. Generated Lua, verbose logs, SIP headers and SDP can all contain
-  addresses, phone numbers and credentials. `local/` holds SUT configurations,
-  their scenarios and notes, and is ignored for that reason.
+  addresses, phone numbers and credentials, and the media files of `gen -m`
+  hold the captured voice. `local/` holds SUT configurations, their
+  scenarios and notes, and is ignored for that reason.
 
 ### Build and verify
 
@@ -110,8 +111,8 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
 - Keep the subcommand switch, separate `pflag.FlagSet` values and interspersed
   flags. Top-level `-v` prints the version. Load `--vars` before subcommand
   `-v`, skip blank and comment lines, split on the first `=`, trim each side
-  and let later string values win. Protect inputs from `--pcap` and `gen -o`,
-  including hard links and symlinks.
+  and let later string values win. Protect inputs from `--pcap`, `gen -o`
+  and the media files of `gen -m`, including hard links and symlinks.
 - Reuse one `runner.Runner`. Give each file a fresh Lua state and `script.Env`.
   Only the script goroutine accesses Lua. Keep calls blocking. Return and
   print a result for each file, including unreadable files, then a summary.
@@ -253,7 +254,15 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   lifetime and guard state and statistics with the mutex. Receive before
   start and after stop. Repeated starts update destinations, payload
   types, mode and reports.
-- Send silence or a 1 kHz tone in 20 ms frames of 160 samples. An echo
+- Send silence, a 1 kHz tone or a WAV file in 20 ms frames of 160
+  samples, or replay a pcap. Read files from the scenario's directory when
+  relative and raise ERROR on any other format. Play 8 kHz mono WAV (16-bit PCM, A-law or mu-law)
+  in the selected codec, then silence. Replay every UDP datagram of a pcap
+  from the RTP port as it is, each at its time after the first, nothing in
+  between or after, counted in `sent` but not in SRs, with DTMF refused.
+  A file keeps its clock from its first start: skip what comes due while
+  stopped and WAV frames due during a digit, and resume at the current
+  time on a repeated start with the same file. An echo
   sends each datagram received on either port whole and unchanged as it
   arrives, RTP or not, to the started RTP or RTCP destination, and nothing
   else. Only RTP counts in the RTP statistics. Count loss per SSRC and every payload type,
@@ -307,6 +316,10 @@ the rules below: a literal the author can edit beats a guessed reference.
    when above 5000 ms. Follow offer/answer, including early media, late offers,
    hold and resume. Stop on disabled audio, BYE or cancelled or failed initial
    INVITE. Ignore SDP on 300 and above. Failed re-INVITEs keep existing media.
+   With `-m`, write the datagrams each UA sent from an audio address of its
+   own SDP, from its first `rtp:start` on, to `<base>_<ua>_rtp.pcap` beside
+   `<base>.lua`, and send it by that name in every `rtp:start` of that UA.
+   Otherwise send silence.
 7. Emit deterministic frame order, integer milliseconds, capture basename and
    step comments. Name only referenced messages. Escape captured `{{` and
    choose safe Lua long brackets. End with `expect_none(500)` on the first
@@ -340,10 +353,11 @@ the rules below: a literal the author can edit beats a guessed reference.
 
 ## Current limits
 
-Multipart SDP, codecs beyond PCMA and PCMU, and replay of captured RTP
-payloads are unsupported. RTCP has no XR (RFC 3611), feedback (RFC 4585),
-reduced size (RFC 5506) or random spread of the interval. `gen` sends
-silence in place of captured audio and telephone events. Digest has no
+Multipart SDP and codecs beyond PCMA and PCMU are unsupported, and WAV
+files are 8 kHz mono. A replayed pcap keeps its payload types, SSRC and
+sequence numbers, so the call must negotiate the captured codecs. RTCP has
+no XR (RFC 3611), feedback (RFC 4585), reduced size (RFC 5506) or random
+spread of the interval. Digest has no
 `-sess` algorithms, auth-int or AKA. The request builders take every proxy
 for a loose router: strict routing (RFC 3261 section 12.2.1.1) is
 unsupported. `gen` writes BYE, PRACK and re-INVITE
@@ -352,8 +366,7 @@ across legs stay literal.
 
 Possible extensions include TCP, TLS and WebSocket. Load testing, a terminal
 UI and SIPp XML migration are outside the functional testing scope. Also out
-of scope: IPv6, media beyond G.711 (other codecs and RTP replayed from a
-capture), Digest `-sess`, auth-int and AKA, a built-in responder, a handler
+of scope: IPv6, media beyond G.711 (other codecs), Digest `-sess`, auth-int and AKA, a built-in responder, a handler
 for unexpected requests outside a call, optional waits in `expect`,
 automatic answers within a call (session timer negotiation included), data
 flow across legs, the dialog helpers in generated scenarios, SIPp-style

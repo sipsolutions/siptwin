@@ -1,13 +1,15 @@
 // Package rtp is siptwin's "level 1" media: a pair of UDP sockets, for RTP
 // and RTCP (RFC 3550 section 11). It sends a 20 ms G.711 packet every 20 ms
-// (silence or a 1 kHz tone) or sends back each datagram it receives, sends
-// DTMF as RFC 4733 telephone-events (dtmf.go), counts the packets it
-// receives per payload type, decodes the DTMF digits among them, and sends
-// and reads RTCP reports (rtcp.go), on the RTP port with rtcp-mux.
+// (silence, a 1 kHz tone or a WAV file, wav.go), sends captured
+// datagrams as they are with their timing (replay.go) or sends back each
+// datagram it receives, sends DTMF as RFC 4733 telephone-events
+// (dtmf.go), counts the packets it receives per payload type, decodes the
+// DTMF digits among them, and sends and reads RTCP reports (rtcp.go), on
+// the RTP port with rtcp-mux.
 //
 // Three goroutines run for the session's lifetime: a reader per socket,
 // which also sends back the datagrams of an echo, and a ticker that sends
-// silence, tone, DTMF and reports while they are due. A mutex guards the
+// audio, DTMF and reports while they are due. A mutex guards the
 // sending state and the statistics.
 package rtp
 
@@ -30,8 +32,10 @@ type Mode string
 
 const (
 	Silence Mode = "silence"
-	Tone    Mode = "tone" // 1 kHz
-	Echo    Mode = "echo" // each received datagram, RTP or not, unchanged, as it arrives
+	Tone    Mode = "tone"   // 1 kHz
+	Echo    Mode = "echo"   // each received datagram, RTP or not, unchanged, as it arrives
+	WAV     Mode = "wav"    // the samples given to Play, on their own clock, then silence
+	Replay  Mode = "replay" // the datagrams given to Replay, as they are, at their times
 )
 
 // Payload types siptwin can send.
@@ -69,6 +73,10 @@ type Session struct {
 	pt        uint8
 	eventPT   uint8 // the payload type of telephone-event; 0 when there is none
 	mode      Mode
+	file      string  // the file of mode WAV or Replay
+	samples   []int16 // the samples of a WAV file
+	played    int     // the samples due so far, sent or not
+	replays   int     // Replay calls that started a file, to end the older ones
 	sending   bool
 	ssrc      uint32
 	seq       uint16
@@ -174,8 +182,28 @@ func (s *Session) Port() int { return int(s.local.Port()) }
 func (s *Session) Start(dst netip.AddrPort, pt, eventPT uint8, mode Mode) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.startLocked(dst, pt, eventPT, mode)
+}
+
+// Play starts as Start does, sending the 8 kHz samples of file, then
+// silence. The file runs on its own clock from its first start, so each
+// 20 ms frame goes at its time: the frames due while the session is
+// stopped or sends DTMF are skipped. Playing the file the session plays
+// already resumes it at the current time.
+func (s *Session) Play(dst netip.AddrPort, pt, eventPT uint8, file string, samples []int16) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mode != WAV || s.file != file {
+		s.file, s.samples, s.played = file, samples, 0
+	}
+	s.startLocked(dst, pt, eventPT, WAV)
+}
+
+// startLocked sends from the next tick on. The first packet after a stop
+// starts a talkspurt, with the marker bit.
+func (s *Session) startLocked(dst netip.AddrPort, pt, eventPT uint8, mode Mode) {
 	if !s.sending {
-		s.marker = true // the first packet of a talkspurt
+		s.marker = true
 	}
 	s.dst, s.pt, s.eventPT, s.mode, s.sending = dst, pt, eventPT, mode, true
 }
@@ -245,19 +273,31 @@ func (s *Session) tick() {
 }
 
 // tickLocked sends what is due every 20 ms: the next DTMF step while
-// digits are queued, else silence or tone while the session sends them,
-// and a report when one is due.
+// digits are queued, else audio while the session sends it, and a report
+// when one is due.
 func (s *Session) tickLocked(now time.Time) {
+	audio := s.audioLocked()
 	if s.dtmf != nil {
-		s.sendDTMFLocked()
-	} else if s.sending && s.mode != Echo {
-		s.sendAudioLocked(payload(s.mode, s.pt))
+		s.sendDTMFLocked(audio)
+	} else if s.sending && s.mode != Echo && s.mode != Replay {
+		s.sendAudioLocked(audio)
 	}
 	s.reportDueLocked(now)
 }
 
-// sendAudioLocked sends 20 ms of silence or tone. The timestamp then
-// moves on by its samples.
+// audioLocked returns the audio due at this tick: silence, tone, or the
+// file's next frame while some are left.
+func (s *Session) audioLocked() []byte {
+	if s.mode != WAV || s.played >= len(s.samples) {
+		return payload(s.mode, s.pt)
+	}
+	frame := s.samples[s.played:min(s.played+samplesPerPacket, len(s.samples))]
+	s.played += samplesPerPacket
+	return encode(frame, s.pt)
+}
+
+// sendAudioLocked sends 20 ms of audio. The timestamp then moves on by
+// its samples.
 func (s *Session) sendAudioLocked(body []byte) {
 	s.sendLocked(s.pt, s.marker, s.timestamp, body)
 	s.timestamp += uint32(len(body)) // #nosec G115 -- one datagram; G.711 has one byte per sample
@@ -288,9 +328,9 @@ func (s *Session) sendLocked(pt uint8, marker bool, timestamp uint32, body []byt
 	}
 }
 
-// echoLocked sends a received datagram from conn to dst as it is, RTP or
-// not: same bytes and timing. It reports whether the datagram went out.
-func (s *Session) echoLocked(conn *net.UDPConn, local, dst netip.AddrPort, datagram []byte) bool {
+// forwardLocked sends a datagram from conn to dst as it is, RTP or not,
+// for an echo or a replay. It reports whether the datagram went out.
+func (s *Session) forwardLocked(conn *net.UDPConn, local, dst netip.AddrPort, datagram []byte) bool {
 	if _, err := conn.WriteToUDPAddrPort(datagram, dst); err != nil {
 		return false
 	}
@@ -317,7 +357,7 @@ func (s *Session) read() {
 			s.tap(now, src, s.local, bytes.Clone(datagram))
 		}
 		s.mu.Lock()
-		if s.sending && s.mode == Echo && s.echoLocked(s.conn, s.local, s.dst, datagram) {
+		if s.sending && s.mode == Echo && s.forwardLocked(s.conn, s.local, s.dst, datagram) {
 			s.sent++
 		}
 		if s.mux && isRTCP(datagram) {
@@ -356,7 +396,7 @@ func (s *Session) readRTCP() {
 			s.tap(now, src, s.rtcpLocal, bytes.Clone(datagram))
 		}
 		s.mu.Lock()
-		if s.sending && s.mode == Echo && s.echoLocked(s.rtcpConn, s.rtcpLocal, s.rtcpDst, datagram) {
+		if s.sending && s.mode == Echo && s.forwardLocked(s.rtcpConn, s.rtcpLocal, s.rtcpDst, datagram) {
 			s.rtcp.Sent++
 		}
 		s.receiveRTCPLocked(datagram, now)

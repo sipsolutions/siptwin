@@ -27,7 +27,7 @@ type Writer struct {
 }
 
 func Create(path string) (*Writer, error) {
-	f, err := os.Create(path) // #nosec G304 -- the path is the user's --pcap argument
+	f, err := os.Create(path) // #nosec G304 -- the path is the user's --pcap or gen -m argument
 	if err != nil {
 		return nil, err
 	}
@@ -36,6 +36,18 @@ func Create(path string) (*Writer, error) {
 		return nil, errors.Join(err, f.Close())
 	}
 	return &Writer{f: f, w: w}, nil
+}
+
+// Write writes datagrams to a new pcap file at path.
+func Write(path string, datagrams []Datagram) error {
+	w, err := Create(path)
+	if err != nil {
+		return err
+	}
+	for _, d := range datagrams {
+		w.Tap(d.Time, d.Src, d.Dst, d.Payload)
+	}
+	return w.Close()
 }
 
 // Tap writes one datagram. Its signature matches the Tap option of UAs

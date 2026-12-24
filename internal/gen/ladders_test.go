@@ -20,11 +20,13 @@ type packet struct {
 
 // alice's RTP in basicCall: a packet before the answer, which opens a
 // NAT binding and comes before her rtp:start, then two packets 400 ms
-// apart.
+// apart, and after the call an RTCP receiver report she multiplexes on
+// her RTP port.
 const (
 	aliceEarly = "\x80\x00\x00\x00\x00\x00\x00\x00\x12\x34\x56\x78\xff\xff"
 	aliceRTP1  = "\x80\x00\x00\x01\x00\x00\x00\xa0\x12\x34\x56\x78\xa9\xa0\xa9\x29"
 	aliceRTP2  = "\x80\x00\x00\x02\x00\x00\x0d\x20\x12\x34\x56\x78\x29\x20\x29\xa9"
+	aliceRTCP  = "\x80\xc9\x00\x01\x12\x34\x56\x78"
 )
 
 // basicCall: alice calls through the SUT, which record-routes; the capture
@@ -153,6 +155,7 @@ CSeq: 2 BYE
 Content-Length: N
 
 `},
+	{2140, rtpA, rtpSUT, aliceRTCP},
 }
 
 // twoLegs: a B2BUA that uses port 5060 towards alice and 5080 towards bob.

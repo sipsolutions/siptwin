@@ -16,8 +16,9 @@ type Recorded struct {
 // between or after the last. The datagrams keep their clock, as a WAV
 // file does: those due while the session is stopped are skipped, and
 // replaying the file the session replays already resumes it at the
-// current time. They count in Stats.Sent, but not in sender reports,
-// which describe the session's own stream.
+// current time. They count in Stats.Sent, or as RTCP with rtcp-mux. Once
+// RTP of the file goes out, the reports describe its source: its SSRC,
+// what the replay sent of it and its clock.
 func (s *Session) Replay(dst netip.AddrPort, pt, eventPT uint8, file string, datagrams []Recorded) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -42,7 +43,7 @@ func (s *Session) replay(n int, start time.Time, datagrams []Recorded) {
 		s.mu.Lock()
 		current := s.replays == n && s.mode == Replay
 		if current && s.sending && s.forwardLocked(s.conn, s.local, s.dst, d.Datagram) {
-			s.sent++
+			s.replayedLocked(d.Datagram, time.Now())
 		}
 		s.mu.Unlock()
 		if !current {

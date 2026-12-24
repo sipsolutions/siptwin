@@ -118,7 +118,7 @@ bob.rtp:stop()
 check(alice.rtp:stats().received > 0, "alice got no media from bob")
 ```
 
-alice sends a tone to the address in bob's SDP, and bob sends back each packet he gets, as it arrives. `check` records a failure when its condition is false, and the script goes on.
+alice sends a tone to the address in bob's SDP. bob sends each packet it gets to the address in alice's SDP, unchanged and as it arrives. `check` records a failure when its condition is false, and the script goes on.
 
 
 ### 6. Alice hangs up
@@ -298,7 +298,7 @@ The generated scenario:
 
 The generated scenario sends RTP to the live peer address and port of the first audio stream accepted by both sides. The captured SDP directions determine which UA sends, including during early media, hold and resume. Late offers can be answered in ACK or PRACK (RFC 3262).
 
-With `-m`, each UA sends the RTP it sent in the capture: `siptwin gen --sut 10.0.0.2 -m -o call call.pcap` writes `call.lua`, `call_A_rtp.pcap` and `call_B_rtp.pcap`, side by side. Each file holds the datagrams the UA sent from the audio address of its SDP, from its first `rtp:start` on, RFC 4733 events included. The scenario sends them as they are, each at its captured time after the first, and nothing in between or after, so the call must negotiate the captured payload types. Without `-m`, the UAs send silence. The media files hold the captured voice, so they are as sensitive as the capture.
+With `-m`, each UA sends the RTP it sent in the capture: `siptwin gen --sut 10.0.0.2 -m -o call call.pcap` writes `call.lua`, `call_A_rtp.pcap` and `call_B_rtp.pcap`, side by side. Each file holds the datagrams the UA sent from an audio address of its SDP, from its first `rtp:start` on, RFC 4733 events included. It leaves out RTCP, even with rtcp-mux, since the captured reports describe the captured call: add `rtcp = true` to `rtp:start` for live ones. The scenario sends them as they are, each at its captured time after the first, and nothing in between or after, so the call must negotiate the captured payload types. A UA that sent no such datagram gets no file and sends silence, as all UAs do without `-m`. The media files hold the captured voice, so they are as sensitive as the capture.
 
 A reply that echoes an `X-` header reads it from the live request. Settings such as `Accept-Language` and `Max-Forwards` retain their captured values.
 
@@ -387,22 +387,31 @@ Choose one body option. Use `sdp` for an SDP object or template, or `body` for a
 | `sdp.answer(offer, {ip, port})` | Accepts the first audio stream with a non-zero port and PCMA or PCMU. Prefers PCMA on that stream, includes telephone-event when offered, and declines the other streams. |
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
 | `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | Edits one media section. Setting a direction with `set_attr` replaces any existing `sendrecv`, `sendonly`, `recvonly` or `inactive` in that section. |
-| `a.rtp:start{ remote_sdp = sdp, local_sdp, codec, send, rtcp, rtcp_interval }` | Selects the same audio stream as `sdp.answer` by default. `remote_sdp` is the other side's SDP, which gives the destination. With `local_sdp`, pairs the local and remote media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default), `"tone"`, `"echo"`, which sends back each datagram received on the RTP or RTCP port, RTP or not, unchanged and as it arrives, or the path of a `.wav` or `.pcap` file, relative to the scenario's directory. Only RTP counts in the RTP stats. A `.wav` file holds 8 kHz mono audio in 16-bit PCM, A-law or mu-law, sent in the selected codec, then silence. A `.pcap` or `.pcapng` file is sent datagram by datagram: every UDP datagram as it is, each at its time after the first, and nothing in between or after. A file keeps its own clock from its first `start`: what comes due while the stream is stopped, or a WAV frame due during DTMF, is skipped, and starting again with the same file resumes it at the current time. Another format is an error. For `rtcp` and `rtcp_interval`, see RTCP below. |
+| `a.rtp:start{ remote_sdp = sdp, local_sdp, codec, send, rtcp, rtcp_interval }` | Starts sending. Selects the same audio stream as `sdp.answer` by default. `remote_sdp` is the other side's SDP, which gives the destination. With `local_sdp`, pairs the local and remote media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default), `"tone"`, `"echo"` or a file, as listed below. `rtcp` and `rtcp_interval` set the reports, as described in RTCP below. A later `start` changes the destination, codec, `send` and reports. |
 | `a.rtp:stop()` | Stops sending. Receiving and counting continue. |
-| `a.rtp:stats()` | Returns `{sent, received, lost, src, payload_types, digits, rtcp}`. `payload_types[8]` counts received PCMA packets. A payload type that never arrived counts as 0. |
+| `a.rtp:stats()` | Returns `{sent, received, lost, src, payload_types, digits, rtcp}`. `sent` counts what the UA sent from its RTP port, echoed and replayed datagrams included, except the RTCP that `rtcp.sent` counts. `received`, `lost`, `src` and `payload_types` cover RTP only: `lost` counts per source (RFC 3550 appendix A.3), and `src`, the source of the last packet, is nil until one arrives. `payload_types[8]` counts received PCMA packets. A payload type that never arrived counts as 0. |
 | `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"`, `"tone"` or a WAV file, to an SDP with telephone-event. |
+
+`send` takes:
+
+- `"silence"` or `"tone"`: G.711 silence or a 1 kHz tone, in 20 ms packets;
+- `"echo"`: each datagram that reaches the RTP port, RTP or not, unchanged and as it arrives, to the RTP destination, and each one that reaches the RTCP port to the RTCP destination;
+- the path of a `.wav` file of 8 kHz mono audio, in 16-bit PCM, A-law or mu-law: its samples in the selected codec, then silence;
+- the path of a `.pcap` or `.pcapng` file: every UDP datagram in it as it is, from the RTP port to the RTP destination, each at its time after the first, and nothing in between or after. The datagrams keep their payload types, SSRC and sequence numbers.
+
+A relative path starts at the scenario's directory. A file that cannot be read, or another format, raises a script error. A file keeps its own clock from the `start` that begins it: what comes due while the stream is stopped, or a WAV frame due during DTMF, is skipped. A `start` with the same file resumes it at the current time, unless a `start` with another `send` came in between, which makes the file start over.
 
 `digits` lists received DTMF digits such as `"12#"` in arrival order, each event once per source and RTP timestamp. Only complete reports matching the telephone-event payload type in the SDP passed to `start` contribute digits. Packets received before `start` or with a different payload type still count in `payload_types`.
 
-**RTCP** (RFC 3550). A UA reads the RTCP that reaches its RTCP port, whether it sends any or not. With `rtcp = true`, `start` makes it report every `rtcp_interval` ms (5000 by default, at least 20) from one interval later until the file ends, after `rtp:stop` too. Each report is an SR if the UA sent RTP since its last report, else an RR, with a block per received source and the CNAME `name@local_ip`. The last one carries a BYE. Reports go to the port and address of `a=rtcp` in `remote_sdp` (RFC 3605), else to the RTP port + 1. A malformed `a=rtcp` fails `start`.
+**RTCP** (RFC 3550). A UA reads the RTCP that reaches its RTCP port, whether it sends any or not. With `rtcp = true`, `start` makes it report every `rtcp_interval` ms (5000 by default, at least 20) from one interval later until the file ends, after `rtp:stop` too. `rtcp_interval` requires `rtcp`. Each report speaks for the stream the UA sent last: its own, or during a replay the source of the file's latest RTP packet, by its SSRC. It is an SR if that stream sent RTP since the last report, else an RR, with a block per source received since the last report and the CNAME `name@local_ip`. The last one, when the file ends, carries a BYE. A later `start` without `rtcp` stops the reports, with no BYE. Reports go to the port and address of `a=rtcp` in `remote_sdp` (RFC 3605), else to the RTP port + 1. When the UA sends reports or echoes RTCP, `start` fails on an `a=rtcp` other than a port with an optional `IN IP4` address.
 
 RTCP shares the RTP port (RFC 5761) when the audio sections that `start` selects carry `a=rtcp-mux` in both `remote_sdp` and `local_sdp`. Without `local_sdp`, it does not, and RTCP that reaches the RTP port counts as RTP, among `payload_types` 72 to 76. `sdp.answer` leaves `a=rtcp-mux` out: add it to the answer to accept it. An echo sends no report of its own, so `rtcp` does not go with `send = "echo"`.
 
 `stats().rtcp` is `{received, sent, sender, report, cname, bye}`:
 
-- `received` and `sent` count compound packets;
+- `received` counts valid compound packets, and `sent` the UA's reports and what an echo or a replay sent as RTCP: from the RTCP port, or with rtcp-mux from the RTP port with an RTCP packet type;
 - `sender` is `{packets, octets}` from the latest SR;
-- `report` is `{fraction_lost, lost, highest_seq, jitter, rtt}` from the latest report block about the UA's own stream: `fraction_lost` from 0 to 1, `jitter` and `rtt` in milliseconds, and `rtt` nil until the block answers an SR of the UA;
+- `report` is `{fraction_lost, lost, highest_seq, jitter, rtt}` from the latest report block about a stream the UA sends, its own or a replayed one: `fraction_lost` from 0 to 1, `jitter` and `rtt` in milliseconds, and `rtt` nil until the block answers an SR of the UA;
 - `cname` is the latest SDES CNAME, and `bye` is true once a BYE arrived.
 
 `sender`, `report` and `cname` are nil until one arrives.

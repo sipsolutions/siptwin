@@ -157,9 +157,11 @@ func (e *Env) rtpStart(L *lua.LState) int {
 		L.ArgError(2, `use either rtcp or send = "echo"`)
 	}
 	mux := localMedia != nil && hasAttr(media, "rtcp-mux") && hasAttr(localMedia, "rtcp-mux")
-	rtcpDst, err := rtcpDestination(media, dst, mux)
-	if err != nil {
-		e.failNow(L, "rtp:start: "+err.Error())
+	var rtcpDst netip.AddrPort
+	if interval > 0 || send == string(rtp.Echo) {
+		if rtcpDst, err = rtcpDestination(media, dst, mux); err != nil {
+			e.failNow(L, "rtp:start: "+err.Error())
+		}
 	}
 	start()
 	session.RTCP(rtcpDst, mux, interval)
@@ -225,9 +227,9 @@ func hasAttr(m *sdp.Media, name string) bool {
 	return ok
 }
 
-// rtcpDestination returns where RTCP goes: the RTP destination with
-// rtcp-mux, else the port and address of a=rtcp (RFC 3605), else the RTP
-// port + 1.
+// rtcpDestination returns where the UA's reports or echoed RTCP go: the
+// RTP destination with rtcp-mux, else the port and address of a=rtcp
+// (RFC 3605), else the RTP port + 1.
 func rtcpDestination(media *sdp.Media, dst netip.AddrPort, mux bool) (netip.AddrPort, error) {
 	if mux {
 		return dst, nil
@@ -281,7 +283,7 @@ func rtpStop(L *lua.LState) int {
 	return 0
 }
 
-// a.rtp:stats() -> {sent, received, lost, src, payload_types, digits}
+// a.rtp:stats() -> {sent, received, lost, src, payload_types, digits, rtcp}
 func rtpStats(L *lua.LState) int {
 	st := checkRTP(L, 1).Stats()
 	t := L.NewTable()

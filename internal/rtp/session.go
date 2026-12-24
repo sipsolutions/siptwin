@@ -68,36 +68,35 @@ type Session struct {
 	closeOnce sync.Once
 	wg        sync.WaitGroup
 
-	mu        sync.Mutex // guards the fields below
-	dst       netip.AddrPort
-	pt        uint8
-	eventPT   uint8 // the payload type of telephone-event; 0 when there is none
-	mode      Mode
-	file      string  // the file of mode WAV or Replay
-	samples   []int16 // the samples of a WAV file
-	played    int     // the samples due so far, sent or not
-	replays   int     // Replay calls that started a file, to end the older ones
-	sending   bool
-	ssrc      uint32
-	seq       uint16
-	timestamp uint32
-	marker    bool
-	sent      uint64
-	packets   uint32 // RTP packets of the session's own, for SR
-	octets    uint32 // their payload octets
-	lastSrc   netip.AddrPort
-	streams   map[uint32]*stream // receive statistics per SSRC
-	types     map[uint8]uint64   // packets received per payload type
-	events    []receivedEvent    // received DTMF, in arrival order
-	dtmf      *dtmfSend          // nil when no digits are queued
+	mu         sync.Mutex // guards the fields below
+	dst        netip.AddrPort
+	pt         uint8
+	eventPT    uint8 // the payload type of telephone-event; 0 when there is none
+	mode       Mode
+	file       string  // the file of mode WAV or Replay
+	samples    []int16 // the samples of a WAV file
+	played     int     // the samples due so far, sent or not
+	replays    int     // Replay calls that started a file, to end the older ones
+	sending    bool
+	seq        uint16
+	timestamp  uint32
+	marker     bool
+	sent       uint64
+	own        sentStream  // silence, tone, WAV and DTMF, in sender reports
+	replayed   *sentStream // the source of the latest replayed RTP; nil before one
+	replayLast bool        // the latest RTP sent was replayed: the reports describe it
+	lastSrc    netip.AddrPort
+	streams    map[uint32]*stream // receive statistics per SSRC
+	types      map[uint8]uint64   // packets received per payload type
+	events     []receivedEvent    // received DTMF, in arrival order
+	dtmf       *dtmfSend          // nil when no digits are queued
 
-	rtcpDst         netip.AddrPort
-	mux             bool          // RTCP shares the RTP port (RFC 5761)
-	interval        time.Duration // between reports; 0 when the session sends none
-	nextReport      time.Time
-	packetsAtReport uint32 // packets at the last report: SR or RR
-	rtcp            RTCPStats
-	srs             map[uint32]lastSR // the latest SR of each source
+	rtcpDst    netip.AddrPort
+	mux        bool          // RTCP shares the RTP port (RFC 5761)
+	interval   time.Duration // between reports; 0 when the session sends none
+	nextReport time.Time
+	rtcp       RTCPStats
+	srs        map[uint32]lastSR // the latest SR of each source
 }
 
 // New opens the session's socket and starts its reader.
@@ -127,7 +126,7 @@ func New(opts Options) (*Session, error) {
 		epoch:     time.Now(),
 		tap:       opts.Tap,
 		done:      make(chan struct{}),
-		ssrc:      binary.BigEndian.Uint32(r[0:]),
+		own:       sentStream{ssrc: binary.BigEndian.Uint32(r[0:])},
 		seq:       binary.BigEndian.Uint16(r[4:]),
 		timestamp: binary.BigEndian.Uint32(r[6:]),
 		streams:   make(map[uint32]*stream),
@@ -233,7 +232,7 @@ func (s *Session) Close() {
 
 // Stats are what a session sent and received.
 type Stats struct {
-	Sent     uint64
+	Sent     uint64 // own RTP, and datagrams an echo or a replay sent but not as RTCP
 	Received uint64
 	Lost     uint64         // packets missing, per SSRC as in RFC 3550 A.3
 	Source   netip.AddrPort // where the last packet came from
@@ -276,11 +275,14 @@ func (s *Session) tick() {
 // digits are queued, else audio while the session sends it, and a report
 // when one is due.
 func (s *Session) tickLocked(now time.Time) {
-	audio := s.audioLocked()
+	audio, timestamp := s.audioLocked(), s.timestamp
 	if s.dtmf != nil {
 		s.sendDTMFLocked(audio)
 	} else if s.sending && s.mode != Echo && s.mode != Replay {
 		s.sendAudioLocked(audio)
+	}
+	if s.timestamp != timestamp {
+		s.own.clockTS, s.own.clockAt = timestamp, now
 	}
 	s.reportDueLocked(now)
 }
@@ -314,25 +316,33 @@ func (s *Session) sendLocked(pt uint8, marker bool, timestamp uint32, body []byt
 	}
 	binary.BigEndian.PutUint16(packet[2:], s.seq)
 	binary.BigEndian.PutUint32(packet[4:], timestamp)
-	binary.BigEndian.PutUint32(packet[8:], s.ssrc)
+	binary.BigEndian.PutUint32(packet[8:], s.own.ssrc)
 	copy(packet[12:], body)
 	if _, err := s.conn.WriteToUDPAddrPort(packet, s.dst); err != nil {
 		return
 	}
 	s.seq++
 	s.sent++
-	s.packets++
-	s.octets += uint32(len(body)) // #nosec G115 -- one datagram
+	s.own.count(len(body))
+	s.replayLast = false
 	if s.tap != nil {
 		s.tap(time.Now(), s.local, s.dst, packet)
 	}
 }
 
 // forwardLocked sends a datagram from conn to dst as it is, RTP or not,
-// for an echo or a replay. It reports whether the datagram went out.
+// for an echo or a replay. Like a received datagram, it counts as RTCP
+// from the RTCP port, or from the RTP port with rtcp-mux and an RTCP
+// packet type, and in sent otherwise. It reports whether the datagram
+// went out.
 func (s *Session) forwardLocked(conn *net.UDPConn, local, dst netip.AddrPort, datagram []byte) bool {
 	if _, err := conn.WriteToUDPAddrPort(datagram, dst); err != nil {
 		return false
+	}
+	if conn == s.rtcpConn || (s.mux && IsRTCP(datagram)) {
+		s.rtcp.Sent++
+	} else {
+		s.sent++
 	}
 	if s.tap != nil {
 		s.tap(time.Now(), local, dst, bytes.Clone(datagram))
@@ -357,10 +367,10 @@ func (s *Session) read() {
 			s.tap(now, src, s.local, bytes.Clone(datagram))
 		}
 		s.mu.Lock()
-		if s.sending && s.mode == Echo && s.forwardLocked(s.conn, s.local, s.dst, datagram) {
-			s.sent++
+		if s.sending && s.mode == Echo {
+			s.forwardLocked(s.conn, s.local, s.dst, datagram)
 		}
-		if s.mux && isRTCP(datagram) {
+		if s.mux && IsRTCP(datagram) {
 			s.receiveRTCPLocked(datagram, now)
 		} else if p, ok := parsePacket(datagram); ok {
 			s.lastSrc = src
@@ -396,8 +406,8 @@ func (s *Session) readRTCP() {
 			s.tap(now, src, s.rtcpLocal, bytes.Clone(datagram))
 		}
 		s.mu.Lock()
-		if s.sending && s.mode == Echo && s.forwardLocked(s.rtcpConn, s.rtcpLocal, s.rtcpDst, datagram) {
-			s.rtcp.Sent++
+		if s.sending && s.mode == Echo {
+			s.forwardLocked(s.rtcpConn, s.rtcpLocal, s.rtcpDst, datagram)
 		}
 		s.receiveRTCPLocked(datagram, now)
 		s.mu.Unlock()

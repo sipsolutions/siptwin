@@ -99,7 +99,7 @@ func TestGenerate(t *testing.T) {
 
 // TestMedia checks the media file of gen -m: the datagrams alice sent
 // from the audio address of her SDP, as captured, from her first
-// rtp:start on, and none without -m.
+// rtp:start on, without her multiplexed RTCP, and none without -m.
 func TestMedia(t *testing.T) {
 	datagrams := ladderDatagrams(basicCall)
 	_, files, err := Generate(datagrams, Options{SUT: []string{sut}, Media: "call"})

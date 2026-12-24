@@ -954,7 +954,8 @@ check(a.received == a.sent and a.lost == 0, "alice got " .. a.received .. " of "
 // other's reports, on the port after the RTP port, or on the RTP port when
 // both SDPs of each side carry a=rtcp-mux. RTCP sent on the RTP port to a
 // side that has not negotiated rtcp-mux counts as RTP. a=rtcp (RFC 3605)
-// moves the destination, and a malformed one fails.
+// moves the destination, and a malformed one fails only a UA that sends
+// RTCP.
 func TestRTCP(t *testing.T) {
 	const prelude = setup + `
 local function audio(port, extra)
@@ -1004,7 +1005,8 @@ alice.rtp:start { remote_sdp = audio(bob.rtp_port, "a=rtcp:" .. bob.rtp_port .. 
 sleep(250)
 check(bob.rtp:stats().payload_types[72] > 0, "alice's SR did not go to the RTP port")
 `, Pass, ""},
-		{"malformed a=rtcp", `alice.rtp:start { remote_sdp = audio(bob.rtp_port, "a=rtcp:x\n") }`, Fail, "rtp:start: a=rtcp:x is not a port with an optional IN IP4 address"},
+		{"malformed a=rtcp", `alice.rtp:start { remote_sdp = audio(bob.rtp_port, "a=rtcp:x\n"), rtcp = true }`, Fail, "rtp:start: a=rtcp:x is not a port with an optional IN IP4 address"},
+		{"unused a=rtcp", `alice.rtp:start { remote_sdp = audio(bob.rtp_port, "a=rtcp:x\n") }`, Pass, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res, log := runLua(t, prelude+c.script)

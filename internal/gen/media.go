@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"siptwin/internal/capture"
+	"siptwin/internal/rtp"
 	"siptwin/internal/sdp"
 )
 
@@ -62,7 +63,8 @@ func rtpAfter(s *step) []string {
 
 // collectRTP gives each UA the datagrams it sent in the capture from
 // the audio addresses of its own SDP: RTP of every payload type,
-// telephone-events included, and RTCP when multiplexed.
+// telephone-events included. It leaves out multiplexed RTCP, which
+// describes the captured call: the live UA can send its own reports.
 func collectRTP(datagrams []capture.Datagram, steps []*step) {
 	sources := map[netip.AddrPort]*uaInfo{}
 	for _, s := range steps {
@@ -78,7 +80,7 @@ func collectRTP(datagrams []capture.Datagram, steps []*step) {
 		}
 	}
 	for _, d := range datagrams {
-		if a := sources[d.Src]; a != nil {
+		if a := sources[d.Src]; a != nil && !rtp.IsRTCP(d.Payload) {
 			a.rtp = append(a.rtp, d)
 		}
 	}

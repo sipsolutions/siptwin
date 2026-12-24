@@ -202,15 +202,15 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   one source. Include the peer in response cache keys. In automatic mode
   warn, resend the cached response or ACK and drop the duplicate. Otherwise
   expose `m.retransmission` without advancing call state.
-- Register repeats and dialog changes before writing UDP. Repeat original
-  bytes. Match ACK by dialog and CSeq, adding the branch for non-2xx. Never
-  schedule ACK. Stop all repeats on close or after 64 times T1.
+- Register repeats before writing UDP. Repeat original bytes. Match ACK by
+  dialog and CSeq, adding the branch for non-2xx. Never schedule ACK. Stop
+  all repeats on close or after 64 times T1.
 - The script owns call tracking, dialog Contacts included: track what the UA
   sends and what the script takes. Synchronize retransmission state, logging
   and capture. Keep both Contacts per fork through successful re-INVITE and
-  UPDATE. Preserve SIP send order, actual timestamps and
-  visibility of skipped, stray, repeated and automatic traffic. Check capture
-  `Close` for earlier write errors.
+  UPDATE. Preserve SIP send order, actual timestamps and visibility of
+  skipped, stray, repeated and automatic traffic. Check capture `Close` for
+  earlier write errors.
 - On FAIL or ERROR, `Env.Hangup` runs UAs concurrently under one independent
   one-second deadline. Drain queued messages first. Answer outstanding BYE
   and CANCEL with 200, and wait for the ACK of a failure response to an
@@ -256,26 +256,32 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   types, mode and reports.
 - Send silence, a 1 kHz tone or a WAV file in 20 ms frames of 160
   samples, or replay a pcap. Read files from the scenario's directory when
-  relative and raise ERROR on any other format. Play 8 kHz mono WAV (16-bit PCM, A-law or mu-law)
-  in the selected codec, then silence. Replay every UDP datagram of a pcap
-  from the RTP port as it is, each at its time after the first, nothing in
-  between or after, counted in `sent` but not in SRs, with DTMF refused.
-  A file keeps its clock from its first start: skip what comes due while
-  stopped and WAV frames due during a digit, and resume at the current
-  time on a repeated start with the same file. An echo
-  sends each datagram received on either port whole and unchanged as it
-  arrives, RTP or not, to the started RTP or RTCP destination, and nothing
-  else. Only RTP counts in the RTP statistics. Count loss per SSRC and every payload type,
+  relative and raise ERROR on any other format. Play 8 kHz mono WAV
+  (16-bit PCM, A-law or mu-law) in the selected codec, then silence.
+  Replay every UDP datagram of a pcap from the RTP port as it is, each at
+  its time after the first, nothing in between or after, with DTMF
+  refused. A file keeps its clock from its first start: skip
+  what comes due while stopped and WAV frames due during a digit, and
+  resume at the current time on a repeated start with the same file. An
+  echo sends each datagram received on either port whole and unchanged as
+  it arrives, RTP or not, to the started RTP or RTCP destination, and
+  nothing else. Count echoed and replayed datagrams as RTCP where a
+  received one would be, else in `sent`. Only RTP counts in the RTP
+  receive statistics. Count loss per SSRC and every payload type,
   returning zero for unseen types.
 - Read RTCP on its port, and on the RTP port by the second octet (RFC 5761
   section 4) only when the selected sections of both SDPs carry
   `a=rtcp-mux`. Check compound packets as in RFC 3550 appendix A.2; an
   invalid one counts nowhere. With `rtcp`, report every interval from one
-  interval after start until close: an SR only after sending RTP since the
-  last report, a block per received SSRC with A.3 loss, A.8 jitter, LSR and
-  DLSR, the CNAME in every compound packet, and a BYE at close. Send to
-  `a=rtcp` (RFC 3605), else the RTP port + 1, or the RTP destination with
-  mux.
+  interval after start until close for the stream sent last: the own one,
+  or the SSRC of the latest replayed RTP with what the replay sent of it
+  and a clock that follows its audio, not its telephone-events. Send an SR
+  only after that stream sent RTP since the last report, with the RTP time
+  of its NTP time, a block per SSRC received since the last report with
+  A.3 loss, A.8 jitter, LSR and DLSR, the CNAME in every compound packet,
+  and a BYE at close. Read blocks about either stream. Send to `a=rtcp`
+  (RFC 3605), else the RTP port + 1, or the RTP destination with mux.
+  Fail on a malformed `a=rtcp` only when reports or an echo use it.
 - DTMF blocks until the last packet or cancellation. Follow the [RTP API](README.md#api-reference)
   for modes and timing. Events replace audio on the same sequence, with a
   fixed timestamp per digit, increasing duration and three end packets.
@@ -317,8 +323,9 @@ the rules below: a literal the author can edit beats a guessed reference.
    hold and resume. Stop on disabled audio, BYE or cancelled or failed initial
    INVITE. Ignore SDP on 300 and above. Failed re-INVITEs keep existing media.
    With `-m`, write the datagrams each UA sent from an audio address of its
-   own SDP, from its first `rtp:start` on, to `<base>_<ua>_rtp.pcap` beside
-   `<base>.lua`, and send it by that name in every `rtp:start` of that UA.
+   own SDP, from its first `rtp:start` on and without multiplexed RTCP
+   (`rtp.IsRTCP`), to `<base>_<ua>_rtp.pcap` beside `<base>.lua`, and send
+   it by that name in every `rtp:start` of that UA.
    Otherwise send silence.
 7. Emit deterministic frame order, integer milliseconds, capture basename and
    step comments. Name only referenced messages. Escape captured `{{` and
@@ -357,18 +364,17 @@ Multipart SDP and codecs beyond PCMA and PCMU are unsupported, and WAV
 files are 8 kHz mono. A replayed pcap keeps its payload types, SSRC and
 sequence numbers, so the call must negotiate the captured codecs. RTCP has
 no XR (RFC 3611), feedback (RFC 4585), reduced size (RFC 5506) or random
-spread of the interval. Digest has no
-`-sess` algorithms, auth-int or AKA. The request builders take every proxy
-for a loose router: strict routing (RFC 3261 section 12.2.1.1) is
-unsupported. `gen` writes BYE, PRACK and re-INVITE
-as templates and follows values within each UA only: values a B2BUA copies
-across legs stay literal.
+spread of the interval. Digest has no `-sess` algorithms, auth-int or AKA.
+The request builders take every proxy for a loose router: strict routing
+(RFC 3261 section 12.2.1.1) is unsupported. `gen` writes BYE, PRACK and
+re-INVITE as templates and follows values within each UA only: values a
+B2BUA copies across legs stay literal.
 
 Possible extensions include TCP, TLS and WebSocket. Load testing, a terminal
 UI and SIPp XML migration are outside the functional testing scope. Also out
-of scope: IPv6, media beyond G.711 (other codecs), Digest `-sess`, auth-int and AKA, a built-in responder, a handler
-for unexpected requests outside a call, optional waits in `expect`,
-automatic answers within a call (session timer negotiation included), data
-flow across legs, the dialog helpers in generated scenarios, SIPp-style
-trace files, a retransmission cap, simulated packet loss and
-`gen -v`.
+of scope: IPv6, codecs beyond G.711, Digest `-sess`, auth-int and AKA, a
+built-in responder, a handler for unexpected requests outside a call,
+optional waits in `expect`, automatic answers within a call (session timer
+negotiation included), data flow across legs, the dialog helpers in
+generated scenarios, SIPp-style trace files, a retransmission cap,
+simulated packet loss and `gen -v`.

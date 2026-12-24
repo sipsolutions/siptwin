@@ -13,7 +13,7 @@ import (
 // receiverReport returns a compound packet with an RR, no report block and
 // a CNAME, as a session that sends no RTP builds it.
 func receiverReport(ssrc uint32) []byte {
-	s := &Session{ssrc: ssrc, cname: "peer@192.0.2.1", streams: map[uint32]*stream{}, srs: map[uint32]lastSR{}}
+	s := &Session{own: sentStream{ssrc: ssrc}, cname: "peer@192.0.2.1", streams: map[uint32]*stream{}, srs: map[uint32]lastSR{}}
 	return s.reportLocked(time.Now(), false)
 }
 
@@ -69,9 +69,10 @@ func TestRTCPWire(t *testing.T) {
 }
 
 // TestRTCPCodec builds the session's reports and reads them back: an SR
-// with its counts, a block with loss and LSR, a CNAME and a BYE, then an
-// RR once no RTP went out. It also checks the compound packets that RFC
-// 3550 appendix A.2 rejects.
+// with its counts, its RTP time, a block with loss and LSR, a CNAME and a
+// BYE, then RRs once no RTP went out, without the block while its source
+// is silent. It also checks the compound packets that RFC 3550 appendix
+// A.2 rejects.
 func TestRTCPCodec(t *testing.T) {
 	now := time.Now()
 	in := &stream{}
@@ -79,17 +80,18 @@ func TestRTCPCodec(t *testing.T) {
 		in.update(seq)
 	}
 	s := &Session{
-		ssrc: 0x11223344, cname: "alice@127.0.0.1", timestamp: 1234, packets: 5, octets: 800,
+		own:     sentStream{ssrc: 0x11223344, packets: 5, octets: 800, clockTS: 1234, clockAt: now.Add(-packetInterval)},
+		cname:   "alice@127.0.0.1",
 		streams: map[uint32]*stream{0xAABBCCDD: in},
 		srs:     map[uint32]lastSR{0xAABBCCDD: {ntp: 0x12345678, at: now.Add(-500 * time.Millisecond)}},
 	}
 	b := s.reportLocked(now, true)
 	c, ok := parseRTCP(b)
-	if !ok || c.sender == nil || *c.sender != (SenderInfo{5, 800}) || c.srSSRC != s.ssrc || c.ntp != ntpMiddle(now) {
+	if !ok || c.sender == nil || *c.sender != (SenderInfo{5, 800}) || c.srSSRC != s.own.ssrc || c.ntp != ntpMiddle(now) {
 		t.Fatalf("SR: %+v, %v", c, ok)
 	}
-	if got := binary.BigEndian.Uint32(b[16:]); got != 1234 {
-		t.Errorf("RTP timestamp %d, want 1234", got)
+	if got := binary.BigEndian.Uint32(b[16:]); got != 1234+samplesPerPacket {
+		t.Errorf("RTP timestamp %d, want %d: 20 ms after the latest packet", got, 1234+samplesPerPacket)
 	}
 	wantBlock := reportBlock{ssrc: 0xAABBCCDD, fraction: 1 * 256 / 4, lost: 1, highest: 13, lsr: 0x12345678, dlsr: 0x8000}
 	if len(c.blocks) != 1 || c.blocks[0] != wantBlock {
@@ -100,9 +102,14 @@ func TestRTCPCodec(t *testing.T) {
 	}
 
 	c, ok = parseRTCP(s.reportLocked(now, false))
-	wantBlock.fraction = 0 // nothing new since the last report
-	if !ok || c.sender != nil || len(c.blocks) != 1 || c.blocks[0] != wantBlock || c.bye {
-		t.Errorf("RR: %+v, %v", c, ok)
+	if !ok || c.sender != nil || len(c.blocks) != 0 || c.bye {
+		t.Errorf("RR after a silent interval: %+v, %v, want no block", c, ok)
+	}
+	in.update(14)
+	c, ok = parseRTCP(s.reportLocked(now, false))
+	wantBlock.fraction, wantBlock.highest = 0, 14 // nothing lost since the last block
+	if !ok || len(c.blocks) != 1 || c.blocks[0] != wantBlock {
+		t.Errorf("RR: %+v, %v, want the block %+v", c, ok, wantBlock)
 	}
 
 	first := 4 * (int(binary.BigEndian.Uint16(b[2:])) + 1)
@@ -147,7 +154,7 @@ func TestRTCPReports(t *testing.T) {
 	}
 	c1, ok1 := parseRTCP(sr1)
 	c2, ok2 := parseRTCP(sr2)
-	if !ok1 || !ok2 || c1.sender == nil || c2.sender == nil || c1.srSSRC != a.ssrc || c1.cname != "siptwin@127.0.0.1" {
+	if !ok1 || !ok2 || c1.sender == nil || c2.sender == nil || c1.srSSRC != a.own.ssrc || c1.cname != "siptwin@127.0.0.1" {
 		t.Fatalf("reports %+v and %+v", c1, c2)
 	}
 	if c2.sender.Packets <= c1.sender.Packets || c2.sender.Octets != samplesPerPacket*c2.sender.Packets {
@@ -159,8 +166,13 @@ func TestRTCPReports(t *testing.T) {
 		t.Errorf("RTP clock moved %v, NTP clock %v s", rtpTicks, ntp)
 	}
 
-	// The peer sends five packets of one instant, 20 ms apart, with 3
-	// missing, then an SR.
+	// The peer sends an SR, then five packets of one instant, 20 ms
+	// apart, with 3 missing.
+	srSent := time.Now()
+	peerSR := (&Session{own: sentStream{ssrc: 7, packets: 1}, cname: "peer", streams: map[uint32]*stream{}, srs: map[uint32]lastSR{}}).reportLocked(srSent, false)
+	if _, err := dial(t, a.Port()+1).Write(peerSR); err != nil {
+		t.Fatal(err)
+	}
 	peer := dial(t, a.Port())
 	for _, seq := range []uint16{1, 2, 4, 5, 6} {
 		if _, err := peer.Write(rtpPacket(PCMU, seq, 0, 7)); err != nil {
@@ -168,13 +180,8 @@ func TestRTCPReports(t *testing.T) {
 		}
 		time.Sleep(packetInterval)
 	}
-	srSent := time.Now()
-	peerSR := (&Session{ssrc: 7, cname: "peer", packets: 1, streams: map[uint32]*stream{}, srs: map[uint32]lastSR{}}).reportLocked(srSent, false)
-	if _, err := dial(t, a.Port()+1).Write(peerSR); err != nil {
-		t.Fatal(err)
-	}
 	var block reportBlock
-	for block.lsr == 0 {
+	for block.highest != 6 {
 		c, _ := parseRTCP(receive())
 		for _, b := range c.blocks {
 			if b.ssrc == 7 {
@@ -188,8 +195,8 @@ func TestRTCPReports(t *testing.T) {
 	if block.jitter < 20 || block.jitter > 60 {
 		t.Errorf("jitter %d, want about 36 for 160 ticks of transit growth per packet", block.jitter)
 	}
-	if delay := time.Duration(block.dlsr) * time.Second / 65536; delay < 0 || delay > 150*time.Millisecond {
-		t.Errorf("DLSR %v, want below one interval", delay)
+	if delay, since := time.Duration(block.dlsr)*time.Second/65536, time.Since(srSent); delay < 3*packetInterval || delay > since {
+		t.Errorf("DLSR %v, want from the last packet to the %v since the SR", delay, since)
 	}
 
 	a.Stop()
@@ -228,7 +235,7 @@ func TestRTCPReceive(t *testing.T) {
 	b = binary.BigEndian.AppendUint32(b, 0)
 	b = binary.BigEndian.AppendUint32(b, 3)
 	b = binary.BigEndian.AppendUint32(b, 480)
-	b = reportBlock{ssrc: a.ssrc, fraction: 64, lost: 2, highest: 100, jitter: 80, lsr: sr.ntp}.append(b)
+	b = reportBlock{ssrc: a.own.ssrc, fraction: 64, lost: 2, highest: 100, jitter: 80, lsr: sr.ntp}.append(b)
 	b = finish(b, 0)
 	start := len(b)
 	b = appendHeader(b, 1, typeSDES)
@@ -289,7 +296,7 @@ func TestRTCPMux(t *testing.T) {
 		if err != nil {
 			t.Fatal("no RTCP on the RTP destination:", err)
 		}
-		if isRTCP(buf[:n]) {
+		if IsRTCP(buf[:n]) {
 			if int(src.Port()) != a.Port() {
 				t.Errorf("RTCP from port %d, want the RTP port %d", src.Port(), a.Port())
 			}

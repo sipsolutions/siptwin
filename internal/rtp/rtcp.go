@@ -29,9 +29,9 @@ const ntpEpoch = 2208988800
 // RTCPStats are the RTCP a session sent and received.
 type RTCPStats struct {
 	Received uint64      // valid compound packets
-	Sent     uint64      // compound packets, the echoed ones included
+	Sent     uint64      // reports, and datagrams an echo or a replay sent as RTCP
 	Sender   *SenderInfo // from the latest SR; nil before one arrives
-	Report   *Report     // the latest report block about the session's SSRC; nil before one arrives
+	Report   *Report     // the latest report block about a stream the session sends; nil before one arrives
 	CNAME    string      // the latest SDES CNAME
 	Bye      bool        // a BYE arrived
 }
@@ -102,7 +102,7 @@ func (s *Session) receiveRTCPLocked(datagram []byte, now time.Time) {
 		s.srs[c.srSSRC] = lastSR{ntp: c.ntp, at: now}
 	}
 	for _, b := range c.blocks {
-		if b.ssrc == s.ssrc {
+		if b.ssrc == s.own.ssrc || (s.replayed != nil && b.ssrc == s.replayed.ssrc) {
 			s.rtcp.Report = b.report(now)
 		}
 	}
@@ -112,31 +112,36 @@ func (s *Session) receiveRTCPLocked(datagram []byte, now time.Time) {
 	s.rtcp.Bye = s.rtcp.Bye || c.bye
 }
 
-// isRTCP tells RTCP from RTP on a shared port by its second octet (RFC 5761
+// IsRTCP tells RTCP from RTP on a shared port by its second octet (RFC 5761
 // section 4).
-func isRTCP(datagram []byte) bool {
+func IsRTCP(datagram []byte) bool {
 	return len(datagram) >= 2 && datagram[1] >= 192 && datagram[1] <= 223
 }
 
-// reportLocked builds the session's compound packet (RFC 3550 section 6.1):
-// an SR if it sent RTP since its last report, else an RR, with a block per
-// received source, then its CNAME, then a BYE when bye is set.
+// reportLocked builds the session's compound packet (RFC 3550 section 6.1)
+// for the stream it sent last, its own or a replayed one: an SR if that
+// stream sent RTP since the last report, else an RR, with a block per
+// source received since then, then the CNAME, then a BYE when bye is set.
 func (s *Session) reportLocked(now time.Time, bye bool) []byte {
 	blocks := s.blocksLocked(now)
-	sr := s.packets != s.packetsAtReport
-	s.packetsAtReport = s.packets
+	src := &s.own
+	if s.replayLast {
+		src = s.replayed
+	}
+	sr := src.packets != src.atReport
+	src.atReport = src.packets
 	var b []byte
 	start := len(b)
 	if sr {
 		b = appendHeader(b, len(blocks), typeSR)
-		b = binary.BigEndian.AppendUint32(b, s.ssrc)
+		b = binary.BigEndian.AppendUint32(b, src.ssrc)
 		b = binary.BigEndian.AppendUint64(b, ntpTime(now))
-		b = binary.BigEndian.AppendUint32(b, s.timestamp)
-		b = binary.BigEndian.AppendUint32(b, s.packets)
-		b = binary.BigEndian.AppendUint32(b, s.octets)
+		b = binary.BigEndian.AppendUint32(b, src.rtpTime(now))
+		b = binary.BigEndian.AppendUint32(b, src.packets)
+		b = binary.BigEndian.AppendUint32(b, src.octets)
 	} else {
 		b = appendHeader(b, len(blocks), typeRR)
-		b = binary.BigEndian.AppendUint32(b, s.ssrc)
+		b = binary.BigEndian.AppendUint32(b, src.ssrc)
 	}
 	for _, block := range blocks {
 		b = block.append(b)
@@ -145,7 +150,7 @@ func (s *Session) reportLocked(now time.Time, bye bool) []byte {
 
 	start = len(b)
 	b = appendHeader(b, 1, typeSDES)
-	b = binary.BigEndian.AppendUint32(b, s.ssrc)
+	b = binary.BigEndian.AppendUint32(b, src.ssrc)
 	b = append(b, 1, byte(len(s.cname))) // #nosec G115 -- New keeps the CNAME within 255 octets
 	b = append(b, s.cname...)
 	b = append(b, 0) // the end of the items
@@ -157,20 +162,69 @@ func (s *Session) reportLocked(now time.Time, bye bool) []byte {
 	if bye {
 		start = len(b)
 		b = appendHeader(b, 1, typeBYE)
-		b = binary.BigEndian.AppendUint32(b, s.ssrc)
+		b = binary.BigEndian.AppendUint32(b, src.ssrc)
 		b = finish(b, start)
 	}
 	return b
 }
 
-// blocksLocked returns a report block per received source, in SSRC order,
-// and starts the next reporting interval of each.
+// sentStream is a stream the session sends, as its sender reports
+// describe it (RFC 3550 section 6.4.1): its own, or a replayed one.
+type sentStream struct {
+	ssrc            uint32
+	packets, octets uint32    // the RTP packets sent and their payload octets
+	atReport        uint32    // packets at the last report: SR or RR
+	clockTS         uint32    // the timestamp of the latest audio sent
+	clockAt         time.Time // when it went out
+}
+
+// count records a packet of the stream with its payload octets.
+func (st *sentStream) count(payload int) {
+	st.packets++
+	st.octets += uint32(payload) // #nosec G115 -- one datagram
+}
+
+// rtpTime returns now on the stream's RTP clock, as an SR gives it: the
+// timestamp of the latest audio sent, plus the time since.
+func (st *sentStream) rtpTime(now time.Time) uint32 {
+	return st.clockTS + uint32(now.Sub(st.clockAt)*clockRate/time.Second) // #nosec G115 -- the clock wraps like RTP timestamps
+}
+
+// replayedLocked makes the reports describe the source of a replayed RTP
+// packet: its SSRC, what the replay sent of it, and its clock. A
+// telephone-event keeps the timestamp of its start, so the clock follows
+// the audio packets. A new SSRC starts a new stream.
+func (s *Session) replayedLocked(datagram []byte, at time.Time) {
+	p, ok := parsePacket(datagram)
+	if !ok || IsRTCP(datagram) {
+		return
+	}
+	st := s.replayed
+	if st == nil || st.ssrc != p.ssrc {
+		st = &sentStream{ssrc: p.ssrc}
+		s.replayed = st
+	}
+	st.count(len(p.payload))
+	if s.eventPT == 0 || p.pt != s.eventPT || st.clockAt.IsZero() {
+		st.clockTS, st.clockAt = p.timestamp, at
+	}
+	s.replayLast = true
+}
+
+// blocksLocked returns a report block per source received since the last
+// report (RFC 3550 section 6.4.1), in SSRC order, and starts the next
+// reporting interval of each.
 func (s *Session) blocksLocked(now time.Time) []reportBlock {
-	ssrcs := slices.Sorted(maps.Keys(s.streams))
-	ssrcs = ssrcs[:min(len(ssrcs), maxBlocks)]
-	blocks := make([]reportBlock, 0, len(ssrcs))
-	for _, ssrc := range ssrcs {
-		b := s.streams[ssrc].block(ssrc)
+	var blocks []reportBlock
+	for _, ssrc := range slices.Sorted(maps.Keys(s.streams)) {
+		if len(blocks) == maxBlocks {
+			break
+		}
+		st := s.streams[ssrc]
+		if st.received == st.counted {
+			continue
+		}
+		b := st.block(ssrc)
 		if sr, ok := s.srs[ssrc]; ok {
 			b.lsr, b.dlsr = sr.ntp, dlsrUnits(now.Sub(sr.at))
 		}
@@ -276,6 +330,9 @@ func parseRTCP(b []byte) (c compound, ok bool) {
 		}
 		body := b[off+4 : end]
 		if padded {
+			if len(body) == 0 {
+				return c, false
+			}
 			pad := int(body[len(body)-1])
 			if pad == 0 || pad > len(body) {
 				return c, false

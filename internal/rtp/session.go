@@ -1,13 +1,14 @@
-// Package rtp is siptwin's "level 1" media: one UDP socket that sends a
-// 20 ms G.711 packet every 20 ms (silence or a 1 kHz tone) or sends back
-// each datagram it receives, sends DTMF as RFC 4733 telephone-events
-// (dtmf.go), counts the packets it receives per payload type, and decodes
-// the DTMF digits among them.
+// Package rtp is siptwin's "level 1" media: a pair of UDP sockets, for RTP
+// and RTCP (RFC 3550 section 11). It sends a 20 ms G.711 packet every 20 ms
+// (silence or a 1 kHz tone) or sends back each datagram it receives, sends
+// DTMF as RFC 4733 telephone-events (dtmf.go), counts the packets it
+// receives per payload type, decodes the DTMF digits among them, and sends
+// and reads RTCP reports (rtcp.go), on the RTP port with rtcp-mux.
 //
-// Two goroutines run for the session's lifetime: a reader, which also sends
-// back the datagrams of an echo, and a ticker that sends silence, tone or
-// DTMF while the session sends them. A mutex guards
-// the sending state and the statistics.
+// Three goroutines run for the session's lifetime: a reader per socket,
+// which also sends back the datagrams of an echo, and a ticker that sends
+// silence, tone, DTMF and reports while they are due. A mutex guards the
+// sending state and the statistics.
 package rtp
 
 import (
@@ -17,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"net/netip"
 	"sync"
@@ -45,6 +47,7 @@ type Options struct {
 	Bind    netip.Addr // IP to bind; invalid or unspecified for all interfaces
 	Port    int        // 0 picks a free even port
 	LocalIP netip.Addr // source address recorded by Tap
+	CNAME   string     // the SDES CNAME of reports, at most 255 octets; "siptwin@" and LocalIP by default
 	Tap     func(at time.Time, src, dst netip.AddrPort, datagram []byte)
 }
 
@@ -52,6 +55,10 @@ type Options struct {
 type Session struct {
 	conn      *net.UDPConn
 	local     netip.AddrPort
+	rtcpConn  *net.UDPConn
+	rtcpLocal netip.AddrPort
+	cname     string
+	epoch     time.Time // zero of the arrival clock for jitter
 	tap       func(at time.Time, src, dst netip.AddrPort, datagram []byte)
 	done      chan struct{}
 	closeOnce sync.Once
@@ -68,11 +75,21 @@ type Session struct {
 	timestamp uint32
 	marker    bool
 	sent      uint64
+	packets   uint32 // RTP packets of the session's own, for SR
+	octets    uint32 // their payload octets
 	lastSrc   netip.AddrPort
 	streams   map[uint32]*stream // receive statistics per SSRC
 	types     map[uint8]uint64   // packets received per payload type
 	events    []receivedEvent    // received DTMF in timestamp order per SSRC
 	dtmf      *dtmfSend          // nil when no digits are queued
+
+	rtcpDst         netip.AddrPort
+	mux             bool          // RTCP shares the RTP port (RFC 5761)
+	interval        time.Duration // between reports; 0 when the session sends none
+	nextReport      time.Time
+	packetsAtReport uint32 // packets at the last report: SR or RR
+	rtcp            RTCPStats
+	srs             map[uint32]lastSR // the latest SR of each source
 }
 
 // New opens the session's socket and starts its reader.
@@ -81,17 +98,25 @@ func New(opts Options) (*Session, error) {
 	if !bind.IsValid() {
 		bind = netip.IPv4Unspecified()
 	}
-	conn, err := listen(bind, opts.Port)
+	conn, rtcpConn, err := listen(bind, opts.Port)
 	if err != nil {
 		return nil, err
 	}
 	port := conn.LocalAddr().(*net.UDPAddr).AddrPort().Port()
+	cname := opts.CNAME
+	if cname == "" {
+		cname = "siptwin@" + opts.LocalIP.String()
+	}
 	// Unpredictable initial values, as RFC 3550 section 5.1 recommends.
 	var r [10]byte
 	rand.Read(r[:])
 	s := &Session{
 		conn:      conn,
 		local:     netip.AddrPortFrom(opts.LocalIP, port),
+		rtcpConn:  rtcpConn,
+		rtcpLocal: netip.AddrPortFrom(opts.LocalIP, port+1),
+		cname:     cname[:min(len(cname), 255)],
+		epoch:     time.Now(),
 		tap:       opts.Tap,
 		done:      make(chan struct{}),
 		ssrc:      binary.BigEndian.Uint32(r[0:]),
@@ -99,36 +124,45 @@ func New(opts Options) (*Session, error) {
 		timestamp: binary.BigEndian.Uint32(r[6:]),
 		streams:   make(map[uint32]*stream),
 		types:     make(map[uint8]uint64),
+		srs:       make(map[uint32]lastSR),
 	}
 	s.wg.Go(s.read)
+	s.wg.Go(s.readRTCP)
 	s.wg.Go(s.tick)
 	return s, nil
 }
 
-// listen binds the given port, or a free even port when port is 0
-// (RFC 3550 puts RTP on even ports).
-func listen(ip netip.Addr, port int) (*net.UDPConn, error) {
-	if port < 0 || port > 0xFFFF {
-		return nil, fmt.Errorf("rtp: port %d is out of range", port)
+// listen binds the given port for RTP and the next one for RTCP, or a free
+// pair from an even port when port is 0 (RFC 3550 section 11).
+func listen(ip netip.Addr, port int) (rtpConn, rtcpConn *net.UDPConn, err error) {
+	if port < 0 || port > 0xFFFE {
+		return nil, nil, fmt.Errorf("rtp: port %d is out of range, with RTCP on the next one", port)
+	}
+	bind := func(port int) (*net.UDPConn, error) {
+		return net.ListenUDP("udp4", &net.UDPAddr{IP: ip.AsSlice(), Port: port})
 	}
 	if port != 0 {
-		conn, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip, uint16(port))))
-		if err != nil {
-			return nil, fmt.Errorf("rtp: cannot bind port %d: %w", port, err)
+		if rtpConn, err = bind(port); err != nil {
+			return nil, nil, fmt.Errorf("rtp: cannot bind port %d: %w", port, err)
 		}
-		return conn, nil
+		if rtcpConn, err = bind(port + 1); err != nil {
+			_ = rtpConn.Close()
+			return nil, nil, fmt.Errorf("rtp: cannot bind RTCP port %d: %w", port+1, err)
+		}
+		return rtpConn, rtcpConn, nil
 	}
 	for range 50 {
-		conn, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip, 0)))
-		if err != nil {
-			return nil, fmt.Errorf("rtp: cannot bind: %w", err)
+		if rtpConn, err = bind(0); err != nil {
+			return nil, nil, fmt.Errorf("rtp: cannot bind: %w", err)
 		}
-		if conn.LocalAddr().(*net.UDPAddr).Port%2 == 0 {
-			return conn, nil
+		if p := rtpConn.LocalAddr().(*net.UDPAddr).Port; p%2 == 0 && p < 0xFFFF {
+			if rtcpConn, err = bind(p + 1); err == nil {
+				return rtpConn, rtcpConn, nil
+			}
 		}
-		_ = conn.Close()
+		_ = rtpConn.Close()
 	}
-	return nil, errors.New("rtp: no free even port")
+	return nil, nil, errors.New("rtp: no free pair of ports")
 }
 
 func (s *Session) Port() int { return int(s.local.Port()) }
@@ -153,12 +187,18 @@ func (s *Session) Stop() {
 	s.sending = false
 }
 
-// Close stops the goroutines and closes the socket. It may be called more
-// than once.
+// Close sends a last report with a BYE if the session reports, stops the
+// goroutines and closes the sockets. It may be called more than once.
 func (s *Session) Close() {
 	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		if s.interval > 0 && s.mode != Echo {
+			s.sendRTCPLocked(s.reportLocked(time.Now(), true))
+		}
+		s.mu.Unlock()
 		close(s.done)
-		_ = s.conn.Close() // unblocks the reader
+		_ = s.conn.Close() // unblocks the readers
+		_ = s.rtcpConn.Close()
 	})
 	s.wg.Wait()
 }
@@ -174,12 +214,13 @@ type Stats struct {
 	// Digits are the DTMF digits received as telephone-events of the
 	// payload type Start was given.
 	Digits string
+	RTCP   RTCPStats
 }
 
 func (s *Session) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Stats{Sent: s.sent, Source: s.lastSrc, PayloadTypes: maps.Clone(s.types), Digits: s.digitsLocked()}
+	st := Stats{Sent: s.sent, Source: s.lastSrc, PayloadTypes: maps.Clone(s.types), Digits: s.digitsLocked(), RTCP: s.rtcp}
 	for _, in := range s.streams {
 		st.Received += in.received
 		st.Lost += in.lost()
@@ -195,22 +236,24 @@ func (s *Session) tick() {
 		select {
 		case <-s.done:
 			return
-		case <-ticker.C:
+		case now := <-ticker.C:
 			s.mu.Lock()
-			s.tickLocked()
+			s.tickLocked(now)
 			s.mu.Unlock()
 		}
 	}
 }
 
 // tickLocked sends what is due every 20 ms: the next DTMF step while
-// digits are queued, else silence or tone while the session sends them.
-func (s *Session) tickLocked() {
+// digits are queued, else silence or tone while the session sends them,
+// and a report when one is due.
+func (s *Session) tickLocked(now time.Time) {
 	if s.dtmf != nil {
 		s.sendDTMFLocked()
 	} else if s.sending && s.mode != Echo {
 		s.sendAudioLocked(payload(s.mode, s.pt))
 	}
+	s.reportDueLocked(now)
 }
 
 // sendAudioLocked sends 20 ms of silence or tone. The timestamp then
@@ -238,25 +281,28 @@ func (s *Session) sendLocked(pt uint8, marker bool, timestamp uint32, body []byt
 	}
 	s.seq++
 	s.sent++
+	s.packets++
+	s.octets += uint32(len(body)) // #nosec G115 -- one datagram
 	if s.tap != nil {
 		s.tap(time.Now(), s.local, s.dst, packet)
 	}
 }
 
-// echoLocked sends a received datagram to the destination as it is, RTP or
-// not: same bytes and timing.
-func (s *Session) echoLocked(datagram []byte) {
-	if _, err := s.conn.WriteToUDPAddrPort(datagram, s.dst); err != nil {
-		return
+// echoLocked sends a received datagram from conn to dst as it is, RTP or
+// not: same bytes and timing. It reports whether the datagram went out.
+func (s *Session) echoLocked(conn *net.UDPConn, local, dst netip.AddrPort, datagram []byte) bool {
+	if _, err := conn.WriteToUDPAddrPort(datagram, dst); err != nil {
+		return false
 	}
-	s.sent++
 	if s.tap != nil {
-		s.tap(time.Now(), s.local, s.dst, bytes.Clone(datagram))
+		s.tap(time.Now(), local, dst, bytes.Clone(datagram))
 	}
+	return true
 }
 
-// read is the reader goroutine. An echo sends back every datagram, whole:
-// the buffer holds the largest UDP payload. Only RTP counts in the stats.
+// read is the reader goroutine of the RTP port. An echo sends back every
+// datagram, whole: the buffer holds the largest UDP payload. Only RTP
+// counts in the RTP stats; with rtcp-mux, RTCP counts as RTCP.
 func (s *Session) read() {
 	buf := make([]byte, 0xFFFF)
 	for {
@@ -264,16 +310,19 @@ func (s *Session) read() {
 		if err != nil {
 			return // the socket was closed
 		}
+		now := time.Now()
 		src = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
 		datagram := buf[:n]
 		if s.tap != nil {
-			s.tap(time.Now(), src, s.local, bytes.Clone(datagram))
+			s.tap(now, src, s.local, bytes.Clone(datagram))
 		}
 		s.mu.Lock()
-		if s.sending && s.mode == Echo {
-			s.echoLocked(datagram)
+		if s.sending && s.mode == Echo && s.echoLocked(s.conn, s.local, s.dst, datagram) {
+			s.sent++
 		}
-		if p, ok := parsePacket(datagram); ok {
+		if s.mux && isRTCP(datagram) {
+			s.receiveRTCPLocked(datagram, now)
+		} else if p, ok := parsePacket(datagram); ok {
 			s.lastSrc = src
 			in := s.streams[p.ssrc]
 			if in == nil {
@@ -281,6 +330,7 @@ func (s *Session) read() {
 				s.streams[p.ssrc] = in
 			}
 			in.update(p.seq)
+			in.arrive(p.timestamp, s.clock(now))
 			s.types[p.pt]++
 			if s.eventPT != 0 && p.pt == s.eventPT {
 				s.receiveEventLocked(p)
@@ -288,6 +338,35 @@ func (s *Session) read() {
 		}
 		s.mu.Unlock()
 	}
+}
+
+// readRTCP is the reader goroutine of the RTCP port. An echo sends back
+// every datagram, whole, to the RTCP destination.
+func (s *Session) readRTCP() {
+	buf := make([]byte, 0xFFFF)
+	for {
+		n, src, err := s.rtcpConn.ReadFromUDPAddrPort(buf)
+		if err != nil {
+			return // the socket was closed
+		}
+		now := time.Now()
+		src = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
+		datagram := buf[:n]
+		if s.tap != nil {
+			s.tap(now, src, s.rtcpLocal, bytes.Clone(datagram))
+		}
+		s.mu.Lock()
+		if s.sending && s.mode == Echo && s.echoLocked(s.rtcpConn, s.rtcpLocal, s.rtcpDst, datagram) {
+			s.rtcp.Sent++
+		}
+		s.receiveRTCPLocked(datagram, now)
+		s.mu.Unlock()
+	}
+}
+
+// clock returns t on an 8 kHz clock, as RTP timestamps count, for jitter.
+func (s *Session) clock(t time.Time) uint32 {
+	return uint32(t.Sub(s.epoch) * clockRate / time.Second) // #nosec G115 -- the clock wraps like RTP timestamps
 }
 
 // packet is a received RTP packet.
@@ -328,14 +407,20 @@ func parsePacket(b []byte) (p packet, ok bool) {
 	}, true
 }
 
-// stream holds the receive statistics of one SSRC (RFC 3550 A.1 and A.3,
-// without the probation step).
+// stream holds the receive statistics of one SSRC (RFC 3550 A.1, A.3 and
+// A.8, without the probation step).
 type stream struct {
 	started  bool
 	base     uint16 // first sequence number
 	max      uint16 // highest sequence number
 	cycles   uint64 // sequence number wrap-arounds, times 65536
 	received uint64
+
+	timed    bool
+	transit  uint32  // arrival minus timestamp of the last packet
+	jitter   float64 // in timestamp units
+	expected uint64  // expected packets at the last report
+	counted  uint64  // received packets at the last report
 }
 
 func (st *stream) update(seq uint16) {
@@ -355,9 +440,45 @@ func (st *stream) update(seq uint16) {
 // lost returns expected minus received, never below zero (duplicates can
 // make received larger).
 func (st *stream) lost() uint64 {
-	expected := st.cycles + uint64(st.max) - uint64(st.base) + 1
+	expected := st.expectedPackets()
 	if st.received >= expected {
 		return 0
 	}
 	return expected - st.received
+}
+
+func (st *stream) expectedPackets() uint64 {
+	return st.cycles + uint64(st.max) - uint64(st.base) + 1
+}
+
+// arrive updates the interarrival jitter with a packet's timestamp and
+// arrival time, both on the 8 kHz clock (RFC 3550 section 6.4.1).
+func (st *stream) arrive(timestamp, arrival uint32) {
+	transit := arrival - timestamp
+	if st.timed {
+		d := math.Abs(float64(int32(transit - st.transit))) // #nosec G115 -- a difference of wrapping clocks
+		st.jitter += (d - st.jitter) / 16
+	}
+	st.transit, st.timed = transit, true
+}
+
+// block returns the stream's report block and starts its next reporting
+// interval (RFC 3550 appendix A.3). The cumulative loss can be negative
+// with duplicates, within 24 bits.
+func (st *stream) block(ssrc uint32) reportBlock {
+	expected := st.expectedPackets()
+	interval, received := expected-st.expected, st.received-st.counted
+	st.expected, st.counted = expected, st.received
+	var fraction uint8
+	if interval > received {
+		fraction = uint8(min(255, (interval-received)<<8/interval))
+	}
+	lost := min(max(int64(expected)-int64(st.received), -0x800000), 0x7FFFFF) // #nosec G115 -- packet counts stay far below 2^63
+	return reportBlock{
+		ssrc:     ssrc,
+		fraction: fraction,
+		lost:     int32(lost),
+		highest:  uint32(st.cycles + uint64(st.max)), // #nosec G115 -- the extended sequence number wraps at 32 bits
+		jitter:   uint32(st.jitter),
+	}
 }

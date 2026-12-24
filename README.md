@@ -4,7 +4,7 @@ siptwin tests a SIP server by playing the user agents (UAs) around it. A scenari
 
 It can also turn the pcap of a real call into a scenario to replay.
 
-Scope: SIP over UDP and IPv4, one call per scenario file (with 1 or 2 legs), and G.711 RTP (silence, a tone or an echo). It is made for functional tests, not load tests.
+Scope: SIP over UDP and IPv4, one call per scenario file (with 1 or 2 legs), and G.711 RTP (silence, a tone or an echo) with RTCP. It is made for functional tests, not load tests.
 
 
 ## Contents
@@ -321,7 +321,7 @@ All times are in milliseconds. Omit an option or set it to `nil` to use its defa
 
 | Call | What it does |
 |---|---|
-| `ua{ name, bind, remote, rtp_port, auto_options, auto_retransmit, t1, t2 }` | Creates a UA. Only `name` is required. `bind` is `"ip:port"`, `":port"` or `"ip"`; without it the UA takes a free port. `remote` is `"ip[:port]"` (port 5060 by default). The UA answers OPTIONS pings outside calls by itself unless `auto_options = false` (see [Behavior](#behavior)), and handles retransmissions unless `auto_retransmit = false`. `t1` (default 500) and `t2` (default 4000, at least `t1`) are the retransmission timers of RFC 3261 section 17. |
+| `ua{ name, bind, remote, rtp_port, auto_options, auto_retransmit, t1, t2 }` | Creates a UA. Only `name` is required. `bind` is `"ip:port"`, `":port"` or `"ip"`; without it the UA takes a free port. `remote` is `"ip[:port]"` (port 5060 by default). `rtp_port` is the RTP port, a free even one by default; RTCP takes the next one. The UA answers OPTIONS pings outside calls by itself unless `auto_options = false` (see [Behavior](#behavior)), and handles retransmissions unless `auto_retransmit = false`. `t1` (default 500) and `t2` (default 4000, at least `t1`) are the retransmission timers of RFC 3261 section 17. |
 | `a.name`, `a.local_ip`, `a.local_port`, `a.remote_ip`, `a.remote_port`, `a.rtp_port`, `a.call_id`, `a.tag` | The UA's values, also usable in templates. |
 | `a:new_call()` | Starts a new call: a new Call-ID and tag. |
 
@@ -380,12 +380,25 @@ Choose one body option. Use `sdp` for an SDP object or template, or `body` for a
 | `sdp.answer(offer, {ip, port})` | Accepts the first audio stream with a non-zero port and PCMA or PCMU. Prefers PCMA on that stream, includes telephone-event when offered, and declines the other streams. |
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
 | `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | Edits one media section. Setting a direction with `set_attr` replaces any existing `sendrecv`, `sendonly`, `recvonly` or `inactive` in that section. |
-| `a.rtp:start{ remote_sdp = sdp, local_sdp, codec, send }` | Selects the same audio stream as `sdp.answer` by default. `remote_sdp` is the other side's SDP, which gives the destination. With `local_sdp`, pairs the local and remote media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default), `"tone"` or `"echo"`, which sends back each datagram received on the RTP port, RTCP and other non-RTP traffic included, unchanged and as it arrives. Only RTP counts in `stats`. |
+| `a.rtp:start{ remote_sdp = sdp, local_sdp, codec, send, rtcp, rtcp_interval }` | Selects the same audio stream as `sdp.answer` by default. `remote_sdp` is the other side's SDP, which gives the destination. With `local_sdp`, pairs the local and remote media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default), `"tone"` or `"echo"`, which sends back each datagram received on the RTP or RTCP port, RTP or not, unchanged and as it arrives. Only RTP counts in the RTP stats. For `rtcp` and `rtcp_interval`, see RTCP below. |
 | `a.rtp:stop()` | Stops sending. Receiving and counting continue. |
-| `a.rtp:stats()` | Returns `{sent, received, lost, src, payload_types, digits}`. `payload_types[8]` counts received PCMA packets. A payload type that never arrived counts as 0. |
+| `a.rtp:stats()` | Returns `{sent, received, lost, src, payload_types, digits, rtcp}`. `payload_types[8]` counts received PCMA packets. A payload type that never arrived counts as 0. |
 | `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"` or `"tone"`, to an SDP with telephone-event. |
 
 `digits` lists received DTMF digits such as `"12#"` in RTP timestamp order within each source. A late packet can insert a digit before one already reported. Only complete reports matching the telephone-event payload type in the SDP passed to `start` contribute digits. Packets received before `start` or with a different payload type still count in `payload_types`.
+
+**RTCP** (RFC 3550). A UA reads the RTCP that reaches its RTCP port, whether it sends any or not. With `rtcp = true`, `start` makes it report every `rtcp_interval` ms (5000 by default, at least 20) from one interval later until the file ends, after `rtp:stop` too. Each report is an SR if the UA sent RTP since its last report, else an RR, with a block per received source and the CNAME `name@local_ip`. The last one carries a BYE. Reports go to the port and address of `a=rtcp` in `remote_sdp` (RFC 3605), else to the RTP port + 1. A malformed `a=rtcp` fails `start`.
+
+RTCP shares the RTP port (RFC 5761) when the audio sections that `start` selects carry `a=rtcp-mux` in both `remote_sdp` and `local_sdp`. Without `local_sdp`, it does not, and RTCP that reaches the RTP port counts as RTP, among `payload_types` 72 to 76. `sdp.answer` leaves `a=rtcp-mux` out: add it to the answer to accept it. An echo sends no report of its own, so `rtcp` does not go with `send = "echo"`.
+
+`stats().rtcp` is `{received, sent, sender, report, cname, bye}`:
+
+- `received` and `sent` count compound packets;
+- `sender` is `{packets, octets}` from the latest SR;
+- `report` is `{fraction_lost, lost, highest_seq, jitter, rtt}` from the latest report block about the UA's own stream: `fraction_lost` from 0 to 1, `jitter` and `rtt` in milliseconds, and `rtt` nil until the block answers an SR of the UA;
+- `cname` is the latest SDES CNAME, and `bye` is true once a BYE arrived.
+
+`sender`, `report` and `cname` are nil until one arrives.
 
 
 ### Helpers

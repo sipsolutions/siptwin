@@ -46,6 +46,30 @@ func receiver(t *testing.T) (netip.AddrPort, func() []byte) {
 	}
 }
 
+// rtpPacket returns an RTP packet with 20 ms of payload.
+func rtpPacket(pt uint8, seq uint16, timestamp, ssrc uint32) []byte {
+	p := make([]byte, 12+samplesPerPacket)
+	p[0], p[1] = 2<<6, pt
+	binary.BigEndian.PutUint16(p[2:], seq)
+	binary.BigEndian.PutUint32(p[4:], timestamp)
+	binary.BigEndian.PutUint32(p[8:], ssrc)
+	for i := range samplesPerPacket {
+		p[12+i] = byte(i)
+	}
+	return p
+}
+
+// dial returns a UDP socket connected to port on loopback.
+func dial(t *testing.T, port int) *net.UDPConn {
+	t.Helper()
+	conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
 // TestStartRetargets waits for a packet at each negotiated destination.
 func TestStartRetargets(t *testing.T) {
 	a := newSession(t)
@@ -75,17 +99,6 @@ func TestEcho(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer peer.Close()
-	rtpPacket := func(pt uint8, seq uint16, timestamp, ssrc uint32) []byte {
-		p := make([]byte, 12+samplesPerPacket)
-		p[0], p[1] = 2<<6, pt
-		binary.BigEndian.PutUint16(p[2:], seq)
-		binary.BigEndian.PutUint32(p[4:], timestamp)
-		binary.BigEndian.PutUint32(p[8:], ssrc)
-		for i := range samplesPerPacket {
-			p[12+i] = byte(i)
-		}
-		return p
-	}
 	rr := make([]byte, 32) // one report block (RFC 3550 section 6.4.2)
 	rr[0], rr[1], rr[3] = 2<<6|1, 201, 7
 	binary.BigEndian.PutUint32(rr[4:], 9)

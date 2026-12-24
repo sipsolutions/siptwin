@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	lua "github.com/yuin/gopher-lua"
 
@@ -32,19 +34,27 @@ func (e *Env) openRTP(L *lua.LState) {
 		return 1
 	}))
 
-	statsMT := L.NewTypeMetatable("rtp.stats")
-	statsMT.RawSetString("__index", L.NewFunction(statsIndex))
+	for name, index := range map[string]lua.LGFunction{
+		"rtp.stats":       fieldsIndex("rtp:stats()", "src"),
+		"rtp.rtcp":        fieldsIndex("rtp:stats().rtcp", "sender", "report", "cname"),
+		"rtp.rtcp.sender": fieldsIndex("rtp:stats().rtcp.sender"),
+		"rtp.rtcp.report": fieldsIndex("rtp:stats().rtcp.report", "rtt"),
+	} {
+		L.NewTypeMetatable(name).RawSetString("__index", L.NewFunction(index))
+	}
 	typesMT := L.NewTypeMetatable("rtp.payload_types")
 	typesMT.RawSetString("__index", L.NewFunction(payloadTypesIndex))
 }
 
-// statsIndex runs for the fields a stats table lacks: src is nil until a
-// packet arrives, and any other name is a mistake.
-func statsIndex(L *lua.LState) int {
-	if key := L.CheckString(2); key != "src" {
-		L.RaiseError("rtp:stats() has no field %q", key)
+// fieldsIndex runs for the fields a stats table lacks: the optional ones
+// are nil until what they report arrives, and any other name is a mistake.
+func fieldsIndex(table string, optional ...string) lua.LGFunction {
+	return func(L *lua.LState) int {
+		if key := L.CheckString(2); !slices.Contains(optional, key) {
+			L.RaiseError("%s has no field %q", table, key)
+		}
+		return 0
 	}
-	return 0
 }
 
 // payloadTypesIndex runs for the payload types that never arrived: they
@@ -66,11 +76,11 @@ func checkRTP(L *lua.LState, n int) *rtp.Session {
 	return nil
 }
 
-// a.rtp:start{ remote_sdp = sdp, local_sdp?, codec?, send = "silence" | "tone" | "echo" }
+// a.rtp:start{ remote_sdp = sdp, local_sdp?, codec?, send = "silence" | "tone" | "echo", rtcp?, rtcp_interval? }
 func (e *Env) rtpStart(L *lua.LState) int {
 	session := checkRTP(L, 1)
 	opts := L.CheckTable(2)
-	checkOptions(L, opts, "rtp:start", "remote_sdp", "local_sdp", "codec", "send")
+	checkOptions(L, opts, "rtp:start", "remote_sdp", "local_sdp", "codec", "send", "rtcp", "rtcp_interval")
 	ud, ok := opts.RawGetString("remote_sdp").(*lua.LUserData)
 	if !ok {
 		L.ArgError(2, "rtp:start needs remote_sdp = <sdp>")
@@ -84,7 +94,7 @@ func (e *Env) rtpStart(L *lua.LState) int {
 		}
 		local = checkSDPValue(L, ud)
 	}
-	media, _, formats := remote.AudioWith(local)
+	media, localMedia, formats := remote.AudioWith(local)
 	if media == nil {
 		if local != nil {
 			e.failNow(L, fmt.Sprintf("rtp:start: no common PCMU or PCMA audio stream in local SDP (%s) and remote SDP (%s)", local.Summary(), remote.Summary()))
@@ -129,8 +139,68 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	default:
 		L.ArgError(2, `send must be "silence", "tone" or "echo"`)
 	}
+	interval := rtcpInterval(L, opts)
+	if interval > 0 && mode == rtp.Echo {
+		L.ArgError(2, `use either rtcp or send = "echo"`)
+	}
+	mux := localMedia != nil && hasAttr(media, "rtcp-mux") && hasAttr(localMedia, "rtcp-mux")
+	rtcpDst, err := rtcpDestination(media, dst, mux)
+	if err != nil {
+		e.failNow(L, "rtp:start: "+err.Error())
+	}
 	session.Start(dst, pt, eventPT, mode)
+	session.RTCP(rtcpDst, mux, interval)
 	return 0
+}
+
+// rtcpInterval reads rtcp and rtcp_interval: 0 when the session sends no
+// reports, else 5000 ms by default, the minimum of RFC 3550 section 6.2.
+func rtcpInterval(L *lua.LState, opts *lua.LTable) time.Duration {
+	if !boolOption(L, opts, "rtcp", false) {
+		if opts.RawGetString("rtcp_interval") != lua.LNil {
+			L.ArgError(2, "rtcp_interval requires rtcp")
+		}
+		return 0
+	}
+	ms := numberOption(L, opts, "rtcp_interval", 5000)
+	if ms < 20 {
+		L.ArgError(2, fmt.Sprintf("rtcp_interval must be at least 20, got %v", ms))
+	}
+	return milliseconds(ms)
+}
+
+func hasAttr(m *sdp.Media, name string) bool {
+	_, ok := m.Attr(name)
+	return ok
+}
+
+// rtcpDestination returns where RTCP goes: the RTP destination with
+// rtcp-mux, else the port and address of a=rtcp (RFC 3605), else the RTP
+// port + 1.
+func rtcpDestination(media *sdp.Media, dst netip.AddrPort, mux bool) (netip.AddrPort, error) {
+	if mux {
+		return dst, nil
+	}
+	value, ok := media.Attr("rtcp")
+	if !ok {
+		return netip.AddrPortFrom(dst.Addr(), dst.Port()+1), nil
+	}
+	invalid := fmt.Errorf("a=rtcp:%s is not a port with an optional IN IP4 address", value)
+	f := strings.Fields(value)
+	if len(f) != 1 && (len(f) != 4 || f[1] != "IN" || f[2] != "IP4") {
+		return netip.AddrPort{}, invalid
+	}
+	port, err := strconv.ParseUint(f[0], 10, 16)
+	if err != nil || port == 0 {
+		return netip.AddrPort{}, invalid
+	}
+	addr := dst.Addr()
+	if len(f) == 4 {
+		if addr, err = netip.ParseAddr(f[3]); err != nil || !addr.Is4() {
+			return netip.AddrPort{}, invalid
+		}
+	}
+	return netip.AddrPortFrom(addr, uint16(port)), nil
 }
 
 // a.rtp:dtmf(digits [, { duration = 100, pause = 100 }]) sends the digits
@@ -177,7 +247,42 @@ func rtpStats(L *lua.LState) int {
 	L.SetMetatable(types, L.GetTypeMetatable("rtp.payload_types"))
 	t.RawSetString("payload_types", types)
 	t.RawSetString("digits", lua.LString(st.Digits))
+	t.RawSetString("rtcp", rtcpStats(L, st.RTCP))
 	L.SetMetatable(t, L.GetTypeMetatable("rtp.stats"))
 	L.Push(t)
 	return 1
+}
+
+// rtcpStats returns {received, sent, sender, report, cname, bye}. Jitter
+// and the round-trip time are in milliseconds, on G.711's 8 kHz clock, and
+// fraction_lost is a fraction of 1.
+func rtcpStats(L *lua.LState, st rtp.RTCPStats) *lua.LTable {
+	t := L.NewTable()
+	t.RawSetString("received", lua.LNumber(st.Received))
+	t.RawSetString("sent", lua.LNumber(st.Sent))
+	if s := st.Sender; s != nil {
+		sender := L.NewTable()
+		sender.RawSetString("packets", lua.LNumber(s.Packets))
+		sender.RawSetString("octets", lua.LNumber(s.Octets))
+		L.SetMetatable(sender, L.GetTypeMetatable("rtp.rtcp.sender"))
+		t.RawSetString("sender", sender)
+	}
+	if r := st.Report; r != nil {
+		report := L.NewTable()
+		report.RawSetString("fraction_lost", lua.LNumber(float64(r.FractionLost)/256))
+		report.RawSetString("lost", lua.LNumber(r.Lost))
+		report.RawSetString("highest_seq", lua.LNumber(r.HighestSeq))
+		report.RawSetString("jitter", lua.LNumber(float64(r.Jitter)*1000/8000))
+		if r.HasRTT {
+			report.RawSetString("rtt", lua.LNumber(float64(r.RTT)/float64(time.Millisecond)))
+		}
+		L.SetMetatable(report, L.GetTypeMetatable("rtp.rtcp.report"))
+		t.RawSetString("report", report)
+	}
+	if st.CNAME != "" {
+		t.RawSetString("cname", lua.LString(st.CNAME))
+	}
+	t.RawSetString("bye", lua.LBool(st.Bye))
+	L.SetMetatable(t, L.GetTypeMetatable("rtp.rtcp"))
+	return t
 }

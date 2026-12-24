@@ -4,7 +4,7 @@ siptwin is a Go command-line tool for functional SIP tests. It plays the user
 agents (UAs) around a system under test (SUT). Each Lua file is one test.
 `run` executes those files in order. `gen` turns a capture of one call with
 one or two legs into an editable Lua scenario. The current scope is SIP
-over UDP and IPv4 with G.711 media and RFC 4733 telephone events.
+over UDP and IPv4 with G.711 media, RTCP and RFC 4733 telephone events.
 
 Keep the code and the generated Lua simple enough to read alongside a SIP
 trace. A scenario author must be able to reuse a received value, edit any
@@ -72,7 +72,7 @@ for the exact commands. To exercise one scenario after building, run
 | [internal/ua](internal/ua) | UDP transport, inbox, expectations, automatic replies, retransmissions, dialog requests and call cleanup |
 | [internal/sip](internal/sip) | Message parsing and editing, transaction keys, request and response builders, digest and duplicate detection |
 | [internal/sdp](internal/sdp) | Ordered SDP lines, media selection, directions and answers |
-| [internal/rtp](internal/rtp) | RTP socket, G.711, DTMF and receive statistics |
+| [internal/rtp](internal/rtp) | RTP and RTCP sockets, G.711, DTMF, RTCP reports and receive statistics |
 | [internal/capture](internal/capture) | Reading pcap and pcapng, IPv4 reassembly and writing pcap |
 | [internal/gen](internal/gen) | Capture filtering, UA roles, message matching, value substitution, media and Lua output |
 
@@ -248,15 +248,25 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   stream. Media-level direction and connection override session defaults.
   Mirror direction, retain telephone-event and decline other streams at
   port zero. Unavailable audio or codec is FAIL. An invalid codec is ERROR.
-- Bind an unconnected RTP socket per UA, on a free even port by default.
-  Keep the reader and ticker for the session lifetime and guard state and
-  statistics with the mutex. Receive before start and after stop. Repeated
-  starts update destination, payload types and mode.
+- Bind an unconnected RTP socket per UA, on a free even port by default,
+  and RTCP on the next port. Keep the readers and ticker for the session
+  lifetime and guard state and statistics with the mutex. Receive before
+  start and after stop. Repeated starts update destinations, payload
+  types, mode and reports.
 - Send silence or a 1 kHz tone in 20 ms frames of 160 samples. An echo
-  sends each datagram received on the RTP port whole and unchanged as it
-  arrives, RTP or not, to the started destination, and nothing else. Only
-  RTP counts in the statistics. Count loss per SSRC and every payload type,
+  sends each datagram received on either port whole and unchanged as it
+  arrives, RTP or not, to the started RTP or RTCP destination, and nothing
+  else. Only RTP counts in the RTP statistics. Count loss per SSRC and every payload type,
   returning zero for unseen types.
+- Read RTCP on its port, and on the RTP port by the second octet (RFC 5761
+  section 4) only when the selected sections of both SDPs carry
+  `a=rtcp-mux`. Check compound packets as in RFC 3550 appendix A.2; an
+  invalid one counts nowhere. With `rtcp`, report every interval from one
+  interval after start until close: an SR only after sending RTP since the
+  last report, a block per received SSRC with A.3 loss, A.8 jitter, LSR and
+  DLSR, the CNAME in every compound packet, and a BYE at close. Send to
+  `a=rtcp` (RFC 3605), else the RTP port + 1, or the RTP destination with
+  mux.
 - DTMF blocks until the last packet or cancellation. Follow the [RTP API](README.md#api-reference)
   for modes and timing. Events replace audio on the same sequence, with a
   fixed timestamp per digit, increasing duration and three end packets.
@@ -331,10 +341,12 @@ the rules below: a literal the author can edit beats a guessed reference.
 ## Current limits
 
 Multipart SDP, codecs beyond PCMA and PCMU, and replay of captured RTP
-payloads are unsupported. `gen` sends silence in place of captured audio
-and telephone events. Digest has no `-sess` algorithms, auth-int or AKA.
-`gen` writes BYE, PRACK and re-INVITE as templates and follows values
-within each UA only: values a B2BUA copies across legs stay literal.
+payloads are unsupported. RTCP has no XR (RFC 3611), feedback (RFC 4585),
+reduced size (RFC 5506) or random spread of the interval. `gen` sends
+silence in place of captured audio and telephone events. Digest has no
+`-sess` algorithms, auth-int or AKA. `gen` writes BYE, PRACK and re-INVITE
+as templates and follows values within each UA only: values a B2BUA copies
+across legs stay literal.
 
 Possible extensions include TCP, TLS and WebSocket. Load testing, a terminal
 UI and SIPp XML migration are outside the functional testing scope. Also out

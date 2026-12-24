@@ -127,6 +127,7 @@ func (e *Env) newUA(L *lua.LState) int {
 		Bind:    a.BindIP(),
 		Port:    rtpPort,
 		LocalIP: a.LocalAddr().Addr(),
+		CNAME:   name + "@" + a.LocalAddr().Addr().String(),
 		Tap:     e.Tap,
 	})
 	if err != nil {

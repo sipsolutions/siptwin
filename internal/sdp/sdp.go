@@ -425,6 +425,23 @@ func answerAudio(offer *SDP, om *Media, port int) *Media {
 	return m
 }
 
+// Attr returns the value of the section's first a=name or a=name:value
+// line, and whether there is one.
+func (m *Media) Attr(name string) (string, bool) {
+	for _, l := range m.Lines {
+		if l.Type != "a" {
+			continue
+		}
+		if l.Value == name {
+			return "", true
+		}
+		if value, ok := strings.CutPrefix(l.Value, name+":"); ok {
+			return value, true
+		}
+	}
+	return "", false
+}
+
 // TelephoneEvent returns the payload type of telephone-event (RFC 4733
 // DTMF), or "".
 func (m *Media) TelephoneEvent() string {

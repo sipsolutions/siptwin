@@ -382,6 +382,11 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"local_sdp", `alice.rtp:start { remote_sdp = target, local_sdp = false }`, "local_sdp must be an SDP object"},
 		{"send", `alice.rtp:start { remote_sdp = target, send = false }`, "send must be a string"},
 		{"send value", `alice.rtp:start { remote_sdp = target, send = "loud" }`, `send must be "silence", "tone" or "echo"`},
+		{"rtcp", `alice.rtp:start { remote_sdp = target, rtcp = "yes" }`, `rtcp must be true or false, got "yes"`},
+		{"rtcp_interval alone", `alice.rtp:start { remote_sdp = target, rtcp_interval = 100 }`, "rtcp_interval requires rtcp"},
+		{"rtcp_interval", `alice.rtp:start { remote_sdp = target, rtcp = true, rtcp_interval = 10 }`, "rtcp_interval must be at least 20, got 10"},
+		{"rtcp echo", `alice.rtp:start { remote_sdp = target, rtcp = true, send = "echo" }`, `use either rtcp or send = "echo"`},
+		{"rtcp stats", `local x = alice.rtp:stats().rtcp.recieved`, `rtp:stats().rtcp has no field "recieved"`},
 		{"unknown ua option", `ua { name = "carol", auto_anwer = true }`, `ua: unknown option "auto_anwer"`},
 		{"unknown expect option", `bob:expect { 200, "BYE", methdo = "INVITE", timeout = 0 }`, `expect: unknown option "methdo"`},
 		{"unknown reply option", `alice:reply(req, 200, {header = "X-Test: 1"})`, `reply: unknown option "header"`},
@@ -937,6 +942,72 @@ check(b.sent == b.received, "bob sent " .. b.sent .. " packets for " .. b.receiv
 check(a.received == a.sent and a.lost == 0, "alice got " .. a.received .. " of " .. a.sent .. ", " .. a.lost .. " lost")
 `)
 	wantStatus(t, res, log, Pass)
+}
+
+// TestRTCP checks rtp:start{ rtcp = true }: alice and bob read each
+// other's reports, on the port after the RTP port, or on the RTP port when
+// both SDPs of each side carry a=rtcp-mux. RTCP sent on the RTP port to a
+// side that has not negotiated rtcp-mux counts as RTP. a=rtcp (RFC 3605)
+// moves the destination, and a malformed one fails.
+func TestRTCP(t *testing.T) {
+	const prelude = setup + `
+local function audio(port, extra)
+  return sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. port .. " RTP/AVP 0\n" .. (extra or ""))
+end
+local mux = "a=rtcp-mux\n"
+local function checkReport(st, peer)
+  local r = st.rtcp
+  check(r.received >= 2 and r.sent >= 2, "received " .. r.received .. ", sent " .. r.sent)
+  check(r.sender ~= nil and r.sender.packets > 0, "no SR")
+  check(r.report ~= nil and r.report.lost == 0 and r.report.fraction_lost == 0, "loss reported")
+  check(r.report ~= nil and r.report.rtt ~= nil and r.report.rtt >= 0, "no round-trip time")
+  check(r.cname == peer .. "@127.0.0.1", "cname " .. tostring(r.cname))
+  check(not r.bye, "BYE before the end")
+  check(st.payload_types[72] == 0 and st.payload_types[73] == 0, "RTCP counted as RTP")
+end
+`
+	for _, c := range []struct {
+		name, script string
+		want         Status
+		msg          string
+	}{
+		{"own port", `
+alice.rtp:start { remote_sdp = audio(bob.rtp_port), send = "tone", rtcp = true, rtcp_interval = 100 }
+bob.rtp:start   { remote_sdp = audio(alice.rtp_port), rtcp = true, rtcp_interval = 100 }
+sleep(450)
+checkReport(alice.rtp:stats(), "bob")
+checkReport(bob.rtp:stats(), "alice")
+`, Pass, ""},
+		{"rtcp-mux", `
+alice.rtp:start { remote_sdp = audio(bob.rtp_port, mux), local_sdp = audio(alice.rtp_port, mux), rtcp = true, rtcp_interval = 100 }
+bob.rtp:start   { remote_sdp = audio(alice.rtp_port, mux), local_sdp = audio(bob.rtp_port, mux), rtcp = true, rtcp_interval = 100 }
+sleep(450)
+checkReport(alice.rtp:stats(), "bob")
+checkReport(bob.rtp:stats(), "alice")
+`, Pass, ""},
+		{"rtcp-mux on one side", `
+alice.rtp:start { remote_sdp = audio(bob.rtp_port, mux), local_sdp = audio(alice.rtp_port, mux), rtcp = true, rtcp_interval = 100 }
+bob.rtp:start   { remote_sdp = audio(alice.rtp_port, mux) }
+sleep(250)
+local st = bob.rtp:stats()
+check(st.rtcp.received == 0 and st.rtcp.sent == 0, "bob: " .. st.rtcp.received .. " RTCP received, " .. st.rtcp.sent .. " sent")
+check(st.payload_types[72] > 0, "alice's SR does not count as RTP")
+`, Pass, ""},
+		{"a=rtcp", `
+alice.rtp:start { remote_sdp = audio(bob.rtp_port, "a=rtcp:" .. bob.rtp_port .. " IN IP4 127.0.0.1\n"), rtcp = true, rtcp_interval = 100 }
+sleep(250)
+check(bob.rtp:stats().payload_types[72] > 0, "alice's SR did not go to the RTP port")
+`, Pass, ""},
+		{"malformed a=rtcp", `alice.rtp:start { remote_sdp = audio(bob.rtp_port, "a=rtcp:x\n") }`, Fail, "rtp:start: a=rtcp:x is not a port with an optional IN IP4 address"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, log := runLua(t, prelude+c.script)
+			wantStatus(t, res, log, c.want)
+			if c.msg != "" && (len(res.Failures) == 0 || !strings.Contains(res.Failures[0].Msg, c.msg)) {
+				t.Errorf("failures %+v, want %q", res.Failures, c.msg)
+			}
+		})
+	}
 }
 
 // TestRTPStartUsesExplicitCodec checks that selecting PCMU overrides

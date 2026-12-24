@@ -17,7 +17,7 @@ import (
 type Options struct {
 	SUT    []string // the SUT's addresses in the capture: "ip:port", or "ip" for any port
 	Source string   // the capture's file name, for the header comment
-	Media  string   // the scenario's base name, "call" for call_alice_rtp.pcap beside it; "" sends silence
+	Media  string   // the scenario's base name, "call" for call_A_rtp.pcap beside it; "" sends silence
 }
 
 // minSleep is the smallest gap reproduced with sleep(); shorter gaps are

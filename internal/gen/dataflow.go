@@ -34,7 +34,7 @@ func (f *flow) received() iter.Seq[*step] {
 }
 
 // ref returns a template expression that reads a value of step s, such as
-// {{bob_invite:header("To")}}, and marks s as used.
+// {{B_invite:header("To")}}, and marks s as used.
 func (s *step) ref(expr string) string {
 	s.used = true
 	return "{{" + s.name + expr + "}}"
@@ -162,7 +162,7 @@ func via(s *step, value string) string {
 }
 
 // ownTag writes a From or To that carries the UA's own tag, such as
-// "{{bob_invite:header("To")}};tag={{tag}}" in a BYE sent by a UAS.
+// "{{B_invite:header("To")}};tag={{tag}}" in a BYE sent by a UAS.
 func ownTag(s *step, canon, value string) (string, bool) {
 	f := s.ua.flow
 	tag, ok := sip.HeaderParam(value, "tag")

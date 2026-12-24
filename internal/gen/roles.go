@@ -40,7 +40,7 @@ func (s sutAddrs) has(ap netip.AddrPort) bool {
 
 // uaInfo is an endpoint siptwin plays.
 type uaInfo struct {
-	name   string             // "alice" or "bob"
+	name   string             // "A" or "B"
 	addr   netip.AddrPort     // its address in the capture
 	remote netip.AddrPort     // the SUT address it talked to
 	media  string             // the pcap of its captured RTP, or "" for silence
@@ -61,14 +61,13 @@ type step struct {
 }
 
 // uaNames are given in order of first appearance
-var uaNames = []string{"alice", "bob"}
+var uaNames = []string{"A", "B"}
 
 // bindVar and sutVar name the vars that set a UA's addresses (siptwin
-// run -v): its first letter, "a" for alice, and "s" plus that
-// letter, "sa" for the SUT address alice talks to. The UA names start
-// with different letters.
-func bindVar(name string) string { return name[:1] }
-func sutVar(name string) string  { return "s" + name[:1] }
+// run -v): its name in lower case, "a" for A, and "s" plus that, "sa"
+// for the SUT address A talks to.
+func bindVar(name string) string { return strings.ToLower(name) }
+func sutVar(name string) string  { return "s" + strings.ToLower(name) }
 
 // buildSteps finds the UAs (every endpoint that talks to the SUT) and
 // turns each message that crosses the SUT boundary into a step. Messages
@@ -105,8 +104,8 @@ func buildSteps(msgs []Message, sut sutAddrs) (uaList []*uaInfo, steps []*step, 
 }
 
 // nameSteps gives every step a unique global name:
-// <UA>_<method or status>[_<CSeq method>][_<n>], such as bob_invite,
-// alice_200_invite and bob_invite_2.
+// <UA>_<method or status>[_<CSeq method>][_<n>], such as B_invite,
+// A_200_invite and B_invite_2.
 func nameSteps(steps []*step) {
 	seen := map[string]int{}
 	for _, s := range steps {

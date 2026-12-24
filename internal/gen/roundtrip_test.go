@@ -294,10 +294,10 @@ func TestReplay(t *testing.T) {
 			}
 		}
 		if len(sent) != 2 || string(sent[0].Payload) != aliceRTP1 || string(sent[1].Payload) != aliceRTP2 {
-			t.Fatalf("alice sent %d datagrams, want her 2 captured after the 200, as they were", len(sent))
+			t.Fatalf("A sent %d datagrams, want its 2 captured after the 200, as they were", len(sent))
 		}
 		if gap := sent[1].Time.Sub(sent[0].Time); gap < 390*time.Millisecond || gap > 410*time.Millisecond {
-			t.Errorf("alice's datagrams went %v apart, want the captured 400 ms", gap)
+			t.Errorf("A's datagrams went %v apart, want the captured 400 ms", gap)
 		}
 	})
 	t.Run("late offer", func(t *testing.T) {

@@ -294,7 +294,7 @@ the rules below: a literal the author can edit beats a guessed reference.
    IPv4, retain frames and times and filter non-SIP, duplicates and Call-IDs
    without INVITE.
 2. In [roles.go](internal/gen/roles.go) keep SUT crossings, list skipped
-   frames, assign alice and bob by first appearance and preserve each remote.
+   frames, assign A and B by first appearance and preserve each remote.
    Reject no crossings or a third endpoint. Resolve the vars `sa` or `sb`,
    then `sut`, then the captured address.
 3. Match opposite directions by transaction. Qualify response waits by CSeq

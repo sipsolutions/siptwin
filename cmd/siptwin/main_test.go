@@ -128,17 +128,17 @@ func TestRecordAndGenerate(t *testing.T) {
 	if code != exitPass {
 		t.Fatalf("gen -m code %d\n%s", code, stderr)
 	}
-	if got, err := os.ReadFile(filepath.Join(dir, "call.lua")); err != nil || !bytes.Contains(got, []byte(`send = "call_alice_rtp.pcap"`)) {
-		t.Errorf("alice must send call_alice_rtp.pcap: %v\n%s", err, got)
+	if got, err := os.ReadFile(filepath.Join(dir, "call.lua")); err != nil || !bytes.Contains(got, []byte(`send = "call_A_rtp.pcap"`)) {
+		t.Errorf("A must send call_A_rtp.pcap: %v\n%s", err, got)
 	}
-	if sent, err := capture.ReadUDP(filepath.Join(dir, "call_alice_rtp.pcap")); err != nil || len(sent) == 0 || sent[0].Payload[0]>>6 != 2 {
-		t.Errorf("gen -m must write alice's RTP beside the scenario: %d datagrams, %v", len(sent), err)
+	if sent, err := capture.ReadUDP(filepath.Join(dir, "call_A_rtp.pcap")); err != nil || len(sent) == 0 || sent[0].Payload[0]>>6 != 2 {
+		t.Errorf("gen -m must write A's RTP beside the scenario: %d datagrams, %v", len(sent), err)
 	}
 	code, _, stderr = runCLI("gen", "--sut", sut, "-m", path)
 	if code != exitError || !strings.Contains(stderr, "-m needs -o") {
 		t.Errorf("gen -m without -o: code %d, %q", code, stderr)
 	}
-	if err := os.Link(path, filepath.Join(dir, "media_alice_rtp.pcap")); err != nil {
+	if err := os.Link(path, filepath.Join(dir, "media_A_rtp.pcap")); err != nil {
 		t.Fatal(err)
 	}
 	checkOutputConflict(t, path, "gen", "--sut", sut, "-m", "-o", filepath.Join(dir, "media.lua"), path)

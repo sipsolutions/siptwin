@@ -271,7 +271,7 @@ siptwin run [flags] file.lua...
 siptwin gen [flags] capture.pcap
       --sut ip[:port],...  the SUT's addresses in the capture (required)
   -o, --out base           write the scenario to base.lua, with or without .lua (default: standard output)
-  -m, --media              also save each UA's captured RTP as base_alice_rtp.pcap, for the scenario to send (needs -o)
+  -m, --media              also save each UA's captured RTP as base_A_rtp.pcap, for the scenario to send (needs -o)
 ```
 
 The files run one after another. Ctrl-C or `--timeout` stops the file that runs, and the files after it are counted as not run.
@@ -286,7 +286,7 @@ siptwin gen --sut 10.0.0.2 -o call.lua call.pcap
 siptwin run -v sut=192.0.2.2:5060 -v a=192.0.2.9:5061 call.lua
 ```
 
-`--sut` lists the SUT's addresses in the capture, `ip[:port]` separated by commas; an `ip` alone matches all its ports. Every other endpoint that talks to the SUT becomes a UA: `alice`, then `bob`.
+`--sut` lists the SUT's addresses in the capture, `ip[:port]` separated by commas; an `ip` alone matches all its ports. Every other endpoint that talks to the SUT becomes a UA: `A`, then `B`.
 
 The generated scenario:
 
@@ -298,7 +298,7 @@ The generated scenario:
 
 The generated scenario sends RTP to the live peer address and port of the first audio stream accepted by both sides. The captured SDP directions determine which UA sends, including during early media, hold and resume. Late offers can be answered in ACK or PRACK (RFC 3262).
 
-With `-m`, each UA sends the RTP it sent in the capture: `siptwin gen --sut 10.0.0.2 -m -o call call.pcap` writes `call.lua`, `call_alice_rtp.pcap` and `call_bob_rtp.pcap`, side by side. Each file holds the datagrams the UA sent from the audio address of its SDP, from its first `rtp:start` on, RFC 4733 events included. The scenario sends them as they are, each at its captured time after the first, and nothing in between or after, so the call must negotiate the captured payload types. Without `-m`, the UAs send silence. The media files hold the captured voice, so they are as sensitive as the capture.
+With `-m`, each UA sends the RTP it sent in the capture: `siptwin gen --sut 10.0.0.2 -m -o call call.pcap` writes `call.lua`, `call_A_rtp.pcap` and `call_B_rtp.pcap`, side by side. Each file holds the datagrams the UA sent from the audio address of its SDP, from its first `rtp:start` on, RFC 4733 events included. The scenario sends them as they are, each at its captured time after the first, and nothing in between or after, so the call must negotiate the captured payload types. Without `-m`, the UAs send silence. The media files hold the captured voice, so they are as sensitive as the capture.
 
 A reply that echoes an `X-` header reads it from the live request. Settings such as `Accept-Language` and `Max-Forwards` retain their captured values.
 

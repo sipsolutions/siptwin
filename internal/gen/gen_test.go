@@ -48,34 +48,34 @@ func TestGenerate(t *testing.T) {
 		want   []string
 	}{
 		{"late offer", lateOffer, Options{SUT: []string{sut}}, []string{
-			"alice:ack(alice_invite, alice_200_invite,",
-			`local_sdp = alice_ack.sdp, send = "silence" }`,
-			"sleep(1000)", "alice.rtp:stop()",
-			"alice:expect_none(500)",
+			"A:ack(A_invite, A_200_invite,",
+			`local_sdp = A_ack.sdp, send = "silence" }`,
+			"sleep(1000)", "A.rtp:stop()",
+			"A:expect_none(500)",
 		}},
 		{"captured RTP", basicCall, Options{SUT: []string{sut}, Media: "call"}, []string{
-			"-- alice sends call_alice_rtp.pcap beside this file: the RTP it sent in the\n-- capture, as it was and at its times.",
-			`local_sdp = alice_invite.sdp, send = "call_alice_rtp.pcap" }`,
+			"-- A sends call_A_rtp.pcap beside this file: the RTP it sent in the\n-- capture, as it was and at its times.",
+			`local_sdp = A_invite.sdp, send = "call_A_rtp.pcap" }`,
 		}},
 		{"offer in reliable 183", prackAnswer, Options{SUT: []string{sut}}, []string{
-			`RAck: {{alice_183_invite:header("RSeq")}} {{alice_183_invite.cseq}} INVITE`,
-			"remote_sdp = alice_183_invite.sdp", "local_sdp = alice_prack.sdp",
-			"alice.rtp:stop()",
+			`RAck: {{A_183_invite:header("RSeq")}} {{A_183_invite.cseq}} INVITE`,
+			"remote_sdp = A_183_invite.sdp", "local_sdp = A_prack.sdp",
+			"A.rtp:stop()",
 		}},
 		{"answer in PRACK", prackAnswer, Options{SUT: []string{alice}}, []string{
-			"remote_sdp = alice_prack.sdp", "local_sdp = alice_183_invite.sdp",
+			"remote_sdp = A_prack.sdp", "local_sdp = A_183_invite.sdp",
 		}},
 		{"captured addresses and received headers", twoLegs, Options{SUT: []string{"10.0.0.2"}}, []string{
-			"alice waits, the others check what came meanwhile\nalice:expect_none(500)\nbob:expect_none(0)\n",
+			"A waits, the others check what came meanwhile\nA:expect_none(500)\nB:expect_none(0)\n",
 			`bind = vars.a or "10.0.0.1:5060"`,
 			`remote = vars.sb or vars.sut or "10.0.0.2:5080"`,
-			`X-Call-Ref: {{bob_invite:header("X-Call-Ref")}}`,
-			`BYE {{bob_invite:contact_uri()}} SIP/2.0`,
+			`X-Call-Ref: {{B_invite:header("X-Call-Ref")}}`,
+			`BYE {{B_invite:contact_uri()}} SIP/2.0`,
 		}},
 		{"digest challenge and PRACK", authenticatedCall, Options{SUT: []string{sut}}, []string{
 			"Proxy-Authorization: " + edgeCredentials,
-			`alice_invite_2:authorize(alice_407_invite, "alice", vars.password)`,
-			`RAck: {{alice_183_invite:header("RSeq")}} {{alice_183_invite.cseq}} INVITE`,
+			`A_invite_2:authorize(A_407_invite, "alice", vars.password)`,
+			`RAck: {{A_183_invite:header("RSeq")}} {{A_183_invite.cseq}} INVITE`,
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,7 +107,7 @@ func TestMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, d := range files["call_alice_rtp.pcap"] {
+	for _, d := range files["call_A_rtp.pcap"] {
 		got = append(got, string(d.Payload))
 	}
 	if want := []string{aliceRTP1, aliceRTP2}; len(files) != 1 || !slices.Equal(got, want) {

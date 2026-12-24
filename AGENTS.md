@@ -168,8 +168,7 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
 - Share `UA.DialogRequest` and `sip.NewInDialog` behavior with cleanup. Use the
   latest remote Contact and one above the highest local CSeq. A re-INVITE
   carries the local Contact. Reverse Record-Route on received responses and
-  keep request order. A strict first route takes the URI and the target
-  becomes the last Route (RFC 3261 section 12.2.1.1).
+  keep request order. Treat every proxy as a loose router.
 - PRACK answers a reliable provisional response to the UA's own INVITE.
   Match RSeq and CSeq in RAck (RFC 3262 section 7.2). Use the early route
   set for an initial INVITE. Keep established routes for ACK and PRACK of
@@ -205,9 +204,10 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
 - Register repeats and dialog changes before writing UDP. Repeat original
   bytes. Match ACK by dialog and CSeq, adding the branch for non-2xx. Never
   schedule ACK. Stop all repeats on close or after 64 times T1.
-- The script owns call tracking. Synchronize shared dialog and retransmission
-  state, logging and capture. Keep both Contacts per fork through successful
-  re-INVITE and UPDATE. Preserve SIP send order, actual timestamps and
+- The script owns call tracking, dialog Contacts included: track what the UA
+  sends and what the script takes. Synchronize retransmission state, logging
+  and capture. Keep both Contacts per fork through successful re-INVITE and
+  UPDATE. Preserve SIP send order, actual timestamps and
   visibility of skipped, stray, repeated and automatic traffic. Check capture
   `Close` for earlier write errors.
 - On FAIL or ERROR, `Env.Hangup` runs UAs concurrently under one independent
@@ -234,8 +234,8 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   for the same realm. Prefer qop auth. Without qop omit it for MD5 and use
   auth for SHA. Skip unsupported algorithms and auth-int alone.
 - `challenge` offers a fresh nonce and qop auth. Reject ACK, CANCEL and realms
-  containing quotes, backslashes or line breaks. `Verify` matches nonce, realm
-  and algorithm, falling back to nonce for diagnostics. With qop require
+  containing quotes, backslashes or line breaks. `Verify` finds the challenge by
+  its nonce. With qop require
   eight lower-case hex digits for nc. Compute over the credentials' URI.
   Never log whole credentials in errors. A failed `check_auth` continues.
 
@@ -271,8 +271,8 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   for modes and timing. Events replace audio on the same sequence, with a
   fixed timestamp per digit, increasing duration and three end packets.
   The repeats occupy the first 40 ms of the pause. Advance the audio clock.
-  Decode only the configured type and deduplicate by timestamp per SSRC,
-  preserving timestamp order for late packets.
+  Decode only the configured type and count each event once per SSRC and
+  timestamp, in arrival order.
 
 ## Generating scenarios
 
@@ -344,7 +344,9 @@ Multipart SDP, codecs beyond PCMA and PCMU, and replay of captured RTP
 payloads are unsupported. RTCP has no XR (RFC 3611), feedback (RFC 4585),
 reduced size (RFC 5506) or random spread of the interval. `gen` sends
 silence in place of captured audio and telephone events. Digest has no
-`-sess` algorithms, auth-int or AKA. `gen` writes BYE, PRACK and re-INVITE
+`-sess` algorithms, auth-int or AKA. The request builders take every proxy
+for a loose router: strict routing (RFC 3261 section 12.2.1.1) is
+unsupported. `gen` writes BYE, PRACK and re-INVITE
 as templates and follows values within each UA only: values a B2BUA copies
 across legs stay literal.
 

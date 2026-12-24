@@ -121,11 +121,7 @@ func TestCallRequests(t *testing.T) {
 	ackVia := strings.Replace(inviteVia, inv.Branch(), ackBranch, 1)
 	caller, callee := inv.Get("From"), ok.Get("To")
 
-	strict := ok.Clone()
-	strict.Set("Record-Route", routes[0]+", <sip:strict.example.org;method=INVITE;transport=udp?Subject=hello>;lr")
-	strictRoutes := []string{routes[0], strict.Get("Contact")}
-	const proxy = "sip:strict.example.org;transport=udp"
-	reinvite := NewInDialog("INVITE", inv, strict, true, strict.ContactURI(), uacVia, 8)
+	reinvite := NewInDialog("INVITE", inv, ok, true, ok.ContactURI(), uacVia, 8)
 	moved := NewResponse(reinvite, 200, "", "314159")
 	moved.Add("Contact", "<sip:bob@moved.example.org>")
 
@@ -143,12 +139,8 @@ func TestCallRequests(t *testing.T) {
 			"ACK", inv.RequestURI(), inviteVia, caller, busy.Get("To"), 7, inv.Values("Route"), ""},
 		{"ACK of 200", NewAck(inv, ok, ackBranch, nil),
 			"ACK", ok.ContactURI(), ackVia, caller, callee, 7, reversedRoutes, inv.Get("Proxy-Authorization")},
-		{"strict ACK", NewAck(inv, strict, ackBranch, nil),
-			"ACK", proxy, ackVia, caller, callee, 7, strictRoutes, inv.Get("Proxy-Authorization")},
-		{"strict re-INVITE", reinvite,
-			"INVITE", proxy, uacVia, caller, callee, 8, strictRoutes, ""},
-		{"strict ACK after a target refresh", NewAck(reinvite, moved, ackBranch, strict.RouteSet()),
-			"ACK", proxy, WithHeaderParam(uacVia, "branch", ackBranch), caller, callee, 8, []string{routes[0], moved.Get("Contact")}, ""},
+		{"ACK of a re-INVITE after a target refresh", NewAck(reinvite, moved, ackBranch, ok.RouteSet()),
+			"ACK", moved.ContactURI(), WithHeaderParam(uacVia, "branch", ackBranch), caller, callee, 8, reversedRoutes, ""},
 		{"UAC BYE", NewInDialog("BYE", inv, ok, true, ok.ContactURI(), uacVia, 8),
 			"BYE", ok.ContactURI(), uacVia, caller, callee, 8, reversedRoutes, ""},
 		{"UAS BYE", NewInDialog("BYE", inv, ok, false, inv.ContactURI(), uasVia, 1),
@@ -278,7 +270,6 @@ func TestVerify(t *testing.T) {
 	}{
 		{"MD5 without qop", `Digest realm="lab", nonce="n1"`, "", "", "secret", ""},
 		{"after a challenge siptwin cannot answer", "Digest realm=\"lab\", nonce=\"n0\", algorithm=AKAv1-MD5\nDigest realm=\"lab\", nonce=\"n1\"", "", "", "secret", ""},
-		{"same nonce, other algorithm", "Digest realm=\"lab\", nonce=\"n1\", algorithm=SHA-256-sess\nDigest realm=\"lab\", nonce=\"n1\"", "", "", "secret", ""},
 		{"password", "", "", "", "other", "Authorization: the response does not match the password of alice"},
 		{"username", "", `username="alice"`, `username="bob"`, "secret", `Authorization: username "bob", want "alice"`},
 		{"realm", "", `realm="lab"`, `realm="other"`, "secret", `Authorization: realm "other", want "lab"`},

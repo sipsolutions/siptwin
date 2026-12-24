@@ -215,10 +215,7 @@ func TestReceiveDTMF(t *testing.T) {
 		{"empty", []packet{{}}, ""},
 		{"partial report", []packet{{payload: append(eventPayload(5, true, 320), 3)}}, ""},
 		{"zero duration", []packet{{payload: eventPayload(5, true, 0)}}, ""},
-		{"reordered", []packet{event(1, 960, 2), event(1, 0, 1)}, "12"},
-		{"late middle digit", []packet{event(1, 0, 1), event(1, 1920, 3), event(1, 960, 2)}, "123"},
 		{"late duplicate", []packet{event(1, 0, 1), event(1, 960, 2), event(1, 0, 1)}, "12"},
-		{"timestamp wrap", []packet{event(1, 480, 2), event(1, 1<<32-480, 1)}, "12"},
 		{"independent sources", []packet{event(1, 960, 1), event(2, 0, 2), event(2, 960, 3)}, "123"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

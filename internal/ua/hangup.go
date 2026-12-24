@@ -26,7 +26,7 @@ type call struct {
 }
 
 // A forked INVITE can establish several dialogs. Each has its own route
-// set, local sequence number and outstanding requests.
+// set, Contacts, local sequence number and outstanding requests.
 type callDialog struct {
 	id          dialog
 	answer      *sip.Message // the initial 2xx, nil in an early dialog
@@ -36,6 +36,19 @@ type callDialog struct {
 	owedAck     bool         // the SUT's ACK still due for the UA's 2xx
 	byeSent     bool
 	incomingBye *sip.Message // a BYE the UA still has to answer
+	ended       bool         // a BYE got its final response
+
+	contact    string                 // the UA's Contact header, for a re-INVITE
+	target     string                 // the SUT's Contact URI, where requests go
+	localCSeq  int                    // CSeq of the latest target refresh the UA sent
+	remoteCSeq int                    // CSeq of the latest target refresh the SUT sent
+	refreshes  map[sip.TxKey]*refresh // re-INVITEs and UPDATEs awaiting a final response
+}
+
+// refresh is a target refresh request: a re-INVITE or an UPDATE.
+type refresh struct {
+	sent    bool   // the UA sent it
+	contact string // its Contact header
 }
 
 // callUp reports whether the call needs cleanup. An outgoing INVITE with no
@@ -48,8 +61,7 @@ func (u *UA) callUp(c *call) bool {
 		return true
 	}
 	for _, d := range c.dialogs {
-		_, active := u.dialogs.active(d.id)
-		if d.incomingBye != nil || d.ack != nil || (d.answer != nil && active) {
+		if d.incomingBye != nil || d.ack != nil || (d.answer != nil && !d.ended) {
 			return true
 		}
 	}
@@ -87,14 +99,51 @@ func (u *UA) track(m *sip.Message, sent bool, peer netip.AddrPort) {
 		c.cancel = nil
 		return
 	}
-	if d := c.dialog(id); d != nil {
-		switch {
-		case sent && d.incomingBye != nil && tx == d.incomingBye.TxKey():
-			d.incomingBye = nil
-		case !sent && d.reinvite != nil && tx == d.reinvite.TxKey():
-			d.ack = u.Ack(d.reinvite, m)
-			d.reinvite = nil
+	d := c.dialog(id)
+	if d == nil {
+		return
+	}
+	if r := d.refreshes[tx]; r != nil && r.sent != sent {
+		delete(d.refreshes, tx)
+		if is2xx(m) && d.answer != nil && !d.ended {
+			d.refresh(tx.CSeq, r.sent, r.contact, m.Get("Contact"))
 		}
+	}
+	switch {
+	case tx.Method == "BYE":
+		d.ended = true
+		if sent && d.incomingBye != nil && tx == d.incomingBye.TxKey() {
+			d.incomingBye = nil
+		}
+	case !sent && d.reinvite != nil && tx == d.reinvite.TxKey():
+		d.ack = u.Ack(d.reinvite, m)
+		d.reinvite = nil
+	}
+}
+
+// refresh applies the 2xx to a target refresh request, or to the initial
+// INVITE (RFC 3261 section 12.2): the request's Contact and the
+// response's, one of them the UA's own. Each side numbers its own
+// requests, and a late 2xx never undoes a newer refresh.
+func (d *callDialog) refresh(cseq int, sent bool, requestContact, responseContact string) {
+	local, remote := requestContact, responseContact
+	if sent {
+		if cseq < d.localCSeq {
+			return
+		}
+		d.localCSeq = cseq
+	} else {
+		if cseq < d.remoteCSeq {
+			return
+		}
+		d.remoteCSeq = cseq
+		local, remote = responseContact, requestContact
+	}
+	if local != "" {
+		d.contact = local
+	}
+	if uri := sip.AddrURI(remote); uri != "" {
+		d.target = uri
 	}
 }
 
@@ -103,6 +152,9 @@ func (c *call) request(m *sip.Message, sent bool, d *callDialog) {
 	tx := m.TxKey()
 	if sent && d != nil {
 		d.cseq = max(d.cseq, tx.CSeq)
+	}
+	if method := m.Method(); d != nil && (method == "INVITE" || method == "UPDATE") {
+		d.refreshes[tx] = &refresh{sent: sent, contact: m.Get("Contact")}
 	}
 	switch m.Method() {
 	case "CANCEL":
@@ -161,15 +213,17 @@ func (c *call) inviteResponse(m *sip.Message, id dialog) {
 		return
 	}
 	d := c.dialog(id)
+	n, _ := c.invite.CSeq()
 	if d == nil {
-		d = &callDialog{id: id}
+		d = &callDialog{id: id, refreshes: map[sip.TxKey]*refresh{}}
 		if c.uac {
-			d.cseq, _ = c.invite.CSeq()
+			d.cseq = n
 		}
 		c.dialogs = append(c.dialogs, d)
 	}
 	if is2xx(m) && d.answer == nil {
 		d.answer = m.Clone()
+		d.refresh(n, c.uac, c.invite.Get("Contact"), m.Get("Contact"))
 		if c.uac {
 			d.ack = sip.NewAck(c.invite, m, sip.NewBranch(), nil)
 		} else {
@@ -290,8 +344,8 @@ func (u *UA) end(c *call, deadline bool) {
 		if d.ack != nil {
 			u.sendBuilt(d.ack, c.peer)
 		}
-		if state, active := u.dialogs.active(d.id); active && d.answer != nil && !d.byeSent && (!d.owedAck || deadline) {
-			u.sendBuilt(u.inDialog("BYE", c, d, state), c.peer)
+		if d.answer != nil && !d.ended && !d.byeSent && (!d.owedAck || deadline) {
+			u.sendBuilt(u.inDialog("BYE", c, d), c.peer)
 		}
 	}
 }

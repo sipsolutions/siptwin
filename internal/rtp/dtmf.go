@@ -120,8 +120,9 @@ type receivedEvent struct {
 	digit           byte
 }
 
-// receiveEventLocked records each digit once, in timestamp order per SSRC.
-// Ignore incomplete payloads, non-DTMF events and zero-duration reports.
+// receiveEventLocked records each digit once, by SSRC and timestamp, in
+// arrival order. Ignore incomplete payloads, non-DTMF events and
+// zero-duration reports.
 //
 // Two rare cases are not decoded as sent: a digit longer than 8.19 s
 // comes in segments with their own timestamps (section 2.5.1.3) and
@@ -135,24 +136,12 @@ func (s *Session) receiveEventLocked(p packet) {
 	if int(code) >= len(dtmfDigits) || duration == 0 {
 		return
 	}
-
-	// Most packets update the last event or start the next one. Only
-	// compare timestamps from the same source, allowing for wraparound.
-	at := len(s.events)
-	for i := len(s.events) - 1; i >= 0; i-- {
-		prev := s.events[i]
-		if prev.ssrc != p.ssrc {
-			continue
-		}
-		if prev.timestamp == p.timestamp {
-			return
-		}
-		if p.timestamp-prev.timestamp < 1<<31 {
-			break
-		}
-		at = i
+	seen := slices.ContainsFunc(s.events, func(e receivedEvent) bool {
+		return e.ssrc == p.ssrc && e.timestamp == p.timestamp
+	})
+	if !seen {
+		s.events = append(s.events, receivedEvent{p.ssrc, p.timestamp, dtmfDigits[code]})
 	}
-	s.events = slices.Insert(s.events, at, receivedEvent{p.ssrc, p.timestamp, dtmfDigits[code]})
 }
 
 func (s *Session) digitsLocked() string {

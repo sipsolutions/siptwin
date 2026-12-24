@@ -80,7 +80,7 @@ type Session struct {
 	lastSrc   netip.AddrPort
 	streams   map[uint32]*stream // receive statistics per SSRC
 	types     map[uint8]uint64   // packets received per payload type
-	events    []receivedEvent    // received DTMF in timestamp order per SSRC
+	events    []receivedEvent    // received DTMF, in arrival order
 	dtmf      *dtmfSend          // nil when no digits are queued
 
 	rtcpDst         netip.AddrPort

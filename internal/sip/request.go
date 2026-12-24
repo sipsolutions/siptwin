@@ -1,9 +1,6 @@
 package sip
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // maxForwards is the Max-Forwards of the requests a UA starts (RFC 3261
 // section 8.1.1.6).
@@ -95,39 +92,16 @@ func NewInDialog(method string, invite, answer *Message, uac bool, target, via s
 	return m
 }
 
-// routedRequest applies RFC 3261 section 12.2.1.1. A strict first proxy
-// takes the Request-URI and the remote target becomes the last Route.
+// routedRequest builds a request to target through the route set
+// (RFC 3261 section 12.2.1.1). Every proxy is taken for a loose router.
 func routedRequest(method, target, via string, routes []string) *Message {
-	m := &Message{}
-	if len(routes) > 0 {
-		if _, loose := URIParam(routes[0], "lr"); !loose {
-			target, routes = strictURI(routes[0]), append(routes[1:], "<"+target+">")
-		}
-	}
-	m.StartLine = method + " " + target + " SIP/2.0"
+	m := &Message{StartLine: method + " " + target + " SIP/2.0"}
 	m.Add("Via", via)
 	m.Add("Max-Forwards", maxForwards)
 	for _, route := range routes {
 		m.Add("Route", route)
 	}
 	return m
-}
-
-// strictURI drops URI headers and the method parameter, which are not
-// allowed in a Request-URI (RFC 3261 section 19.1.1).
-func strictURI(route string) string {
-	uri := AddrURI(route)
-	start := strings.LastIndexByte(uri, '@') + 1
-	host, _, _ := strings.Cut(uri[start:], "?")
-	parts := strings.Split(host, ";")
-	keep := parts[:1]
-	for _, param := range parts[1:] {
-		name, _, _ := strings.Cut(param, "=")
-		if !strings.EqualFold(name, "method") {
-			keep = append(keep, param)
-		}
-	}
-	return uri[:start] + strings.Join(keep, ";")
 }
 
 // copyHeaders appends the header lines of src named canon (a canonical

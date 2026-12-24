@@ -58,14 +58,13 @@ type UA struct {
 	closeOnce  sync.Once
 	wg         sync.WaitGroup
 	rt         *retransmissions
-	dialogs    *dialogs // Contacts for automatic replies and cleanup (answer.go)
 
 	// Script goroutine only.
 	callID     string
 	tag        string
 	known      map[string]bool              // Call-IDs that belong to this test
 	requestSrc map[sip.TxKey]netip.AddrPort // source of each received request
-	calls      []*call                      // INVITE calls, for Hangup (hangup.go)
+	calls      []*call                      // INVITE calls, for DialogRequest and Hangup (hangup.go)
 }
 
 // Incoming is a message taken from the network.
@@ -109,7 +108,6 @@ func New(opts Options) (*UA, error) {
 		inbox:      make(chan Incoming, 256),
 		done:       make(chan struct{}),
 		rt:         newRetransmissions(),
-		dialogs:    newDialogs(),
 		known:      make(map[string]bool),
 		requestSrc: make(map[sip.TxKey]netip.AddrPort),
 	}
@@ -231,14 +229,12 @@ func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Tim
 	return at, nil
 }
 
-// transmit registers both scripted sends and automatic replies before a
-// fast peer can answer. Retransmissions reuse the original registration.
+// transmit registers the repeats of both scripted sends and automatic
+// replies before a fast peer can answer. Retransmissions reuse the
+// original registration.
 func (u *UA) transmit(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
-	if m != nil {
-		u.dialogs.track(m, true)
-		if u.opts.AutoRetransmit {
-			u.record(datagram, m, dst)
-		}
+	if m != nil && u.opts.AutoRetransmit {
+		u.record(datagram, m, dst)
 	}
 	return u.writeDatagram(datagram, dst)
 }
@@ -288,9 +284,6 @@ func (u *UA) read() {
 				}
 				continue
 			}
-		}
-		if !copied {
-			u.dialogs.track(m, false)
 		}
 		if resp := u.autoAnswer(m); resp != nil {
 			u.answer(m, resp, src)

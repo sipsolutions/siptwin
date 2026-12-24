@@ -132,7 +132,7 @@ func Verify(req, challenge *Message, user, password string) error {
 		var err error
 		if nonce, present := creds["nonce"]; !present {
 			err = errors.New("no nonce parameter")
-		} else if offered, ok := answered(challenges, creds); ok {
+		} else if offered, ok := withNonce(challenges, nonce); ok {
 			err = verify(req.Method(), creds, offered, user, password)
 		} else {
 			nonces = append(nonces, strconv.Quote(nonce))
@@ -155,24 +155,16 @@ func Verify(req, challenge *Message, user, password string) error {
 	return fmt.Errorf("%s: no challenge has the nonce %s", to, strings.Join(nonces, ", "))
 }
 
-// answered returns the challenge that creds answer: the one with their
-// nonce, realm and algorithm, since a 401 or 407 may offer one nonce
-// with several algorithms (RFC 8760 section 2.3). Failing that, it
-// returns the first with their nonce, for verify to say what differs.
-func answered(challenges []string, creds map[string]string) (offered string, ok bool) {
+// withNonce returns the challenge that offered nonce: Challenge makes a
+// new nonce for each one.
+func withNonce(challenges []string, nonce string) (offered string, ok bool) {
 	for _, v := range challenges {
 		_, params := DigestParams(v)
-		if nonce, present := params["nonce"]; !present || nonce != creds["nonce"] {
-			continue
-		}
-		if params["realm"] == creds["realm"] && digestAlgorithm(params) == digestAlgorithm(creds) {
+		if n, present := params["nonce"]; present && n == nonce {
 			return v, true
 		}
-		if !ok {
-			offered, ok = v, true
-		}
 	}
-	return offered, ok
+	return "", false
 }
 
 // verify checks the credentials creds of a request against the challenge

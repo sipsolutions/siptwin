@@ -271,7 +271,7 @@ func parseRTCP(b []byte) (c compound, ok bool) {
 		}
 		count, pt, padded := int(b[off]&0x1F), b[off+1], b[off]&0x20 != 0
 		end := off + 4*(int(binary.BigEndian.Uint16(b[off+2:]))+1)
-		if end > len(b) || padded && end != len(b) || off == 0 && pt != typeSR && pt != typeRR {
+		if end > len(b) || (padded && end != len(b)) || (off == 0 && pt != typeSR && pt != typeRR) {
 			return c, false
 		}
 		body := b[off+4 : end]
@@ -358,9 +358,7 @@ func ntpTime(t time.Time) uint64 {
 // ntpMiddle returns the middle 32 bits of t's NTP timestamp, the unit of
 // LSR.
 func ntpMiddle(t time.Time) uint32 {
-	var b [8]byte
-	binary.BigEndian.PutUint64(b[:], ntpTime(t))
-	return binary.BigEndian.Uint32(b[2:])
+	return uint32(ntpTime(t) >> 16) // #nosec G115 -- the conversion drops the top 16 bits on purpose
 }
 
 // dlsrUnits returns d in units of 1/65536 s, the unit of DLSR.

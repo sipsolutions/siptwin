@@ -137,15 +137,18 @@ func replyCode(s *step, req *step) string {
 	built := sip.NewReply(req.msg.SIP, code, "", s.ua.flow.tag, s.ua.addr)
 	skip := maps.Clone(transactionHeaders)
 	skip["content-length"], skip["content-type"] = true, true
+	compared := map[string]bool{}
 	var remove []string
 	for _, h := range built.Headers {
 		canon := sip.CanonicalName(h.Name)
-		if _, done := skip[canon]; done {
+		if skip[canon] || compared[canon] {
 			continue
 		}
+		compared[canon] = true
 		captured := m.Values(canon)
-		skip[canon] = slices.Equal(captured, built.Values(canon))
-		if len(captured) == 0 {
+		if slices.Equal(captured, built.Values(canon)) {
+			skip[canon] = true
+		} else if len(captured) == 0 {
 			remove = append(remove, luaQuote(h.Name))
 		}
 	}
@@ -443,7 +446,10 @@ func offset(d time.Duration) string {
 }
 
 // longString writes text as a Lua long string, choosing a bracket level
-// ([[ ]], [=[ ]=], ...) that the text does not contain.
+// ([[ ]], [=[ ]=], ...) whose closing bracket first occurs where it is
+// appended. Searching text plus the bracket also catches a text that
+// ends like the bracket starts: "a]" with "]]" reads "a]]]", which Lua
+// closes one character early.
 func longString(text string) string {
 	level := ""
 	for {

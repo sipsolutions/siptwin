@@ -220,34 +220,6 @@ func TestRetransmitReliableProvisional(t *testing.T) {
 	s.none(200*time.Millisecond, "a final response stops the repeats of a reliable 183")
 }
 
-// TestReliableForks checks two dialogs sharing the Call-ID, CSeq and RSeq.
-func TestReliableForks(t *testing.T) {
-	s := newSUT(t)
-	bob := s.newUA(Options{AutoRetransmit: true, T1: 100 * time.Millisecond})
-	first := request(t, bob, "INVITE", 4, ";tag=first")
-	second := request(t, bob, "INVITE", 4, ";tag=second")
-	s.send(first, bob)
-	s.send(second, bob)
-	for range 2 {
-		expect(t, bob, Spec{Want: []string{"INVITE"}})
-	}
-	for _, inv := range []*sip.Message{first, second} {
-		send(t, bob, reliable183(inv, bob, "1"))
-		s.next("183")
-	}
-	reply(t, bob, first, 486)
-	s.send(sip.NewAck(first, s.next("486"), "", nil), bob)
-	expect(t, bob, Spec{Want: []string{"ACK"}})
-	if got := s.next("183"); got.ToTag() != second.ToTag() {
-		t.Fatalf("repeated 183 for %q, want %q", got.ToTag(), second.ToTag())
-	}
-	ack := request(t, bob, "PRACK", 5, ";tag=second")
-	ack.Set("RAck", "1 4 INVITE")
-	s.send(ack, bob)
-	expect(t, bob, Spec{Want: []string{"PRACK"}})
-	s.none(250*time.Millisecond, "both reliable responses have been settled")
-}
-
 func TestRetransmitGivesUp(t *testing.T) {
 	s := newSUT(t)
 	alice := s.newUA(Options{AutoRetransmit: true, T1: 5 * time.Millisecond})

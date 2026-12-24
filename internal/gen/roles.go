@@ -60,7 +60,7 @@ type step struct {
 var uaNames = []string{"alice", "bob"}
 
 // bindVar and sutVar name the vars that set a UA's addresses (siptwin
-// run -v and gen -v): its first letter, "a" for alice, and "s" plus that
+// run -v): its first letter, "a" for alice, and "s" plus that
 // letter, "sa" for the SUT address alice talks to. The UA names start
 // with different letters.
 func bindVar(name string) string { return name[:1] }

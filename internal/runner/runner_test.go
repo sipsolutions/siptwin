@@ -381,6 +381,7 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 		{"codec", `alice.rtp:start { remote_sdp = target, codec = false }`, "codec must be a string or number"},
 		{"local_sdp", `alice.rtp:start { remote_sdp = target, local_sdp = false }`, "local_sdp must be an SDP object"},
 		{"send", `alice.rtp:start { remote_sdp = target, send = false }`, "send must be a string"},
+		{"send value", `alice.rtp:start { remote_sdp = target, send = "loud" }`, `send must be "silence", "tone" or "echo"`},
 		{"unknown ua option", `ua { name = "carol", auto_anwer = true }`, `ua: unknown option "auto_anwer"`},
 		{"unknown expect option", `bob:expect { 200, "BYE", methdo = "INVITE", timeout = 0 }`, `expect: unknown option "methdo"`},
 		{"unknown reply option", `alice:reply(req, 200, {header = "X-Test: 1"})`, `reply: unknown option "header"`},
@@ -916,6 +917,26 @@ alice.rtp:dtmf("1")
 	if !strings.Contains(res.Err, "the SDP has no telephone-event") {
 		t.Errorf("error %q, want missing telephone-event", res.Err)
 	}
+}
+
+// TestRTPEcho checks send = "echo": alice gets back every packet she
+// sent, with her own sequence numbers, so none counts as lost.
+func TestRTPEcho(t *testing.T) {
+	res, log := runLua(t, mediaSetup+`
+local function audio(port)
+  return sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. port .. " RTP/AVP 0\n")
+end
+bob.rtp:start { remote_sdp = audio(alice.rtp_port), send = "echo" }
+alice.rtp:start { remote_sdp = audio(bob.rtp_port), send = "tone" }
+waitForPackets(0, 10)
+alice.rtp:stop()
+sleep(100)
+bob.rtp:stop()
+local a, b = alice.rtp:stats(), bob.rtp:stats()
+check(b.sent == b.received, "bob sent " .. b.sent .. " packets for " .. b.received)
+check(a.received == a.sent and a.lost == 0, "alice got " .. a.received .. " of " .. a.sent .. ", " .. a.lost .. " lost")
+`)
+	wantStatus(t, res, log, Pass)
 }
 
 // TestRTPStartUsesExplicitCodec checks that selecting PCMU overrides

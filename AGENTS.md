@@ -252,8 +252,11 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   Keep the reader and ticker for the session lifetime and guard state and
   statistics with the mutex. Receive before start and after stop. Repeated
   starts update destination, payload types and mode.
-- Send silence or a 1 kHz tone in 20 ms frames of 160 samples. Count loss
-  per SSRC and every payload type, returning zero for unseen types.
+- Send silence or a 1 kHz tone in 20 ms frames of 160 samples. An echo
+  sends each datagram received on the RTP port whole and unchanged as it
+  arrives, RTP or not, to the started destination, and nothing else. Only
+  RTP counts in the statistics. Count loss per SSRC and every payload type,
+  returning zero for unseen types.
 - DTMF blocks until the last packet or cancellation. Follow the [RTP API](README.md#api-reference)
   for modes and timing. Events replace audio on the same sequence, with a
   fixed timestamp per digit, increasing duration and three end packets.
@@ -337,8 +340,8 @@ Possible extensions include TCP, TLS and WebSocket. Load testing, a terminal
 UI and SIPp XML migration are outside the functional testing scope. Also out
 of scope: IPv6, media beyond G.711 (other codecs and RTP replayed from a
 capture), Digest `-sess`, auth-int and AKA, a built-in responder, a handler
-for unexpected requests outside a call, an RTP echo, optional waits in
-`expect`, automatic answers within a call (session timer negotiation
-included), data flow across legs, the dialog helpers in generated scenarios,
-SIPp-style trace files, a retransmission cap, simulated packet loss and
+for unexpected requests outside a call, optional waits in `expect`,
+automatic answers within a call (session timer negotiation included), data
+flow across legs, the dialog helpers in generated scenarios, SIPp-style
+trace files, a retransmission cap, simulated packet loss and
 `gen -v`.

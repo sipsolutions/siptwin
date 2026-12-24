@@ -4,7 +4,7 @@ siptwin tests a SIP server by playing the user agents (UAs) around it. A scenari
 
 It can also turn the pcap of a real call into a scenario to replay.
 
-Scope: SIP over UDP and IPv4, one call per scenario file (with 1 or 2 legs), and G.711 RTP (silence or a tone). It is made for functional tests, not load tests.
+Scope: SIP over UDP and IPv4, one call per scenario file (with 1 or 2 legs), and G.711 RTP (silence, a tone or an echo). It is made for functional tests, not load tests.
 
 
 ## Contents
@@ -104,21 +104,21 @@ alice:ack(invite, ok)
 bob:expect("ACK")
 ```
 
-`skip` lets the 100 Trying and the 180 Ringing go by. `ack` builds the ACK from the INVITE and the 200.
+`skip` is used to ignore the 100 Trying and the 180 Ringing. `ack` builds the ACK from the INVITE and the 200.
 
 
 ### 5. Talk
 
 ```lua
 alice.rtp:start { remote_sdp = ok.sdp,  send = "tone" }
-bob.rtp:start   { remote_sdp = inv.sdp }
+bob.rtp:start   { remote_sdp = inv.sdp, send = "echo" }
 sleep(2000)
 alice.rtp:stop()
 bob.rtp:stop()
 check(alice.rtp:stats().received > 0, "alice got no media from bob")
 ```
 
-Each UA sends RTP to the address in the other's SDP: alice a tone, bob silence, the default. `check` records a failure when its condition is false, and the script goes on.
+alice sends a tone to the address in bob's SDP, and bob sends back each packet he gets, as it arrives. `check` records a failure when its condition is false, and the script goes on.
 
 
 ### 6. Alice hangs up
@@ -380,7 +380,7 @@ Choose one body option. Use `sdp` for an SDP object or template, or `body` for a
 | `sdp.answer(offer, {ip, port})` | Accepts the first audio stream with a non-zero port and PCMA or PCMU. Prefers PCMA on that stream, includes telephone-event when offered, and declines the other streams. |
 | `s:get(type)`, `s:set(type, value)`, `s:add(line)`, `s.media[i]` | Reads and edits lines, as in `s:get("c")`. |
 | `md:get`, `md:set`, `md:add`, `md:set_attr(name [, value])`, `md:remove_attr(name)`, `md.port`, `md.kind` | Edits one media section. Setting a direction with `set_attr` replaces any existing `sendrecv`, `sendonly`, `recvonly` or `inactive` in that section. |
-| `a.rtp:start{ remote_sdp = sdp, local_sdp, codec, send }` | Selects the same audio stream as `sdp.answer` by default. `remote_sdp` is the other side's SDP, which gives the destination. With `local_sdp`, pairs the local and remote media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default) or `"tone"`. |
+| `a.rtp:start{ remote_sdp = sdp, local_sdp, codec, send }` | Selects the same audio stream as `sdp.answer` by default. `remote_sdp` is the other side's SDP, which gives the destination. With `local_sdp`, pairs the local and remote media sections by position (RFC 3264) and selects the first enabled audio stream with a common codec. Prefers PCMA, then PCMU. Set `codec` to `8` (PCMA) or `0` (PCMU) as a number or string to require that codec. `send` is `"silence"` (the default), `"tone"` or `"echo"`, which sends back each datagram received on the RTP port, RTCP and other non-RTP traffic included, unchanged and as it arrives. Only RTP counts in `stats`. |
 | `a.rtp:stop()` | Stops sending. Receiving and counting continue. |
 | `a.rtp:stats()` | Returns `{sent, received, lost, src, payload_types, digits}`. `payload_types[8]` counts received PCMA packets. A payload type that never arrived counts as 0. |
 | `a.rtp:dtmf(digits [, {duration, pause}])` | Sends `0`-`9`, `*`, `#`, `A`-`D` as RFC 4733 events. `duration` (20 to 8000) and `pause` (at least 40) default to 100. The stream must send `"silence"` or `"tone"`, to an SDP with telephone-event. |

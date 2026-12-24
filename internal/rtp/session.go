@@ -1,10 +1,12 @@
 // Package rtp is siptwin's "level 1" media: one UDP socket that sends a
-// 20 ms G.711 packet every 20 ms (silence or a 1 kHz tone), sends DTMF as
-// RFC 4733 telephone-events (dtmf.go), counts the packets it receives per
-// payload type, and decodes the DTMF digits among them.
+// 20 ms G.711 packet every 20 ms (silence or a 1 kHz tone) or sends back
+// each datagram it receives, sends DTMF as RFC 4733 telephone-events
+// (dtmf.go), counts the packets it receives per payload type, and decodes
+// the DTMF digits among them.
 //
-// Two goroutines run for the session's lifetime: a reader, and a ticker
-// that sends silence, tone or DTMF while the session sends them. A mutex guards
+// Two goroutines run for the session's lifetime: a reader, which also sends
+// back the datagrams of an echo, and a ticker that sends silence, tone or
+// DTMF while the session sends them. A mutex guards
 // the sending state and the statistics.
 package rtp
 
@@ -27,6 +29,7 @@ type Mode string
 const (
 	Silence Mode = "silence"
 	Tone    Mode = "tone" // 1 kHz
+	Echo    Mode = "echo" // each received datagram, RTP or not, unchanged, as it arrives
 )
 
 // Payload types siptwin can send.
@@ -205,7 +208,7 @@ func (s *Session) tick() {
 func (s *Session) tickLocked() {
 	if s.dtmf != nil {
 		s.sendDTMFLocked()
-	} else if s.sending {
+	} else if s.sending && s.mode != Echo {
 		s.sendAudioLocked(payload(s.mode, s.pt))
 	}
 }
@@ -240,8 +243,22 @@ func (s *Session) sendLocked(pt uint8, marker bool, timestamp uint32, body []byt
 	}
 }
 
+// echoLocked sends a received datagram to the destination as it is, RTP or
+// not: same bytes and timing.
+func (s *Session) echoLocked(datagram []byte) {
+	if _, err := s.conn.WriteToUDPAddrPort(datagram, s.dst); err != nil {
+		return
+	}
+	s.sent++
+	if s.tap != nil {
+		s.tap(time.Now(), s.local, s.dst, bytes.Clone(datagram))
+	}
+}
+
+// read is the reader goroutine. An echo sends back every datagram, whole:
+// the buffer holds the largest UDP payload. Only RTP counts in the stats.
 func (s *Session) read() {
-	buf := make([]byte, 2048)
+	buf := make([]byte, 0xFFFF)
 	for {
 		n, src, err := s.conn.ReadFromUDPAddrPort(buf)
 		if err != nil {
@@ -252,21 +269,22 @@ func (s *Session) read() {
 		if s.tap != nil {
 			s.tap(time.Now(), src, s.local, bytes.Clone(datagram))
 		}
-		p, ok := parsePacket(datagram)
-		if !ok {
-			continue
-		}
 		s.mu.Lock()
-		s.lastSrc = src
-		in := s.streams[p.ssrc]
-		if in == nil {
-			in = &stream{}
-			s.streams[p.ssrc] = in
+		if s.sending && s.mode == Echo {
+			s.echoLocked(datagram)
 		}
-		in.update(p.seq)
-		s.types[p.pt]++
-		if s.eventPT != 0 && p.pt == s.eventPT {
-			s.receiveEventLocked(p)
+		if p, ok := parsePacket(datagram); ok {
+			s.lastSrc = src
+			in := s.streams[p.ssrc]
+			if in == nil {
+				in = &stream{}
+				s.streams[p.ssrc] = in
+			}
+			in.update(p.seq)
+			s.types[p.pt]++
+			if s.eventPT != 0 && p.pt == s.eventPT {
+				s.receiveEventLocked(p)
+			}
 		}
 		s.mu.Unlock()
 	}

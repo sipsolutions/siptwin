@@ -66,7 +66,7 @@ func checkRTP(L *lua.LState, n int) *rtp.Session {
 	return nil
 }
 
-// a.rtp:start{ remote_sdp = sdp, local_sdp?, codec?, send = "silence" | "tone" }
+// a.rtp:start{ remote_sdp = sdp, local_sdp?, codec?, send = "silence" | "tone" | "echo" }
 func (e *Env) rtpStart(L *lua.LState) int {
 	session := checkRTP(L, 1)
 	opts := L.CheckTable(2)
@@ -125,9 +125,9 @@ func (e *Env) rtpStart(L *lua.LState) int {
 	switch mode {
 	case "":
 		mode = rtp.Silence
-	case rtp.Silence, rtp.Tone:
+	case rtp.Silence, rtp.Tone, rtp.Echo:
 	default:
-		L.ArgError(2, `send must be "silence" or "tone"`)
+		L.ArgError(2, `send must be "silence", "tone" or "echo"`)
 	}
 	session.Start(dst, pt, eventPT, mode)
 	return 0

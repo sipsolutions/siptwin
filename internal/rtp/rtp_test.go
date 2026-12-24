@@ -1,10 +1,12 @@
 package rtp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,7 +37,7 @@ func receiver(t *testing.T) (netip.AddrPort, func() []byte) {
 	}
 	return conn.LocalAddr().(*net.UDPAddr).AddrPort(), func() []byte {
 		t.Helper()
-		buf := make([]byte, 1500)
+		buf := make([]byte, 0xFFFF)
 		n, err := conn.Read(buf)
 		if err != nil || n < 12 {
 			t.Fatalf("expected RTP, read %d bytes: %v", n, err)
@@ -54,6 +56,87 @@ func TestStartRetargets(t *testing.T) {
 	a.Start(c, PCMU, 0, Tone)
 	receiveC()
 	a.Stop()
+}
+
+// TestEcho sends a large datagram that is not RTP, an RTCP receiver report
+// on the RTP port, then RTP packets from two sources with uneven gaps. Each
+// datagram must come back whole and unchanged, with the gaps it was sent
+// with, and nothing else may be sent: no ticker audio, no DTMF, no echo
+// after Stop.
+func TestEcho(t *testing.T) {
+	a := newSession(t)
+	dst, receive := receiver(t)
+	a.Start(dst, PCMU, 101, Echo)
+	if _, err := a.DTMF("1", 100*time.Millisecond, 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "silence or tone") {
+		t.Errorf("DTMF during an echo: got %v", err)
+	}
+	peer, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(loopback, uint16(a.Port()))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	rtpPacket := func(pt uint8, seq uint16, timestamp, ssrc uint32) []byte {
+		p := make([]byte, 12+samplesPerPacket)
+		p[0], p[1] = 2<<6, pt
+		binary.BigEndian.PutUint16(p[2:], seq)
+		binary.BigEndian.PutUint32(p[4:], timestamp)
+		binary.BigEndian.PutUint32(p[8:], ssrc)
+		for i := range samplesPerPacket {
+			p[12+i] = byte(i)
+		}
+		return p
+	}
+	rr := make([]byte, 32) // one report block (RFC 3550 section 6.4.2)
+	rr[0], rr[1], rr[3] = 2<<6|1, 201, 7
+	binary.BigEndian.PutUint32(rr[4:], 9)
+	binary.BigEndian.PutUint32(rr[8:], 1)
+	packets := [][]byte{
+		bytes.Repeat([]byte("x"), 3000),
+		rr,
+		rtpPacket(PCMA|0x80, 7, 1000, 1),
+		rtpPacket(PCMA, 8, 1160, 1),
+		rtpPacket(13, 500, 90000, 2), // comfort noise from another source
+	}
+	gaps := []time.Duration{0, 0, 0, 0, 80 * time.Millisecond}
+	sentAt := make([]time.Time, len(packets))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i, p := range packets {
+			time.Sleep(gaps[i])
+			if _, err := peer.Write(p); err != nil {
+				t.Error(err)
+			}
+			sentAt[i] = time.Now()
+		}
+	}()
+	receivedAt := make([]time.Time, len(packets))
+	for i, p := range packets {
+		if got := receive(); !bytes.Equal(got, p) {
+			t.Fatalf("echo %d: got %d bytes % x, want %d bytes % x", i, len(got), got[:12], len(p), p[:12])
+		}
+		receivedAt[i] = time.Now()
+	}
+	<-done
+	for i := 1; i < len(packets); i++ {
+		sent, echoed := sentAt[i].Sub(sentAt[i-1]), receivedAt[i].Sub(receivedAt[i-1])
+		if d := echoed - sent; d < -10*time.Millisecond || d > 10*time.Millisecond {
+			t.Errorf("gap before echo %d: %v, sent %v apart", i, echoed, sent)
+		}
+	}
+
+	before := a.Stats()
+	if before.Sent != uint64(len(packets)) {
+		t.Errorf("sent %d, want %d", before.Sent, len(packets))
+	}
+	a.Stop()
+	if _, err := peer.Write(packets[len(packets)-1]); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if st := a.Stats(); st.Received != before.Received+1 || st.Sent != before.Sent {
+		t.Errorf("after Stop: received %d, sent %d, want %d and %d", st.Received, st.Sent, before.Received+1, before.Sent)
+	}
 }
 
 // TestDTMF checks the packets on the wire, including the surrounding audio.

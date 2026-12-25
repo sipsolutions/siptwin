@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"fmt"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // dialog identifies a dialog by its Call-ID and both tags (RFC 3261 section 12).

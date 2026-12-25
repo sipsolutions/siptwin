@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"siptwin/internal/capture"
+	"github.com/sipsolutions/siptwin/internal/capture"
 )
 
 // runLua runs a script and returns its result and log.

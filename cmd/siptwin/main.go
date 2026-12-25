@@ -14,9 +14,9 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"siptwin/internal/capture"
-	"siptwin/internal/gen"
-	"siptwin/internal/runner"
+	"github.com/sipsolutions/siptwin/internal/capture"
+	"github.com/sipsolutions/siptwin/internal/gen"
+	"github.com/sipsolutions/siptwin/internal/runner"
 )
 
 const (

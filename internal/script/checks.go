@@ -12,7 +12,7 @@ import (
 	lua "github.com/yuin/gopher-lua"
 	"github.com/yuin/gopher-lua/pm"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // check_header(m, name [, text]): the header is present and, with text,

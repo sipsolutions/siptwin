@@ -14,8 +14,8 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/script"
-	"siptwin/internal/ua"
+	"github.com/sipsolutions/siptwin/internal/script"
+	"github.com/sipsolutions/siptwin/internal/ua"
 )
 
 // Options configures a Runner.

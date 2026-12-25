@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strconv"
 
-	"siptwin/internal/capture"
-	"siptwin/internal/rtp"
-	"siptwin/internal/sdp"
+	"github.com/sipsolutions/siptwin/internal/capture"
+	"github.com/sipsolutions/siptwin/internal/rtp"
+	"github.com/sipsolutions/siptwin/internal/sdp"
 )
 
 // endsCall distinguishes cancellation of the initial INVITE from

@@ -10,7 +10,7 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/capture"
+	"github.com/sipsolutions/siptwin/internal/capture"
 )
 
 var captureStart = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)

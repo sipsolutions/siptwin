@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"siptwin/internal/capture"
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/capture"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // Options configures Generate.

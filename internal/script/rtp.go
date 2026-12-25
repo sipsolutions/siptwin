@@ -15,9 +15,9 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/capture"
-	"siptwin/internal/rtp"
-	"siptwin/internal/sdp"
+	"github.com/sipsolutions/siptwin/internal/capture"
+	"github.com/sipsolutions/siptwin/internal/rtp"
+	"github.com/sipsolutions/siptwin/internal/sdp"
 )
 
 func (e *Env) openRTP(L *lua.LState) {

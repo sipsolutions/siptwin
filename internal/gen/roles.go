@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"siptwin/internal/capture"
+	"github.com/sipsolutions/siptwin/internal/capture"
 )
 
 // sutAddrs are the SUT's addresses. A zero port matches any port.

@@ -1,4 +1,4 @@
-module siptwin
+module github.com/sipsolutions/siptwin
 
 go 1.27.5
 

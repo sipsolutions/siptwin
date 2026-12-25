@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // Spec says which messages a test waits for.

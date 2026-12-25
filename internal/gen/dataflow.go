@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // flow is what one UA generated and saw so far. The values it generated

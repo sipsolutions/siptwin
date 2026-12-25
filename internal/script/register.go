@@ -6,8 +6,8 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/sip"
-	"siptwin/internal/ua"
+	"github.com/sipsolutions/siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/ua"
 )
 
 // registration is what a UA's REGISTERs share, so that a refresh or

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"siptwin/internal/capture"
-	"siptwin/internal/gen"
+	"github.com/sipsolutions/siptwin/internal/capture"
+	"github.com/sipsolutions/siptwin/internal/gen"
 )
 
 func runCLI(args ...string) (code int, stdout, stderr string) {

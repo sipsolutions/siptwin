@@ -8,8 +8,8 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/sip"
-	"siptwin/internal/ua"
+	"github.com/sipsolutions/siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/ua"
 )
 
 // a:send(template_or_message [, vars [, opts]]) -> the sent message

@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"siptwin/internal/sdp"
-	"siptwin/internal/ua"
+	"github.com/sipsolutions/siptwin/internal/sdp"
+	"github.com/sipsolutions/siptwin/internal/ua"
 )
 
 // logger writes the test log. UAs' reader goroutines log too, so every

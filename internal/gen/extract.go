@@ -12,8 +12,8 @@ import (
 	"net/netip"
 	"time"
 
-	"siptwin/internal/capture"
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/capture"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // Message is one SIP message of the capture.

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // sut is a plain UDP socket that plays the SUT: it sees every datagram,

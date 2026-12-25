@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"siptwin/internal/capture"
-	"siptwin/internal/rtp"
-	"siptwin/internal/runner"
-	"siptwin/internal/sdp"
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/capture"
+	"github.com/sipsolutions/siptwin/internal/rtp"
+	"github.com/sipsolutions/siptwin/internal/runner"
+	"github.com/sipsolutions/siptwin/internal/sdp"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // leg is one leg of a call: the address of the endpoint that tests the

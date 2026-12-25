@@ -3,7 +3,7 @@ package script
 import (
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/sdp"
+	"github.com/sipsolutions/siptwin/internal/sdp"
 )
 
 func newSDP(L *lua.LState, s *sdp.SDP) *lua.LUserData {

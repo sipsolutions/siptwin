@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // pair starts bob, then alice with bob as her remote, both with the

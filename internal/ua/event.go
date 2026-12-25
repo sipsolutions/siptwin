@@ -4,7 +4,7 @@ import (
 	"net/netip"
 	"time"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // EventKind says what happened to a message.

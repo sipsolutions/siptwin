@@ -20,7 +20,7 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/ua"
+	"github.com/sipsolutions/siptwin/internal/ua"
 )
 
 // Env is the state of one running test file.

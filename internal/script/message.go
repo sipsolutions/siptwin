@@ -7,9 +7,9 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/sdp"
-	"siptwin/internal/sip"
-	"siptwin/internal/ua"
+	"github.com/sipsolutions/siptwin/internal/sdp"
+	"github.com/sipsolutions/siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/ua"
 )
 
 // messageObj is the Lua object for a SIP message.

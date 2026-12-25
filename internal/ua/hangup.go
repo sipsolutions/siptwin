@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // call is an INVITE call of the UA, followed through the messages it sends

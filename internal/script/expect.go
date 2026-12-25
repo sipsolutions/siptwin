@@ -3,7 +3,7 @@ package script
 import (
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/ua"
+	"github.com/sipsolutions/siptwin/internal/ua"
 )
 
 // A cancelled run interrupts the script without recording a test failure.

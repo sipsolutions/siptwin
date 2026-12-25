@@ -23,7 +23,7 @@ import (
 	"sync"
 	"time"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // Default retransmission timers (RFC 3261 section 17).

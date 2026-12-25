@@ -5,8 +5,8 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"siptwin/internal/rtp"
-	"siptwin/internal/ua"
+	"github.com/sipsolutions/siptwin/internal/rtp"
+	"github.com/sipsolutions/siptwin/internal/ua"
 )
 
 // uaObj is the Lua object returned by ua{}.

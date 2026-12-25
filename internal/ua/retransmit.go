@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // Retransmissions over UDP (RFC 3261 section 17), when

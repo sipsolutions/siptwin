@@ -3,7 +3,7 @@ package ua
 import (
 	"net/netip"
 
-	"siptwin/internal/sip"
+	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
 // The reader answers OPTIONS pings outside dialogs, even while the script

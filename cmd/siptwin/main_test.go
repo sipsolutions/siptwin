@@ -173,7 +173,7 @@ func TestRunProtectsInputs(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	code, out, _ := runCLI("--version")
-	if code != exitPass || !strings.HasPrefix(out, `{"revision":"`) || !strings.Contains(out, `,"date":"`) {
+	if code != exitPass || !strings.HasPrefix(out, `{"version":"`) || !strings.Contains(out, `,"date":"`) {
 		t.Errorf("code %d, output %q", code, out)
 	}
 }

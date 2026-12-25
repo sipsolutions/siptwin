@@ -57,31 +57,27 @@ func usage(w io.Writer) {
 Usage:
   siptwin run [flags] file.lua...     run scenarios, one after another
   siptwin gen [flags] capture.pcap    write the scenario of a captured call
-  siptwin -v, --version               print the vcs revision and commit date
+  siptwin -v, --version               print the version and commit date
 
 Run "siptwin run --help" or "siptwin gen --help" for the flags.
 `)
 }
 
-// printVersion prints the vcs revision and commit date stamped by go build.
-// Both are empty when the binary was not built from a git checkout.
+// printVersion prints the module version and commit date stamped by the go
+// command. The version is the tag, or is made up from the commit when it has
+// no tag. The date is empty when the binary was not built from a git checkout.
 func printVersion(w io.Writer) {
-	var revision, date, modified string
+	var version, date string
 	if bi, ok := debug.ReadBuildInfo(); ok {
+		version = bi.Main.Version
 		for _, s := range bi.Settings {
-			switch s.Key {
-			case "vcs.revision":
-				revision = s.Value
-			case "vcs.time":
+			if s.Key == "vcs.time" {
 				date = s.Value
-			case "vcs.modified":
-				if s.Value == "true" {
-					modified = "-dirty"
-				}
+				break
 			}
 		}
 	}
-	fmt.Fprintf(w, "{\"revision\":%q,\"date\":%q}\n", revision+modified, date)
+	fmt.Fprintf(w, "{\"version\":%q,\"date\":%q}\n", version, date)
 }
 
 // parseFlags parses a subcommand's flags; flags may come before, between

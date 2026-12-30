@@ -152,8 +152,10 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
 ### Messages and dialogs
 
 - `sip.Parse` enforces Content-Length on receipt. `sip.ParseText` keeps the
-  full handwritten body. Keep `Header.Raw` intact until edited and accessors
-  free of side effects. Clone messages and datagrams retained for later use.
+  full handwritten body. `sip.ReadMessage` splits a stream by Content-Length
+  and returns the bytes as received, line ends between messages included.
+  Keep `Header.Raw` intact until edited and accessors free of side effects.
+  Clone messages and datagrams retained for later use.
 - Use `CanonicalName` for compact and case-insensitive names. Split Via,
   Contact, Route and Record-Route outside quotes and angle brackets. Preserve
   original lines in `m:copy`. Distinguish header and URI parameters, missing

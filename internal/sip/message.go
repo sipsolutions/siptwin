@@ -56,9 +56,9 @@ func Parse(b []byte) (*Message, error) {
 		return nil, err
 	}
 	if v := m.Get("Content-Length"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			return nil, fmt.Errorf("bad Content-Length %q", v)
+		n, err := parseContentLength(v)
+		if err != nil {
+			return nil, err
 		}
 		if n > len(m.Body) {
 			return nil, fmt.Errorf("body is %d bytes, shorter than Content-Length %d", len(m.Body), n)
@@ -66,6 +66,14 @@ func Parse(b []byte) (*Message, error) {
 		m.Body = m.Body[:n]
 	}
 	return m, nil
+}
+
+func parseContentLength(v string) (int, error) {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("bad Content-Length %q", v)
+	}
+	return n, nil
 }
 
 // ParseText parses a message written by hand or rendered from a template.

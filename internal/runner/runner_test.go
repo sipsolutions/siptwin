@@ -358,6 +358,7 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 `
 	for _, c := range []struct{ name, script, want string }{
 		{"remote", `ua { name = "carol", remote = false }`, "remote must be a string"},
+		{"transport", `ua { name = "carol", transport = "TCP" }`, `transport must be "udp" or "tcp", got "TCP"`},
 		{"auto_options", `ua { name = "carol", auto_options = "false" }`, `auto_options must be true or false, got "false"`},
 		{"auto_retransmit", `ua { name = "carol", auto_retransmit = "false" }`, `auto_retransmit must be true or false, got "false"`},
 		{"t1 type", `ua { name = "carol", t1 = "fast" }`, `t1 must be a number, got "fast"`},
@@ -530,6 +531,45 @@ local ok = alice:expect(200)
 `
 
 // TestHangup checks what the UAs send when a file fails or passes.
+// overTCP makes the UAs of a script use TCP.
+var overTCP = strings.NewReplacer(`bind = `, `transport = "tcp", bind = `, "SIP/2.0/UDP", "SIP/2.0/TCP")
+
+// TestTransport checks the Via and Contact that siptwin builds, and that a
+// refused connection fails the test.
+func TestTransport(t *testing.T) {
+	for _, c := range []struct{ option, via, params string }{
+		{"", "SIP/2.0/UDP", ""},
+		{`transport = "udp",`, "SIP/2.0/UDP", ""},
+		{`transport = "tcp",`, "SIP/2.0/TCP", ";transport=tcp"},
+	} {
+		res, log := runLua(t, strings.ReplaceAll(answeredCall, "bind = ", c.option+"bind = ")+`
+local contact = "<sip:" .. bob.local_ip .. ":" .. bob.local_port .. "`+c.params+`>"
+check(ok:header("Contact") == contact, "Contact " .. ok:header("Contact"))
+alice:bye(ok)
+local bye = bob:expect("BYE")
+check(bye:header("Via"):find("`+c.via+` " .. alice.local_ip .. ":" .. alice.local_port .. ";", 1, true), "Via " .. bye:header("Via"))
+bob:reply(bye, 200)
+alice:expect(200)
+`)
+		wantStatus(t, res, log, Pass)
+	}
+
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := ln.Addr().String()
+	ln.Close()
+	res, log := runLua(t, `
+local alice = ua { name = "alice", transport = "tcp", remote = "`+remote+`" }
+alice:send("OPTIONS sip:bob@x SIP/2.0")
+`)
+	wantStatus(t, res, log, Fail)
+	if want := "UA alice: send to " + remote; !strings.Contains(res.Failures[0].Msg, want) || !strings.Contains(res.Failures[0].Msg, "refused") {
+		t.Errorf("failure %q, want %q refused", res.Failures[0].Msg, want)
+	}
+}
+
 func TestHangup(t *testing.T) {
 	for _, c := range []struct {
 		name, code string
@@ -540,6 +580,7 @@ func TestHangup(t *testing.T) {
 		{"failed check", answeredCall + `check(false, "failed")`, Fail, "BYE sip:"},
 		{"script error", answeredCall + `error("broken script")`, Error, "BYE sip:"},
 		{"passed", answeredCall, Pass, ""},
+		{"over TCP", overTCP.Replace(answeredCall) + `check(false, "failed")`, Fail, "200 OK (BYE)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			res, log := runLua(t, c.code)

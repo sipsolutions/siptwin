@@ -10,8 +10,8 @@ import (
 	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
-// Retransmissions over UDP (RFC 3261 section 17), when
-// Options.AutoRetransmit is set:
+// Retransmissions (RFC 3261 section 17), when Options.AutoRetransmit is
+// set:
 //   - a request the UA sends, other than ACK, is sent again after T1, 2*T1,
 //     4*T1... until its response comes: any response for an INVITE, a final
 //     one for other requests, whose interval stops growing at T2 and is T2
@@ -26,9 +26,14 @@ import (
 //
 // Every repeat gives up after 64*T1, as timers B, F and H do.
 //
-// A copy is a datagram byte-identical to one received from the same source.
+// TCP loses no message, so a request or a failure response is sent once
+// (sections 17.1.1.2, 17.1.2.2 and 17.2.1). A 2xx to an INVITE and a
+// reliable provisional response still repeat: a hop beyond the connection
+// may use UDP (section 13.3.1.4).
+//
+// A copy is a message byte-identical to one received from the same source.
 
-// Keep replies to identical requests from different UDP peers separate.
+// Keep replies to identical requests from different peers separate.
 type responseKey struct {
 	transaction sip.TxKey
 	peer        netip.AddrPort
@@ -103,20 +108,20 @@ type repeating struct {
 // sentMessage is a message the UA may send again. msg is a copy, for the
 // log, because the script may edit the message it holds.
 type sentMessage struct {
-	datagram []byte
-	msg      *sip.Message
-	dst      netip.AddrPort
+	data []byte
+	msg  *sip.Message
+	dst  netip.AddrPort
 }
 
 // record notes a message the UA sends: it starts repeating a request or
 // a final or reliable response, and keeps a response or an ACK to send
 // again when a copy of what it answers comes. Send calls it before the
-// datagram leaves, so that an answer always finds the repeat it stops.
-func (u *UA) record(datagram []byte, m *sip.Message, dst netip.AddrPort) {
+// data leaves, so that an answer always finds the repeat it stops.
+func (u *UA) record(data []byte, m *sip.Message, dst netip.AddrPort) {
 	rt := u.rt
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	s := sentMessage{datagram: bytes.Clone(datagram), msg: m.Clone(), dst: dst}
+	s := sentMessage{data: bytes.Clone(data), msg: m.Clone(), dst: dst}
 	switch {
 	case m.Method() == "ACK":
 		key := matchACK(m, rt.acks)
@@ -124,6 +129,9 @@ func (u *UA) record(datagram []byte, m *sip.Message, dst netip.AddrPort) {
 			rt.acks[key] = &s
 		}
 	case m.IsRequest():
+		if u.opts.Transport != UDP {
+			return
+		}
 		startRepeat(u, rt.requests, m.TxKey(), s, m.Method() != "INVITE")
 	default:
 		key := m.TxKey()
@@ -138,7 +146,9 @@ func (u *UA) record(datagram []byte, m *sip.Message, dst netip.AddrPort) {
 					stopRepeat(rt.reliables, k)
 				}
 			}
-			startRepeat(u, rt.finals, ackKeyFor(m), s, true)
+			if u.opts.Transport == UDP || is2xx(m) {
+				startRepeat(u, rt.finals, ackKeyFor(m), s, true)
+			}
 		} else if rseq := m.ReliableRSeq(); rseq != 0 {
 			startRepeat(u, rt.reliables, reliableKey{id, key, rseq}, s, false)
 		}
@@ -242,7 +252,7 @@ func (rt *retransmissions) receive(m *sip.Message, src netip.AddrPort) *sentMess
 
 // resend sends a message again, and logs it as a retransmission.
 func (u *UA) resend(s sentMessage) {
-	at, err := u.writeDatagram(s.datagram, s.dst)
+	at, err := u.write(s.data, s.dst)
 	if err != nil {
 		return
 	}

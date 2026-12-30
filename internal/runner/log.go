@@ -62,7 +62,13 @@ func (l *logger) event(file string, ev ua.Event) {
 	case ua.Retransmission:
 		what = "WARN retransmission of " + what
 	case ua.Dropped:
-		what = "WARN datagram is not valid SIP: " + what
+		what = "WARN message is not valid SIP: " + what
+	case ua.Closed:
+		if what != "" {
+			what = "WARN connection closed: " + what
+		} else {
+			what = "connection closed"
+		}
 	}
 	text := fmt.Sprintf("%s %s  %s %s %s  %s\n", clock(ev.Time), file, ev.UA, arrow, ev.Peer, what)
 	if l.verbose && ev.Msg != nil && !ev.Retransmitted && (ev.Kind == ua.Sent || ev.Kind == ua.Received) {

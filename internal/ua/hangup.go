@@ -1,6 +1,7 @@
 package ua
 
 import (
+	"context"
 	"net/netip"
 	"slices"
 	"time"
@@ -283,40 +284,40 @@ func (u *UA) CallsUp() bool {
 // CANCEL of the SUT with 200. It runs even after Ctrl-C: the deadline
 // bounds it.
 func (u *UA) Hangup(deadline time.Time) {
-	timer := time.NewTimer(time.Until(deadline))
-	defer timer.Stop()
-	// Only Hangup consumes the inbox now. Drain the queued datagrams
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	// Only Hangup consumes the inbox now. Drain the queued messages
 	// without waiting for another message if the last one is stray.
 	for range len(u.inbox) {
-		u.take(<-u.inbox)
+		u.take(ctx, <-u.inbox)
 	}
 	for {
 		for _, c := range u.calls {
-			u.end(c, false)
+			u.end(ctx, c, false)
 		}
 		if !u.CallsUp() {
 			return
 		}
 		select {
-		case <-timer.C:
+		case <-ctx.Done():
 			for _, c := range u.calls {
-				u.end(c, true)
+				u.end(ctx, c, true)
 			}
 			return
 		case r := <-u.inbox:
-			u.take(r)
+			u.take(ctx, r)
 		}
 	}
 }
 
 // take processes one queued message for Hangup, answering a BYE or CANCEL with 200.
-func (u *UA) take(r Incoming) {
+func (u *UA) take(ctx context.Context, r Incoming) {
 	if !u.accept(r) {
 		return
 	}
 	u.taken(Received, r)
 	if method := r.Msg.Method(); method == "BYE" || method == "CANCEL" {
-		u.sendBuilt(sip.NewResponse(r.Msg, 200, "", u.tag), r.Src)
+		u.sendBuilt(ctx, sip.NewResponse(r.Msg, 200, "", u.tag), r.Src)
 	}
 }
 
@@ -325,34 +326,34 @@ func (u *UA) take(r Incoming) {
 // does not send it again. A BYE or CANCEL the script took but did not
 // answer gets its 200 first. At the deadline, a BYE no longer waits for
 // the ACK of the UA's 2xx.
-func (u *UA) end(c *call, deadline bool) {
+func (u *UA) end(ctx context.Context, c *call, deadline bool) {
 	if c.cancel != nil {
-		u.sendBuilt(sip.NewResponse(c.cancel, 200, "", u.tag), u.requestSrc[c.cancel.TxKey()])
+		u.sendBuilt(ctx, sip.NewResponse(c.cancel, 200, "", u.tag), u.requestSrc[c.cancel.TxKey()])
 	}
 	switch {
 	case !c.final && c.uac && c.got1xx && !c.canceled:
-		u.sendBuilt(sip.NewCancel(c.invite), c.peer)
+		u.sendBuilt(ctx, sip.NewCancel(c.invite), c.peer)
 	case !c.final && !c.uac:
-		u.sendBuilt(sip.NewResponse(c.invite, 487, "", u.tag), c.peer)
+		u.sendBuilt(ctx, sip.NewResponse(c.invite, 487, "", u.tag), c.peer)
 	case c.ack != nil:
-		u.sendBuilt(c.ack, c.peer)
+		u.sendBuilt(ctx, c.ack, c.peer)
 	}
 	for _, d := range c.dialogs {
 		if req := d.incomingBye; req != nil {
-			u.sendBuilt(sip.NewResponse(req, 200, "", u.tag), u.requestSrc[req.TxKey()])
+			u.sendBuilt(ctx, sip.NewResponse(req, 200, "", u.tag), u.requestSrc[req.TxKey()])
 		}
 		if d.ack != nil {
-			u.sendBuilt(d.ack, c.peer)
+			u.sendBuilt(ctx, d.ack, c.peer)
 		}
 		if d.answer != nil && !d.ended && !d.byeSent && (!d.owedAck || deadline) {
-			u.sendBuilt(u.inDialog("BYE", c, d), c.peer)
+			u.sendBuilt(ctx, u.inDialog("BYE", c, d), c.peer)
 		}
 	}
 }
 
 // sendBuilt sends a message without a body. A send that fails leaves the
 // call as it is: Hangup has nothing better to do.
-func (u *UA) sendBuilt(m *sip.Message, dst netip.AddrPort) {
+func (u *UA) sendBuilt(ctx context.Context, m *sip.Message, dst netip.AddrPort) {
 	m.UpdateContentLength()
-	_, _ = u.Send(m.Bytes(), m, dst)
+	_, _ = u.Send(ctx, m.Bytes(), m, dst)
 }

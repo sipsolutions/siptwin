@@ -6,7 +6,7 @@ It can also turn the pcap of a real call into a scenario to replay.
 
 It covers:
 
-- SIP over UDP and IPv4;
+- SIP over UDP or TCP, and IPv4;
 - one call per scenario file, with one or two legs;
 - G.711 RTP (silence, a tone, a WAV file, captured packets or an echo), DTMF and RTCP.
 
@@ -175,7 +175,7 @@ The exit code is 0 when all files pass, 1 when one fails, and 2 on an error or w
 
 ## Next steps
 
-[examples/](examples) has complete scenarios that run on 127.0.0.1 with no SUT: a call with RTP, CANCEL, a 302 redirect, a late offer, hold, header and SDP injection, branching on the answer, and REGISTER.
+[examples/](examples) has complete scenarios that run on 127.0.0.1 with no SUT: a call with RTP, a call over TCP, CANCEL, a 302 redirect, a late offer, hold, header and SDP injection, branching on the answer, and REGISTER.
 
 
 ### Check what the SUT sent
@@ -370,6 +370,23 @@ Requests are sent to the UA's `remote`, whatever their Request-URI and Route hea
 Requests within a dialog carry the remote target in the Request-URI and the route set in Route headers. Every proxy is taken for a loose router: strict routing (RFC 3261 section 12.2.1.1) is unsupported.
 
 
+### TCP
+
+With `transport = "tcp"`, a UA listens on its `bind` address and opens a connection when it sends to an address it has none with. Every connection stays open until the file ends, whichever side opened it:
+
+- A request goes on the connection to `remote`, or to the address in `to`. A response goes on the connection its request came on.
+- The SUT can send on the UA's connection or open its own to the UA's Contact. `m.src` tells them apart: on the UA's connection it is the address the UA sent to.
+- When the SUT closes a connection, the log says so and waits go on, since the SUT may open another one. The next send opens a new connection.
+- A connection that is refused, not accepted within 5 seconds, or broken during a send is a FAIL.
+- Every message received needs a Content-Length (RFC 3261 section 18.3). Without a valid one, the log shows the first line, and the UA closes the connection.
+
+Templates name the transport themselves: `Via: SIP/2.0/TCP ...` and `;transport=tcp` in the Contact. The messages that siptwin builds, such as those of `reply`, `bye` and `register`, follow the UA's transport. See [examples/tcp.lua](examples/tcp.lua).
+
+`raw = true` writes the bytes as they are, so a message can go in several sends or with a wrong Content-Length, and `a:send("\r\n\r\n", nil, { raw = true })` sends a keepalive. Keepalives received are ignored.
+
+`--pcap` records the messages as TCP segments, without the opening and closing of the connections. On ports other than 5060, Wireshark may need *Decode As... SIP*.
+
+
 ### Retransmissions
 
 A UA repeats what it sends until the answer comes (RFC 3261 section 17):
@@ -382,6 +399,8 @@ A UA repeats what it sends until the answer comes (RFC 3261 section 17):
 | Reliable provisional response (RFC 3262) | `t1`, then doubles | the matching PRACK, or a final response to the INVITE in the same dialog |
 
 Every repeat gives up after 64 times `t1`.
+
+Over TCP, only a 2xx to an INVITE and a reliable provisional response are repeated: a hop beyond the connection may use UDP (RFC 3261 section 13.3.1.4).
 
 When the SUT repeats a message, the UA sends its last response or ACK again, and the copy never reaches the script. The log marks repeated messages with `(retransmission)`.
 
@@ -422,6 +441,7 @@ Mistakes raise a script error rather than pass unnoticed: an unknown option or f
 | Option | Default | Meaning |
 |---|---|---|
 | `name` | | The UA's name in the log. |
+| `transport` | `"udp"` | `"udp"` or `"tcp"` (see [TCP](#tcp)). |
 | `bind` | a free port | The local address: `"ip:port"`, `":port"` or `"ip"`. |
 | `remote` | none | Where requests go: `"ip[:port]"`, with port 5060 by default. |
 | `rtp_port` | a free even port | The RTP port. RTCP takes the next one. |
@@ -622,7 +642,7 @@ local helpers = require "helpers"   -- lib/helpers.lua
 
 ## Limits
 
-- **Transport:** UDP and IPv4 only.
+- **Transport:** UDP and TCP over IPv4, without TLS. `gen` reads SIP over UDP only.
 - **Media:** PCMA and PCMU only. WAV files are 8 kHz mono.
 - **SDP:** a multipart body is not read as SDP.
 - **RTCP:** no extended reports (RFC 3611), feedback (RFC 4585) or reduced-size packets (RFC 5506).

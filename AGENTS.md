@@ -4,7 +4,8 @@ siptwin is a Go command-line tool for functional SIP tests. It plays the user
 agents (UAs) around a system under test (SUT). Each Lua file is one test.
 `run` executes those files in order. `gen` turns a capture of one call with
 one or two legs into an editable Lua scenario. The current scope is SIP
-over UDP and IPv4 with G.711 media, RTCP and RFC 4733 telephone events.
+over UDP or TCP and IPv4, with G.711 media, RTCP and RFC 4733 telephone
+events.
 
 Keep the code and the generated Lua simple enough to read alongside a SIP
 trace. A scenario author must be able to reuse a received value, edit any
@@ -70,7 +71,7 @@ for the exact commands. To exercise one scenario after building, run
 | [cmd/siptwin](cmd/siptwin) | Subcommands, flags, variables, signals, output paths, summary and exit codes |
 | [internal/runner](internal/runner) | Lua state per file, results, log formatting and Call-IDs from prior files |
 | [internal/script](internal/script) | Lua bindings, option validation, templates, checks and registration |
-| [internal/ua](internal/ua) | UDP transport, inbox, expectations, automatic replies, retransmissions, dialog requests and call cleanup |
+| [internal/ua](internal/ua) | UDP and TCP transports, inbox, expectations, automatic replies, retransmissions, dialog requests and call cleanup |
 | [internal/sip](internal/sip) | Message parsing and editing, transaction keys, request and response builders, digest and duplicate detection |
 | [internal/sdp](internal/sdp) | Ordered SDP lines, media selection, directions and answers |
 | [internal/rtp](internal/rtp) | RTP and RTCP sockets, G.711, DTMF, RTCP reports and receive statistics |
@@ -179,10 +180,17 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
 
 ### Receiving and waiting
 
-- Use one unconnected IPv4 UDP socket, reader and ordered inbox per UA.
+- Use one transport, reader and ordered inbox per UA: an unconnected IPv4
+  UDP socket, or a TCP listener with the connections of both sides.
   Advertise the explicit bind IP, then the route to `remote`, then loopback.
   Send requests to `remote` regardless of URI or Route and responses to the
   known request source. Honor explicit `to` overrides.
+- Over TCP, `Send` opens a missing connection before it takes the capture
+  lock, within 5 s and the script's context. Repeats and automatic replies
+  use open connections only. Each connection has a goroutine that feeds the
+  UA's reader. A close by the SUT is logged and never ends a wait. After a
+  framing or write error close the connection. A failed `Send` is FAIL over
+  TCP and ERROR over UDP.
 - Capture before filtering. Ignore CRLF keepalives, log and drop malformed
   SIP, handle retransmissions and automatic replies, then queue messages
   with source and receive time. A full inbox must allow shutdown.
@@ -204,7 +212,9 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   one source. Include the peer in response cache keys. In automatic mode
   warn, resend the cached response or ACK and drop the duplicate. Otherwise
   expose `m.retransmission` without advancing call state.
-- Register repeats before writing UDP. Repeat original bytes. Match ACK by
+- Over TCP repeat only a 2xx to an INVITE and a reliable provisional
+  response.
+- Register repeats before writing. Repeat original bytes. Match ACK by
   dialog and CSeq, adding the branch for non-2xx. Never schedule ACK. Stop
   all repeats on close or after 64 times T1.
 - The script owns call tracking, dialog Contacts included: track what the UA
@@ -370,9 +380,9 @@ spread of the interval. Digest has no `-sess` algorithms, auth-int or AKA.
 The request builders take every proxy for a loose router: strict routing
 (RFC 3261 section 12.2.1.1) is unsupported. `gen` writes BYE, PRACK and
 re-INVITE as templates and follows values within each UA only: values a
-B2BUA copies across legs stay literal.
+B2BUA copies across legs stay literal. It reads SIP over UDP only.
 
-Possible extensions include TCP, TLS and WebSocket. Load testing, a terminal
+Possible extensions include TLS and WebSocket. Load testing, a terminal
 UI and SIPp XML migration are outside the functional testing scope. Also out
 of scope: IPv6, codecs beyond G.711, Digest `-sess`, auth-int and AKA, a
 built-in responder, a handler for unexpected requests outside a call,

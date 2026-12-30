@@ -97,18 +97,21 @@ func checkUA(L *lua.LState, n int) *uaObj {
 	return nil
 }
 
-// ua{ name, bind?, remote?, rtp_port?, auto_options?, auto_retransmit?, t1?, t2? }
+// ua{ name, transport?, bind?, remote?, rtp_port?, auto_options?,
+// auto_retransmit?, t1?, t2? }
 func (e *Env) newUA(L *lua.LState) int {
 	opts := L.CheckTable(1)
-	checkOptions(L, opts, "ua", "name", "bind", "remote", "rtp_port", "auto_options", "auto_retransmit", "t1", "t2")
+	checkOptions(L, opts, "ua", "name", "transport", "bind", "remote", "rtp_port", "auto_options", "auto_retransmit", "t1", "t2")
 	name := stringOption(L, opts, "name")
 	if name == "" {
 		L.ArgError(1, "ua{} needs a name")
 	}
+	transport, tap := e.transport(L, opts)
 	rtpPort := intOption(L, opts, "rtp_port", 0)
 	t1, t2 := retransmitTimers(L, opts)
 	a, err := ua.New(ua.Options{
 		Name:           name,
+		Transport:      transport,
 		Bind:           stringOption(L, opts, "bind"),
 		Remote:         stringOption(L, opts, "remote"),
 		AutoOptions:    boolOption(L, opts, "auto_options", true),
@@ -116,7 +119,7 @@ func (e *Env) newUA(L *lua.LState) int {
 		T1:             t1,
 		T2:             t2,
 		OldCallIDs:     e.OldCallIDs,
-		Tap:            e.Tap,
+		Tap:            tap,
 		OnEvent:        e.OnEvent,
 		OnBind:         e.OnBind,
 	})
@@ -142,6 +145,20 @@ func (e *Env) newUA(L *lua.LState) int {
 	L.SetMetatable(ud, L.GetTypeMetatable("ua"))
 	L.Push(ud)
 	return 1
+}
+
+// transport reads the transport option, and picks how its messages are
+// captured.
+func (e *Env) transport(L *lua.LState, opts *lua.LTable) (string, Tap) {
+	name, ok := lookupStringOption(L, opts, "transport")
+	switch {
+	case !ok || name == ua.UDP:
+		return ua.UDP, e.Tap
+	case name == ua.TCP:
+		return ua.TCP, e.TapTCP
+	}
+	L.RaiseError("transport must be \"udp\" or \"tcp\", got %q", name)
+	return "", nil
 }
 
 // retransmitTimers reads t1 and t2, in milliseconds, with the defaults

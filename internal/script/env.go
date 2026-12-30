@@ -23,12 +23,16 @@ import (
 	"github.com/sipsolutions/siptwin/internal/ua"
 )
 
+// Tap captures what goes over the network.
+type Tap = func(at time.Time, src, dst netip.AddrPort, data []byte)
+
 // Env is the state of one running test file.
 type Env struct {
 	Dir        string // the scenario's directory, where relative paths start
 	Vars       map[string]string
-	OldCallIDs map[string]bool // Call-IDs of earlier files; read-only
-	Tap        func(at time.Time, src, dst netip.AddrPort, datagram []byte)
+	OldCallIDs map[string]bool                     // Call-IDs of earlier files; read-only
+	Tap        Tap                                 // captures SIP over UDP and RTP
+	TapTCP     Tap                                 // captures SIP over TCP
 	OnBind     func(netip.AddrPort) netip.AddrPort // may supply a peer once the SIP socket is bound
 	OnEvent    func(ua.Event)
 	Log        func(text string) // receives log() output and check failures

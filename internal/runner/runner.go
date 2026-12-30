@@ -20,10 +20,11 @@ import (
 
 // Options configures a Runner.
 type Options struct {
-	Vars    map[string]string // the script's vars table
-	Log     io.Writer         // where log lines go; io.Discard when nil
-	Verbose bool              // log full messages, not only first lines
-	Tap     func(at time.Time, src, dst netip.AddrPort, datagram []byte)
+	Vars    map[string]string                   // the script's vars table
+	Log     io.Writer                           // where log lines go; io.Discard when nil
+	Verbose bool                                // log full messages, not only first lines
+	Tap     script.Tap                          // captures SIP over UDP and RTP
+	TapTCP  script.Tap                          // captures SIP over TCP
 	OnBind  func(netip.AddrPort) netip.AddrPort // may supply a peer once the SIP socket is bound
 }
 
@@ -81,6 +82,7 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 		Vars:       r.opts.Vars,
 		OldCallIDs: r.oldCallIDs,
 		Tap:        r.opts.Tap,
+		TapTCP:     r.opts.TapTCP,
 		OnBind:     r.opts.OnBind,
 		OnEvent:    func(ev ua.Event) { r.log.event(name, ev) },
 		Log:        func(text string) { r.log.line(name, text) },

@@ -2,18 +2,22 @@
 // (transport.go), a reader goroutine and an inbox of received messages.
 //
 // Goroutines that touch a UA:
-//   - the reader goroutine drops keepalives and unparseable datagrams,
+//   - the reader goroutine drops keepalives and what is not valid SIP,
 //     answers some requests by itself (answer.go), handles retransmissions
 //     (retransmit.go), and queues the rest;
 //   - the script goroutine calls every exported method. Hangup, which
 //     runs once the script has ended, may run on a goroutine of its own;
-//   - one repeat goroutine per message being retransmitted.
+//   - one repeat goroutine per message being retransmitted;
+//   - over TCP, one goroutine per connection, which only feeds the reader
+//     goroutine (tcp.go).
 //
 // Fields marked "script goroutine only" need no locking for that reason.
 package ua
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -34,13 +38,14 @@ const (
 // Options configures a UA.
 type Options struct {
 	Name           string
+	Transport      string          // UDP or TCP; UDP when empty
 	Bind           string          // "ip:port", ":port", "ip", or "" for any free port
 	Remote         string          // "ip:port" or "ip" (port 5060) requests are sent to; may be empty
 	AutoOptions    bool            // answer out-of-dialog OPTIONS with 200 OK
 	AutoRetransmit bool            // retransmit (retransmit.go); when off, copies of messages reach Expect
 	T1, T2         time.Duration   // retransmission timers; 500 ms and 4 s when zero
 	OldCallIDs     map[string]bool // Call-IDs of earlier test files; read-only
-	Tap            func(at time.Time, src, dst netip.AddrPort, datagram []byte)
+	Tap            func(at time.Time, src, dst netip.AddrPort, data []byte)
 	OnBind         func(netip.AddrPort) netip.AddrPort // a valid result overrides Remote
 	OnEvent        func(Event)                         // called from both goroutines; may be nil
 }
@@ -77,12 +82,9 @@ type Incoming struct {
 
 // New opens the UA's transport and starts its reader goroutine.
 func New(opts Options) (*UA, error) {
-	if opts.T1 == 0 {
-		opts.T1 = DefaultT1
-	}
-	if opts.T2 == 0 {
-		opts.T2 = DefaultT2
-	}
+	opts.Transport = cmp.Or(opts.Transport, UDP)
+	opts.T1 = cmp.Or(opts.T1, DefaultT1)
+	opts.T2 = cmp.Or(opts.T2, DefaultT2)
 	bind, err := ParseBind(opts.Bind)
 	if err != nil {
 		return nil, fmt.Errorf("UA %s: bind %q: %w", opts.Name, opts.Bind, err)
@@ -94,7 +96,7 @@ func New(opts Options) (*UA, error) {
 			return nil, fmt.Errorf("UA %s: remote %q is not an IPv4 ip:port", opts.Name, opts.Remote)
 		}
 	}
-	transport, local, err := listenUDP(bind, remote)
+	transport, local, err := listen(opts.Transport, bind, remote)
 	if err != nil {
 		return nil, fmt.Errorf("UA %s: cannot bind %s: %w", opts.Name, bind, err)
 	}
@@ -148,6 +150,9 @@ func ParseAddrPort(s string) (netip.AddrPort, error) {
 
 func (u *UA) Name() string { return u.opts.Name }
 
+// Transport returns UDP or TCP.
+func (u *UA) Transport() string { return u.opts.Transport }
+
 // LocalAddr returns the address written in messages (local_ip, local_port).
 func (u *UA) LocalAddr() netip.AddrPort { return u.local }
 
@@ -175,8 +180,8 @@ func (u *UA) KnownCallIDs() []string {
 }
 
 // Destination returns where a message goes: a response goes to the source
-// of the request it answers; anything else, including a raw datagram that
-// is not SIP (m is nil), goes to the remote.
+// of the request it answers; anything else, including raw data that is not
+// SIP (m is nil), goes to the remote.
 func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 	if m != nil && !m.IsRequest() {
 		if src, ok := u.requestSrc[m.TxKey()]; ok {
@@ -189,13 +194,20 @@ func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 	return u.remote, nil
 }
 
-// Send writes datagram to dst, and returns when it was sent. m is the
-// parsed datagram, used for logs and to follow the test's calls and
-// dialogs; it is nil when the datagram is not valid SIP (a raw send). The
-// reader learns what m changes before the datagram leaves, so that the
-// SUT's answer cannot come first.
-func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
-	at, err := u.transmit(datagram, m, dst)
+// Send writes data to dst, and returns when it was sent. m is the parsed
+// data, used for logs and to follow the test's calls and dialogs; it is nil
+// when the data is not valid SIP (a raw send). The reader learns what m
+// changes before the data leaves, so that the SUT's answer cannot come
+// first.
+//
+// Over TCP, Send opens a connection to dst when there is none, unless ctx
+// ends first.
+func (u *UA) Send(ctx context.Context, data []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
+	var at time.Time
+	err := u.transport.connect(ctx, dst)
+	if err == nil {
+		at, err = u.transmit(data, m, dst)
+	}
 	if err != nil {
 		return time.Time{}, fmt.Errorf("UA %s: send to %s: %w", u.opts.Name, dst, err)
 	}
@@ -204,20 +216,21 @@ func (u *UA) Send(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Tim
 		u.known[m.CallID()] = true
 		u.track(m, true, dst)
 	} else {
-		text, _, _ = strings.Cut(string(datagram), "\n")
+		text, _, _ = strings.Cut(string(data), "\n")
+		text = cmp.Or(strings.TrimSpace(text), fmt.Sprintf("%.40q", data)) // a keepalive is only line ends
 	}
-	u.event(Event{Time: at, Kind: Sent, Peer: dst, Msg: m, Text: strings.TrimSpace(text)})
+	u.event(Event{Time: at, Kind: Sent, Peer: dst, Msg: m, Text: text})
 	return at, nil
 }
 
 // transmit registers the repeats of both scripted sends and automatic
 // replies before a fast peer can answer. Retransmissions reuse the
 // original registration.
-func (u *UA) transmit(datagram []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
+func (u *UA) transmit(data []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
 	if m != nil && u.opts.AutoRetransmit {
-		u.record(datagram, m, dst)
+		u.record(data, m, dst)
 	}
-	return u.writeDatagram(datagram, dst)
+	return u.write(data, dst)
 }
 
 // Close stops the reader and repeat goroutines and closes the transport. It
@@ -225,7 +238,7 @@ func (u *UA) transmit(datagram []byte, m *sip.Message, dst netip.AddrPort) (time
 func (u *UA) Close() {
 	u.closeOnce.Do(func() {
 		close(u.done)
-		_ = u.transport.close() // unblocks the reader
+		u.transport.close() // unblocks the reader
 	})
 	u.wg.Wait()
 }
@@ -233,26 +246,30 @@ func (u *UA) Close() {
 func (u *UA) read() {
 	dups := sip.NewDupFilter()
 	for {
-		datagram, src, err := u.transport.receive()
-		if err != nil {
+		r, ok := u.transport.receive()
+		if !ok {
 			return // the transport was closed
 		}
-		at := time.Now()
+		at, src := time.Now(), r.src
 		if u.opts.Tap != nil {
 			captureMu.Lock()
-			u.opts.Tap(at, src, u.local, datagram)
+			u.opts.Tap(at, src, r.dst, r.data)
 			captureMu.Unlock()
 		}
 
-		if len(bytes.TrimSpace(datagram)) == 0 {
+		if r.closed != nil {
+			u.event(Event{Time: at, Kind: Closed, Peer: src, Text: r.reason()})
+			continue
+		}
+		if len(bytes.TrimSpace(r.data)) == 0 {
 			continue // CRLF keepalive
 		}
-		m, err := sip.Parse(datagram)
+		m, err := sip.Parse(r.data)
 		if err != nil {
 			u.event(Event{Time: at, Kind: Dropped, Peer: src, Text: err.Error()})
 			continue
 		}
-		copied := dups.Seen(src.String(), datagram)
+		copied := dups.Seen(src.String(), r.data)
 		if u.opts.AutoRetransmit {
 			answer := u.rt.receive(m, src)
 			if copied {
@@ -276,23 +293,24 @@ func (u *UA) read() {
 }
 
 // captureMu orders writes and their capture across all UAs: every UA
-// of a run taps the same pcap, and a datagram one UA sends can reach
+// of a run taps the same pcap, and a message one UA sends can reach
 // another (through the SUT) before the sender has recorded it.
 var captureMu sync.Mutex
 
 // Hold the capture lock across the write so a fast answer cannot be
 // recorded first. Timestamp before the write and record only on success.
-func (u *UA) writeDatagram(datagram []byte, dst netip.AddrPort) (time.Time, error) {
+func (u *UA) write(data []byte, dst netip.AddrPort) (time.Time, error) {
 	if u.opts.Tap != nil {
 		captureMu.Lock()
 		defer captureMu.Unlock()
 	}
 	at := time.Now()
-	if err := u.transport.send(datagram, dst); err != nil {
+	src, err := u.transport.send(data, dst)
+	if err != nil {
 		return time.Time{}, err
 	}
 	if u.opts.Tap != nil {
-		u.opts.Tap(at, u.local, dst, datagram)
+		u.opts.Tap(at, src, dst, data)
 	}
 	return at, nil
 }

@@ -20,7 +20,7 @@ func (e *Env) uaSend(L *lua.LState) int {
 	raw := boolOption(L, opts, "raw", false)
 	to := stringOption(L, opts, "to")
 
-	var datagram []byte
+	var data []byte
 	var m *sip.Message
 	if _, isMessage := L.Get(2).(*lua.LUserData); isMessage {
 		if L.Get(3) != lua.LNil {
@@ -30,33 +30,43 @@ func (e *Env) uaSend(L *lua.LState) int {
 		if !raw {
 			m.UpdateContentLength()
 		}
-		datagram = m.Bytes()
+		data = m.Bytes()
 	} else {
 		r := e.newRenderer(L, a, L.OptTable(3, nil))
 		tpl := L.CheckString(2)
 		if raw {
-			datagram = []byte(r.expand(tpl))
-			m, _ = sip.ParseText(datagram) // only for logs; nil when not valid SIP
+			data = []byte(r.expand(tpl))
+			m, _ = sip.ParseText(data) // only for logs; nil when not valid SIP
 		} else {
 			m = r.message(tpl)
-			datagram = m.Bytes()
+			data = m.Bytes()
 		}
 	}
 
 	dst := a.destination(L, m, to)
-	return a.send(L, datagram, m, dst)
+	return e.send(L, a, data, m, dst)
 }
 
-// send returns the sent message to Lua, or no values for a raw non-SIP datagram.
-func (a *uaObj) send(L *lua.LState, datagram []byte, m *sip.Message, dst netip.AddrPort) int {
-	at, err := a.sip.Send(datagram, m, dst)
+// send returns the sent message to Lua, or no values for raw data that is
+// not SIP.
+func (e *Env) send(L *lua.LState, a *uaObj, data []byte, m *sip.Message, dst netip.AddrPort) int {
+	at, err := a.sip.Send(e.ctx, data, m, dst)
 	if err != nil {
-		L.RaiseError("%v", err)
+		e.sendFailed(L, a, err)
 	}
 	if m == nil {
 		return 0
 	}
 	return pushMessage(L, &messageObj{msg: m, at: at})
+}
+
+// sendFailed ends the file. Over TCP the SUT refused or broke the
+// connection, which is a failure of the test.
+func (e *Env) sendFailed(L *lua.LState, a *uaObj, err error) {
+	if a.sip.Transport() == ua.TCP {
+		e.expectFailed(L, err.Error())
+	}
+	L.RaiseError("%v", err)
 }
 
 // destination picks where a send goes: opts.to, else the UA's rule
@@ -95,7 +105,7 @@ func (e *Env) uaReply(L *lua.LState) int {
 	reason := stringOption(L, opts, "reason")
 	resp := sip.NewReply(req.msg, code, reason, a.sip.Tag(), a.sip.ContactURI(""))
 	applyOptions(L, r, resp, opts)
-	return a.sendReply(L, req, resp)
+	return e.sendReply(L, a, req, resp)
 }
 
 // a:challenge(req [, {code, realm, algorithm}]) -> the sent 401 or 407
@@ -130,16 +140,16 @@ func (e *Env) uaChallenge(L *lua.LState) int {
 		L.RaiseError("%v", err)
 	}
 	resp.UpdateContentLength()
-	return a.sendReply(L, req, resp)
+	return e.sendReply(L, a, req, resp)
 }
 
 // sendReply sends resp, the answer to req, where req came from.
-func (a *uaObj) sendReply(L *lua.LState, req *messageObj, resp *sip.Message) int {
+func (e *Env) sendReply(L *lua.LState, a *uaObj, req *messageObj, resp *sip.Message) int {
 	dst := req.src
 	if !dst.IsValid() { // a request built by the script itself
 		dst = a.destination(L, resp, "")
 	}
-	return a.send(L, resp.Bytes(), resp, dst)
+	return e.send(L, a, resp.Bytes(), resp, dst)
 }
 
 // a:cancel(invite [, opts]) -> the sent CANCEL
@@ -205,7 +215,7 @@ func requestOptions(L *lua.LState, n int, fn string) *lua.LTable {
 func (e *Env) sendBuilt(L *lua.LState, a *uaObj, m *sip.Message, opts *lua.LTable) int {
 	applyOptions(L, e.newRenderer(L, a, nil), m, opts)
 	dst := a.destination(L, m, stringOption(L, opts, "to"))
-	return a.send(L, m.Bytes(), m, dst)
+	return e.send(L, a, m.Bytes(), m, dst)
 }
 
 // applyOptions applies the options of reply, cancel, ack, bye, reinvite,

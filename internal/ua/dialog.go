@@ -3,6 +3,7 @@ package ua
 import (
 	"cmp"
 	"fmt"
+	"strings"
 
 	"github.com/sipsolutions/siptwin/internal/sip"
 )
@@ -60,7 +61,7 @@ func (u *UA) inDialog(method string, c *call, d *callDialog) *sip.Message {
 
 // Via returns the top Via for a new transaction.
 func (u *UA) Via() string {
-	return fmt.Sprintf("SIP/2.0/%s %s;branch=%s", u.transport.name(), u.local, sip.NewBranch())
+	return fmt.Sprintf("SIP/2.0/%s %s;branch=%s", strings.ToUpper(u.opts.Transport), u.local, sip.NewBranch())
 }
 
 // ContactURI returns the URI of the UA's address, for user unless empty.
@@ -68,7 +69,11 @@ func (u *UA) ContactURI(user string) string {
 	if user != "" {
 		user += "@"
 	}
-	return fmt.Sprintf("sip:%s%s", user, u.local)
+	uri := fmt.Sprintf("sip:%s%s", user, u.local)
+	if u.opts.Transport != UDP {
+		uri += ";transport=" + u.opts.Transport
+	}
+	return uri
 }
 
 // contact uses the UA's advertised address when the dialog has no Contact.

@@ -15,6 +15,7 @@ import (
 const (
 	UDP = "udp"
 	TCP = "tcp"
+	TLS = "tls"
 )
 
 // transport carries the SIP messages of one UA. The reader goroutine calls
@@ -52,9 +53,16 @@ func (r received) reason() string {
 
 // listen opens a transport on bind. It also returns the address the UA
 // writes in messages.
-func listen(name string, bind, remote netip.AddrPort) (transport, netip.AddrPort, error) {
-	if name == TCP {
-		return listenTCP(bind, remote)
+func listen(opts Options, bind, remote netip.AddrPort) (transport, netip.AddrPort, error) {
+	switch opts.Transport {
+	case TCP:
+		return listenTCP(bind, remote, nil)
+	case TLS:
+		config, err := tlsConfig(opts.TLS, localIP(bind.Addr(), remote))
+		if err != nil {
+			return nil, netip.AddrPort{}, err
+		}
+		return listenTCP(bind, remote, config)
 	}
 	return listenUDP(bind, remote)
 }

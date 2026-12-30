@@ -6,7 +6,7 @@ It can also turn the pcap of a real call into a scenario to replay.
 
 It covers:
 
-- SIP over UDP or TCP, and IPv4;
+- SIP over UDP, TCP or TLS, and IPv4;
 - one call per scenario file, with one or two legs;
 - G.711 RTP (silence, a tone, a WAV file, captured packets or an echo), DTMF and RTCP.
 
@@ -370,21 +370,42 @@ Requests are sent to the UA's `remote`, whatever their Request-URI and Route hea
 Requests within a dialog carry the remote target in the Request-URI and the route set in Route headers. Every proxy is taken for a loose router: strict routing (RFC 3261 section 12.2.1.1) is unsupported.
 
 
-### TCP
+### TCP and TLS
 
-With `transport = "tcp"`, a UA listens on its `bind` address and opens a connection when it sends to an address it has none with. Every connection stays open until the file ends, whichever side opened it:
+With `transport = "tcp"` or `"tls"`, a UA listens on its `bind` address and opens a connection when it sends to an address it has none with. Every connection stays open until the file ends, whichever side opened it:
 
 - A request goes on the connection to `remote`, or to the address in `to`. A response goes on the connection its request came on.
 - The SUT can send on the UA's connection or open its own to the UA's Contact. `m.src` tells them apart: on the UA's connection it is the address the UA sent to.
 - When the SUT closes a connection, the log says so and waits go on, since the SUT may open another one. The next send opens a new connection.
-- A connection that is refused, not accepted within 5 seconds, or broken during a send is a FAIL.
+- A connection that is refused, not ready within 5 seconds, or broken during a send is a FAIL.
 - Every message received needs a Content-Length (RFC 3261 section 18.3). Without a valid one, the log shows the first line, and the UA closes the connection.
 
-Templates name the transport themselves: `Via: SIP/2.0/TCP ...` and `;transport=tcp` in the Contact. The messages that siptwin builds, such as those of `reply`, `bye` and `register`, follow the UA's transport. See [examples/tcp.lua](examples/tcp.lua).
+Templates name the transport themselves: `Via: SIP/2.0/TCP ...` and `;transport=tcp` in the Contact, or `TLS` and `tls`. The messages that siptwin builds, such as those of `reply`, `bye` and `register`, follow the UA's transport. See [examples/tcp.lua](examples/tcp.lua).
 
 `raw = true` writes the bytes as they are, so a message can go in several sends or with a wrong Content-Length, and `a:send("\r\n\r\n", nil, { raw = true })` sends a keepalive. Keepalives received are ignored.
 
-`--pcap` records the messages as TCP segments, without the opening and closing of the connections. On ports other than 5060, Wireshark may need *Decode As... SIP*.
+`--pcap` records the messages as TCP segments, without the opening and closing of the connections, and decrypted for TLS. On ports other than 5060, Wireshark may need *Decode As... SIP*.
+
+**TLS** works like TCP, with these options in `tls`:
+
+```lua
+local alice = ua {
+  name = "alice", transport = "tls", bind = ":5061", remote = "10.0.0.2",   -- port 5061
+  tls = { ca = "roots.pem", server_name = "sbc.example.net" },
+}
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `server_name` | the IP the UA connects to | The name the SUT's certificate must be for, also sent to the SUT. |
+| `ca` | the system's CAs | A PEM file with the CAs that may have issued it. |
+| `verify` | `true` | `false` accepts any certificate. |
+| `cert`, `key` | a self-signed certificate | PEM files with the UA's certificate, followed by any intermediate ones, and its key. |
+
+- Relative paths start at the scenario's directory.
+- A certificate that does not verify is a FAIL that says why.
+- The UA presents its own certificate on the connections the SUT opens, and to a SUT that asks for one. A SUT that verifies it refuses the self-signed one. It may do so after the UA's first message, and the log then gives the reason with `connection closed`.
+- A connection the SUT opens is accepted without asking for its certificate.
 
 
 ### Retransmissions
@@ -400,7 +421,7 @@ A UA repeats what it sends until the answer comes (RFC 3261 section 17):
 
 Every repeat gives up after 64 times `t1`.
 
-Over TCP, only a 2xx to an INVITE and a reliable provisional response are repeated: a hop beyond the connection may use UDP (RFC 3261 section 13.3.1.4).
+Over TCP and TLS, only a 2xx to an INVITE and a reliable provisional response are repeated: a hop beyond the connection may use UDP (RFC 3261 section 13.3.1.4).
 
 When the SUT repeats a message, the UA sends its last response or ACK again, and the copy never reaches the script. The log marks repeated messages with `(retransmission)`.
 
@@ -441,13 +462,14 @@ Mistakes raise a script error rather than pass unnoticed: an unknown option or f
 | Option | Default | Meaning |
 |---|---|---|
 | `name` | | The UA's name in the log. |
-| `transport` | `"udp"` | `"udp"` or `"tcp"` (see [TCP](#tcp)). |
+| `transport` | `"udp"` | `"udp"`, `"tcp"` or `"tls"` (see [TCP and TLS](#tcp-and-tls)). |
 | `bind` | a free port | The local address: `"ip:port"`, `":port"` or `"ip"`. |
-| `remote` | none | Where requests go: `"ip[:port]"`, with port 5060 by default. |
+| `remote` | none | Where requests go: `"ip[:port]"`, with port 5060 by default, or 5061 over TLS. |
 | `rtp_port` | a free even port | The RTP port. RTCP takes the next one. |
 | `auto_options` | `true` | Answer OPTIONS pings outside calls (see [Behavior](#behavior)). |
 | `auto_retransmit` | `true` | Handle [retransmissions](#retransmissions). |
 | `t1`, `t2` | 500, 4000 | The retransmission timers of RFC 3261 section 17. `t2` is at least `t1`. |
+| `tls` | none | The [TLS options](#tcp-and-tls), a table. |
 
 | Call | What it does |
 |---|---|
@@ -642,7 +664,8 @@ local helpers = require "helpers"   -- lib/helpers.lua
 
 ## Limits
 
-- **Transport:** UDP and TCP over IPv4, without TLS. `gen` reads SIP over UDP only.
+- **Transport:** IPv4 only. `gen` reads SIP over UDP only.
+- **TLS:** version 1.2 or later, and on 1.2 an ECDHE cipher. A certificate is checked for a DNS name or an IP, not for a `sip:` URI (RFC 5922) or a Common Name. No SIPS URIs.
 - **Media:** PCMA and PCMU only. WAV files are 8 kHz mono.
 - **SDP:** a multipart body is not read as SDP.
 - **RTCP:** no extended reports (RFC 3611), feedback (RFC 4585) or reduced-size packets (RFC 5506).

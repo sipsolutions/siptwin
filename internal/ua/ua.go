@@ -8,7 +8,7 @@
 //   - the script goroutine calls every exported method. Hangup, which
 //     runs once the script has ended, may run on a goroutine of its own;
 //   - one repeat goroutine per message being retransmitted;
-//   - over TCP, one goroutine per connection, which only feeds the reader
+//   - over TCP and TLS, one goroutine per connection, which only feeds the reader
 //     goroutine (tcp.go).
 //
 // Fields marked "script goroutine only" need no locking for that reason.
@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -38,9 +39,10 @@ const (
 // Options configures a UA.
 type Options struct {
 	Name           string
-	Transport      string          // UDP or TCP; UDP when empty
+	Transport      string          // UDP, TCP or TLS; UDP when empty
+	TLS            *tls.Config     // for TLS, both ways; without a certificate the UA makes its own
 	Bind           string          // "ip:port", ":port", "ip", or "" for any free port
-	Remote         string          // "ip:port" or "ip" (port 5060) requests are sent to; may be empty
+	Remote         string          // "ip:port" or "ip" (see ParseAddrPort) requests are sent to; may be empty
 	AutoOptions    bool            // answer out-of-dialog OPTIONS with 200 OK
 	AutoRetransmit bool            // retransmit (retransmit.go); when off, copies of messages reach Expect
 	T1, T2         time.Duration   // retransmission timers; 500 ms and 4 s when zero
@@ -91,12 +93,12 @@ func New(opts Options) (*UA, error) {
 	}
 	var remote netip.AddrPort
 	if opts.Remote != "" {
-		remote, err = ParseAddrPort(opts.Remote)
+		remote, err = ParseAddrPort(opts.Remote, opts.Transport)
 		if err != nil || !remote.Addr().Is4() {
 			return nil, fmt.Errorf("UA %s: remote %q is not an IPv4 ip:port", opts.Name, opts.Remote)
 		}
 	}
-	transport, local, err := listen(opts.Transport, bind, remote)
+	transport, local, err := listen(opts, bind, remote)
 	if err != nil {
 		return nil, fmt.Errorf("UA %s: cannot bind %s: %w", opts.Name, bind, err)
 	}
@@ -140,17 +142,22 @@ func ParseBind(s string) (netip.AddrPort, error) {
 	return ap, err
 }
 
-// ParseAddrPort is netip.ParseAddrPort with port 5060 when s has none.
-func ParseAddrPort(s string) (netip.AddrPort, error) {
+// ParseAddrPort is netip.ParseAddrPort with the transport's port when s has
+// none: 5061 for TLS, else 5060 (RFC 3261 section 18.1.1).
+func ParseAddrPort(s, transport string) (netip.AddrPort, error) {
 	if !strings.Contains(s, ":") {
-		s += ":5060"
+		if transport == TLS {
+			s += ":5061"
+		} else {
+			s += ":5060"
+		}
 	}
 	return netip.ParseAddrPort(s)
 }
 
 func (u *UA) Name() string { return u.opts.Name }
 
-// Transport returns UDP or TCP.
+// Transport returns UDP, TCP or TLS.
 func (u *UA) Transport() string { return u.opts.Transport }
 
 // LocalAddr returns the address written in messages (local_ip, local_port).
@@ -200,7 +207,7 @@ func (u *UA) Destination(m *sip.Message) (netip.AddrPort, error) {
 // changes before the data leaves, so that the SUT's answer cannot come
 // first.
 //
-// Over TCP, Send opens a connection to dst when there is none, unless ctx
+// Over TCP and TLS, Send opens a connection to dst when there is none, unless ctx
 // ends first.
 func (u *UA) Send(ctx context.Context, data []byte, m *sip.Message, dst netip.AddrPort) (time.Time, error) {
 	var at time.Time

@@ -1,6 +1,9 @@
 package script
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"os"
 	"time"
 
 	lua "github.com/yuin/gopher-lua"
@@ -98,10 +101,10 @@ func checkUA(L *lua.LState, n int) *uaObj {
 }
 
 // ua{ name, transport?, bind?, remote?, rtp_port?, auto_options?,
-// auto_retransmit?, t1?, t2? }
+// auto_retransmit?, t1?, t2?, tls? }
 func (e *Env) newUA(L *lua.LState) int {
 	opts := L.CheckTable(1)
-	checkOptions(L, opts, "ua", "name", "transport", "bind", "remote", "rtp_port", "auto_options", "auto_retransmit", "t1", "t2")
+	checkOptions(L, opts, "ua", "name", "transport", "bind", "remote", "rtp_port", "auto_options", "auto_retransmit", "t1", "t2", "tls")
 	name := stringOption(L, opts, "name")
 	if name == "" {
 		L.ArgError(1, "ua{} needs a name")
@@ -112,6 +115,7 @@ func (e *Env) newUA(L *lua.LState) int {
 	a, err := ua.New(ua.Options{
 		Name:           name,
 		Transport:      transport,
+		TLS:            e.tlsOptions(L, opts, transport),
 		Bind:           stringOption(L, opts, "bind"),
 		Remote:         stringOption(L, opts, "remote"),
 		AutoOptions:    boolOption(L, opts, "auto_options", true),
@@ -154,11 +158,51 @@ func (e *Env) transport(L *lua.LState, opts *lua.LTable) (string, Tap) {
 	switch {
 	case !ok || name == ua.UDP:
 		return ua.UDP, e.Tap
-	case name == ua.TCP:
-		return ua.TCP, e.TapTCP
+	case name == ua.TCP || name == ua.TLS:
+		return name, e.TapTCP
 	}
-	L.RaiseError("transport must be \"udp\" or \"tcp\", got %q", name)
+	L.RaiseError(`transport must be "udp", "tcp" or "tls", got %q`, name)
 	return "", nil
+}
+
+// tlsOptions reads tls = { ca?, server_name?, verify?, cert?, key? }. It
+// returns nil without it.
+func (e *Env) tlsOptions(L *lua.LState, opts *lua.LTable, transport string) *tls.Config {
+	t := tableOption(L, opts, "tls")
+	if t == nil {
+		return nil
+	}
+	if transport != ua.TLS {
+		L.RaiseError(`tls requires transport = "tls"`)
+	}
+	checkOptions(L, t, "tls", "ca", "server_name", "verify", "cert", "key")
+	config := &tls.Config{
+		ServerName:         stringOption(L, t, "server_name"),
+		InsecureSkipVerify: !boolOption(L, t, "verify", true), // #nosec G402 -- the scenario asks for it with verify = false
+	}
+	if ca, ok := lookupStringOption(L, t, "ca"); ok {
+		pem, err := os.ReadFile(e.path(ca)) // #nosec G304 -- the scenario names its CA file
+		if err != nil {
+			L.RaiseError("tls: ca: %v", err)
+		}
+		config.RootCAs = x509.NewCertPool()
+		if !config.RootCAs.AppendCertsFromPEM(pem) {
+			L.RaiseError("tls: ca: no certificate in %s", ca)
+		}
+	}
+	cert, hasCert := lookupStringOption(L, t, "cert")
+	key, hasKey := lookupStringOption(L, t, "key")
+	if hasCert != hasKey {
+		L.RaiseError("tls: cert and key go together")
+	}
+	if hasCert {
+		pair, err := tls.LoadX509KeyPair(e.path(cert), e.path(key))
+		if err != nil {
+			L.RaiseError("tls: cert and key: %v", err)
+		}
+		config.Certificates = []tls.Certificate{pair}
+	}
+	return config
 }
 
 // retransmitTimers reads t1 and t2, in milliseconds, with the defaults

@@ -24,7 +24,7 @@ type Options struct {
 	Log     io.Writer                           // where log lines go; io.Discard when nil
 	Verbose bool                                // log full messages, not only first lines
 	Tap     script.Tap                          // captures SIP over UDP and RTP
-	TapTCP  script.Tap                          // captures SIP over TCP
+	TapTCP  script.Tap                          // captures SIP over TCP and TLS, decrypted
 	OnBind  func(netip.AddrPort) netip.AddrPort // may supply a peer once the SIP socket is bound
 }
 

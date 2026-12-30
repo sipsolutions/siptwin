@@ -2,6 +2,8 @@ package ua
 
 import (
 	"bufio"
+	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"strings"
 	"testing"
@@ -10,11 +12,11 @@ import (
 	"github.com/sipsolutions/siptwin/internal/sip"
 )
 
-// peer is the SUT's end of a TCP connection: it sees every message, and
+// peer is the SUT's end of a TCP or TLS connection: it sees every message, and
 // sends only what the test tells it to.
 type peer struct {
 	t    *testing.T
-	conn *net.TCPConn
+	conn net.Conn
 	r    *bufio.Reader
 }
 
@@ -24,7 +26,7 @@ func newPeer(t *testing.T, conn net.Conn, err error) *peer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return &peer{t: t, conn: conn.(*net.TCPConn), r: bufio.NewReader(conn)}
+	return &peer{t: t, conn: conn, r: bufio.NewReader(conn)}
 }
 
 // next returns the next message, which must be what: a method or a status.
@@ -190,5 +192,63 @@ func TestTCPConnections(t *testing.T) {
 	waitClosed(t, closed, `no Content-Length after "INFO sip:bob@example.com SIP/2.0"`)
 	if err := alice.ExpectNone(t.Context(), 50*time.Millisecond); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestTLS checks that a UA given no certificate presents its own, to a SUT
+// that asks for one from another CA and on a connection the SUT opens.
+func TestTLS(t *testing.T) {
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	cert, err := selfSigned(ln.Addr().(*net.TCPAddr).AddrPort().Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusted := x509.NewCertPool()
+	trusted.AddCert(leaf)
+	alice, err := New(Options{
+		Name: "alice", Transport: TLS, TLS: &tls.Config{RootCAs: trusted},
+		Bind: "127.0.0.1:0", Remote: ln.Addr().String(), AutoRetransmit: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alice.Close()
+
+	accepted := make(chan *tls.Conn, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			close(accepted)
+			return
+		}
+		c := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequireAnyClientCert, ClientCAs: trusted})
+		_ = c.Handshake() // reported by the first read
+		accepted <- c
+	}()
+	m := request(t, alice, "MESSAGE", 1, "")
+	send(t, alice, m)
+	theirs := <-accepted
+	out := newPeer(t, theirs, nil)
+	out.next("MESSAGE")
+	out.send(response(m, 200).String())
+	expect(t, alice, Spec{Want: []string{"200"}})
+
+	conn, err := tls.Dial("tcp4", alice.LocalAddr().String(), &tls.Config{InsecureSkipVerify: true})
+	in := newPeer(t, conn, err)
+	in.send(request(t, alice, "INFO", 1, "").String())
+	reply(t, alice, expect(t, alice, Spec{Want: []string{"INFO"}}), 200)
+	in.next("200")
+
+	presented, served := theirs.ConnectionState().PeerCertificates[0], conn.ConnectionState().PeerCertificates[0]
+	if !presented.Equal(served) || presented.VerifyHostname("127.0.0.1") != nil {
+		t.Errorf("certificates of %v and %v, want one for 127.0.0.1", presented.IPAddresses, served.IPAddresses)
 	}
 }

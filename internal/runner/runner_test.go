@@ -3,7 +3,12 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/binary"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"net/netip"
@@ -358,7 +363,10 @@ local target = sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. bob.rtp_port .. " RTP
 `
 	for _, c := range []struct{ name, script, want string }{
 		{"remote", `ua { name = "carol", remote = false }`, "remote must be a string"},
-		{"transport", `ua { name = "carol", transport = "TCP" }`, `transport must be "udp" or "tcp", got "TCP"`},
+		{"transport", `ua { name = "carol", transport = "TCP" }`, `transport must be "udp", "tcp" or "tls", got "TCP"`},
+		{"tls without its transport", `ua { name = "carol", transport = "tcp", tls = {} }`, `tls requires transport = "tls"`},
+		{"tls option", `ua { name = "carol", transport = "tls", tls = { servername = "x" } }`, `tls: unknown option "servername"`},
+		{"tls verify", `ua { name = "carol", transport = "tls", tls = { verify = "false" } }`, `verify must be true or false, got "false"`},
 		{"auto_options", `ua { name = "carol", auto_options = "false" }`, `auto_options must be true or false, got "false"`},
 		{"auto_retransmit", `ua { name = "carol", auto_retransmit = "false" }`, `auto_retransmit must be true or false, got "false"`},
 		{"t1 type", `ua { name = "carol", t1 = "fast" }`, `t1 must be a number, got "fast"`},
@@ -541,6 +549,7 @@ func TestTransport(t *testing.T) {
 		{"", "SIP/2.0/UDP", ""},
 		{`transport = "udp",`, "SIP/2.0/UDP", ""},
 		{`transport = "tcp",`, "SIP/2.0/TCP", ";transport=tcp"},
+		{`transport = "tls", tls = { verify = false },`, "SIP/2.0/TLS", ";transport=tls"},
 	} {
 		res, log := runLua(t, strings.ReplaceAll(answeredCall, "bind = ", c.option+"bind = ")+`
 local contact = "<sip:" .. bob.local_ip .. ":" .. bob.local_port .. "`+c.params+`>"
@@ -567,6 +576,76 @@ alice:send("OPTIONS sip:bob@x SIP/2.0")
 	wantStatus(t, res, log, Fail)
 	if want := "UA alice: send to " + remote; !strings.Contains(res.Failures[0].Msg, want) || !strings.Contains(res.Failures[0].Msg, "refused") {
 		t.Errorf("failure %q, want %q refused", res.Failures[0].Msg, want)
+	}
+}
+
+// writeCert writes a certificate for name, its own CA, to sbc.pem in dir,
+// and its key to sbc.key.
+func writeCert(t *testing.T, dir, name string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{DNSNames: []string{name}, NotAfter: time.Now().Add(time.Hour)}
+	cert, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, block := range map[string]*pem.Block{
+		"sbc.pem": {Type: "CERTIFICATE", Bytes: cert},
+		"sbc.key": {Type: "PRIVATE KEY", Bytes: pkcs8},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestTLS has alice call an SBC, bob, whose certificate is for
+// sbc.example.net.
+func TestTLS(t *testing.T) {
+	dir := t.TempDir()
+	writeCert(t, dir, "sbc.example.net")
+	for _, c := range []struct {
+		name, tls string // alice's tls options
+		want      Status
+		msg       string
+	}{
+		{"trusted", `ca = "sbc.pem", server_name = "sbc.example.net"`, Pass, ""},
+		{"not verified", `verify = false`, Pass, ""},
+		{"unknown CA", `server_name = "sbc.example.net"`, Fail, "TLS handshake: tls: failed to verify certificate"},
+		{"other name", `ca = "sbc.pem", server_name = "other.example.net"`, Fail, "valid for sbc.example.net, not other.example.net"},
+		{"no name", `ca = "sbc.pem"`, Fail, "cannot validate certificate for 127.0.0.1"},
+		{"missing CA", `ca = "missing.pem"`, Error, "missing.pem: no such file"},
+		{"CA without a certificate", `ca = "sbc.key"`, Error, "tls: ca: no certificate in sbc.key"},
+		{"certificate without a key", `cert = "sbc.pem"`, Error, "tls: cert and key go together"},
+		{"key that is a certificate", `cert = "sbc.pem", key = "sbc.pem"`, Error, "tls: cert and key: "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			script := strings.NewReplacer(
+				`name = "bob",`, `name = "bob", transport = "tls", tls = { cert = "sbc.pem", key = "sbc.key" },`,
+				`name = "alice",`, `name = "alice", transport = "tls", tls = { `+c.tls+` },`,
+			).Replace(answeredCall)
+			file := filepath.Join(dir, "test.lua")
+			if err := os.WriteFile(file, []byte(script), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var log bytes.Buffer
+			res := New(Options{Log: &log}).Run(t.Context(), file)
+			wantStatus(t, res, log.String(), c.want)
+			got := res.Err
+			if c.want == Fail {
+				got = res.Failures[0].Msg
+			}
+			if !strings.Contains(got, c.msg) {
+				t.Errorf("message %q, want %q", got, c.msg)
+			}
+		})
 	}
 }
 

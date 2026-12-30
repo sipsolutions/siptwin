@@ -32,7 +32,7 @@ type Env struct {
 	Vars       map[string]string
 	OldCallIDs map[string]bool                     // Call-IDs of earlier files; read-only
 	Tap        Tap                                 // captures SIP over UDP and RTP
-	TapTCP     Tap                                 // captures SIP over TCP
+	TapTCP     Tap                                 // captures SIP over TCP and TLS, decrypted
 	OnBind     func(netip.AddrPort) netip.AddrPort // may supply a peer once the SIP socket is bound
 	OnEvent    func(ua.Event)
 	Log        func(text string) // receives log() output and check failures

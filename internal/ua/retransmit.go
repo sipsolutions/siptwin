@@ -26,7 +26,7 @@ import (
 //
 // Every repeat gives up after 64*T1, as timers B, F and H do.
 //
-// TCP loses no message, so a request or a failure response is sent once
+// TCP and TLS lose no message, so a request or a failure response is sent once
 // (sections 17.1.1.2, 17.1.2.2 and 17.2.1). A 2xx to an INVITE and a
 // reliable provisional response still repeat: a hop beyond the connection
 // may use UDP (section 13.3.1.4).

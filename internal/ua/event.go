@@ -18,7 +18,7 @@ const (
 	Retransmission                  // the message is a copy of one already received, dropped
 	AutoAnswered                    // the reader answered an OPTIONS ping with 200 (AutoOptions)
 	Dropped                         // the message is not valid SIP
-	Closed                          // a TCP connection ended, other than by Close
+	Closed                          // a TCP or TLS connection ended, other than by Close
 )
 
 // Event is one line of the test log.

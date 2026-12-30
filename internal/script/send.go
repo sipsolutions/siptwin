@@ -60,10 +60,10 @@ func (e *Env) send(L *lua.LState, a *uaObj, data []byte, m *sip.Message, dst net
 	return pushMessage(L, &messageObj{msg: m, at: at})
 }
 
-// sendFailed ends the file. Over TCP the SUT refused or broke the
+// sendFailed ends the file. Over TCP and TLS the SUT refused or broke the
 // connection, which is a failure of the test.
 func (e *Env) sendFailed(L *lua.LState, a *uaObj, err error) {
-	if a.sip.Transport() == ua.TCP {
+	if a.sip.Transport() != ua.UDP {
 		e.expectFailed(L, err.Error())
 	}
 	L.RaiseError("%v", err)
@@ -73,7 +73,7 @@ func (e *Env) sendFailed(L *lua.LState, a *uaObj, err error) {
 // (requests to the remote, responses to the request's source).
 func (a *uaObj) destination(L *lua.LState, m *sip.Message, to string) netip.AddrPort {
 	if to != "" {
-		dst, err := ua.ParseAddrPort(to)
+		dst, err := ua.ParseAddrPort(to, a.sip.Transport())
 		if err != nil {
 			L.RaiseError("to = %q is not ip:port", to)
 		}

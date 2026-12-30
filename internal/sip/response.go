@@ -1,9 +1,6 @@
 package sip
 
-import (
-	"fmt"
-	"net/netip"
-)
+import "fmt"
 
 // NewResponse builds a response to req as RFC 3261 section 8.2.6 describes:
 //
@@ -38,12 +35,13 @@ func NewResponse(req *Message, code int, reason, toTag string) *Message {
 }
 
 // NewReply builds the response a UA sends by default, as the script's
-// reply() does: NewResponse, plus a Contact for local when the response
-// can create a dialog. gen builds it too, to write only what differs.
-func NewReply(req *Message, code int, reason, toTag string, local netip.AddrPort) *Message {
+// reply() does: NewResponse, plus a Contact with contactURI when the
+// response can create a dialog. gen builds it too, to write only what
+// differs.
+func NewReply(req *Message, code int, reason, toTag, contactURI string) *Message {
 	resp := NewResponse(req, code, reason, toTag)
 	if EstablishesDialog(req, code) {
-		resp.Add("Contact", fmt.Sprintf("<sip:%s>", local))
+		resp.Add("Contact", "<"+contactURI+">")
 	}
 	return resp
 }

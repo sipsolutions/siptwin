@@ -88,15 +88,14 @@ func (e *Env) uaRegister(L *lua.LState) int {
 // registerRequest builds the UA's next REGISTER for user@domain, with
 // its Contact on the UA's address.
 func registerRequest(a *uaObj, user, domain string, expires int) *sip.Message {
-	local := a.sip.LocalAddr()
 	m := &sip.Message{StartLine: "REGISTER sip:" + domain + " SIP/2.0"}
-	m.Add("Via", fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", local, sip.NewBranch()))
+	m.Add("Via", a.sip.Via())
 	m.Add("Max-Forwards", "70")
 	m.Add("From", fmt.Sprintf("<sip:%s@%s>;tag=%s", user, domain, a.reg.tag))
 	m.Add("To", fmt.Sprintf("<sip:%s@%s>", user, domain))
 	m.Add("Call-ID", a.reg.callID)
 	m.Add("CSeq", strconv.Itoa(a.reg.cseq)+" REGISTER")
-	m.Add("Contact", fmt.Sprintf("<sip:%s@%s>", user, local))
+	m.Add("Contact", "<"+a.sip.ContactURI(user)+">")
 	m.Add("Expires", strconv.Itoa(expires))
 	return m
 }

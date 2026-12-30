@@ -1,5 +1,5 @@
-// Package ua is one SIP user-agent (UA) played by siptwin: a UDP socket, a
-// reader goroutine and an inbox of received messages.
+// Package ua is one SIP user-agent (UA) played by siptwin: a transport
+// (transport.go), a reader goroutine and an inbox of received messages.
 //
 // Goroutines that touch a UA:
 //   - the reader goroutine drops keepalives and unparseable datagrams,
@@ -16,7 +16,6 @@ import (
 	"bytes"
 	"fmt"
 	"maps"
-	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -49,7 +48,8 @@ type Options struct {
 // UA is one SIP endpoint.
 type UA struct {
 	opts       Options
-	conn       *net.UDPConn
+	transport  transport
+	bindIP     netip.Addr     // 0.0.0.0 when bind names no IP
 	local      netip.AddrPort // the address written in messages
 	remote     netip.AddrPort // invalid when there is no remote
 	optionsTag string         // To tag of automatic OPTIONS answers
@@ -75,7 +75,7 @@ type Incoming struct {
 	Retransmitted bool // a copy of a message already received (AutoRetransmit off)
 }
 
-// New opens the UA's socket and starts its reader goroutine.
+// New opens the UA's transport and starts its reader goroutine.
 func New(opts Options) (*UA, error) {
 	if opts.T1 == 0 {
 		opts.T1 = DefaultT1
@@ -94,15 +94,15 @@ func New(opts Options) (*UA, error) {
 			return nil, fmt.Errorf("UA %s: remote %q is not an IPv4 ip:port", opts.Name, opts.Remote)
 		}
 	}
-	conn, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(bind))
+	transport, local, err := listenUDP(bind, remote)
 	if err != nil {
 		return nil, fmt.Errorf("UA %s: cannot bind %s: %w", opts.Name, bind, err)
 	}
-	port := conn.LocalAddr().(*net.UDPAddr).AddrPort().Port()
 	u := &UA{
 		opts:       opts,
-		conn:       conn,
-		local:      netip.AddrPortFrom(localIP(bind.Addr(), remote), port),
+		transport:  transport,
+		bindIP:     bind.Addr(),
+		local:      local,
 		remote:     remote,
 		optionsTag: sip.NewID(),
 		inbox:      make(chan Incoming, 256),
@@ -146,32 +146,13 @@ func ParseAddrPort(s string) (netip.AddrPort, error) {
 	return netip.ParseAddrPort(s)
 }
 
-// localIP picks the IP written in messages: the bind IP when one is given,
-// else the source IP the system would use to reach remote, else loopback.
-func localIP(bind netip.Addr, remote netip.AddrPort) netip.Addr {
-	if !bind.IsUnspecified() {
-		return bind
-	}
-	if remote.IsValid() {
-		// Connecting a UDP socket sends nothing; it only picks a route.
-		if c, err := net.Dial("udp4", remote.String()); err == nil {
-			defer c.Close()
-			return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
-		}
-	}
-	return netip.AddrFrom4([4]byte{127, 0, 0, 1})
-}
-
 func (u *UA) Name() string { return u.opts.Name }
 
 // LocalAddr returns the address written in messages (local_ip, local_port).
 func (u *UA) LocalAddr() netip.AddrPort { return u.local }
 
-// BindIP returns the IP the socket is bound to: 0.0.0.0 when bind names
-// no IP.
-func (u *UA) BindIP() netip.Addr {
-	return u.conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
-}
+// BindIP returns the IP the UA is bound to: 0.0.0.0 when bind names no IP.
+func (u *UA) BindIP() netip.Addr { return u.bindIP }
 
 // Remote returns where requests are sent; it is invalid when unset.
 func (u *UA) Remote() netip.AddrPort { return u.remote }
@@ -239,27 +220,24 @@ func (u *UA) transmit(datagram []byte, m *sip.Message, dst netip.AddrPort) (time
 	return u.writeDatagram(datagram, dst)
 }
 
-// Close stops the reader and repeat goroutines and closes the socket. It
+// Close stops the reader and repeat goroutines and closes the transport. It
 // may be called more than once.
 func (u *UA) Close() {
 	u.closeOnce.Do(func() {
 		close(u.done)
-		_ = u.conn.Close() // unblocks the reader
+		_ = u.transport.close() // unblocks the reader
 	})
 	u.wg.Wait()
 }
 
 func (u *UA) read() {
 	dups := sip.NewDupFilter()
-	buf := make([]byte, 65536) // a large INVITE must never be truncated
 	for {
-		n, src, err := u.conn.ReadFromUDPAddrPort(buf)
+		datagram, src, err := u.transport.receive()
 		if err != nil {
-			return // the socket was closed
+			return // the transport was closed
 		}
 		at := time.Now()
-		src = netip.AddrPortFrom(src.Addr().Unmap(), src.Port())
-		datagram := bytes.Clone(buf[:n])
 		if u.opts.Tap != nil {
 			captureMu.Lock()
 			u.opts.Tap(at, src, u.local, datagram)
@@ -297,7 +275,7 @@ func (u *UA) read() {
 	}
 }
 
-// captureMu orders UDP writes and their capture across all UAs: every UA
+// captureMu orders writes and their capture across all UAs: every UA
 // of a run taps the same pcap, and a datagram one UA sends can reach
 // another (through the SUT) before the sender has recorded it.
 var captureMu sync.Mutex
@@ -310,7 +288,7 @@ func (u *UA) writeDatagram(datagram []byte, dst netip.AddrPort) (time.Time, erro
 		defer captureMu.Unlock()
 	}
 	at := time.Now()
-	if _, err := u.conn.WriteToUDPAddrPort(datagram, dst); err != nil {
+	if err := u.transport.send(datagram, dst); err != nil {
 		return time.Time{}, err
 	}
 	if u.opts.Tap != nil {

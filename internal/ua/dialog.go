@@ -51,16 +51,24 @@ func (u *UA) DialogRequest(method string, m *sip.Message) (*sip.Message, error) 
 
 // inDialog builds requests for both the script and cleanup.
 func (u *UA) inDialog(method string, c *call, d *callDialog) *sip.Message {
-	req := sip.NewInDialog(method, c.invite, d.answer, c.uac, d.target, u.via(), d.cseq+1)
+	req := sip.NewInDialog(method, c.invite, d.answer, c.uac, d.target, u.Via(), d.cseq+1)
 	if method == "INVITE" {
 		req.Add("Contact", u.contact(d.contact))
 	}
 	return req
 }
 
-// via returns the top Via for a new transaction.
-func (u *UA) via() string {
-	return fmt.Sprintf("SIP/2.0/UDP %s;branch=%s", u.local, sip.NewBranch())
+// Via returns the top Via for a new transaction.
+func (u *UA) Via() string {
+	return fmt.Sprintf("SIP/2.0/%s %s;branch=%s", u.transport.name(), u.local, sip.NewBranch())
+}
+
+// ContactURI returns the URI of the UA's address, for user unless empty.
+func (u *UA) ContactURI(user string) string {
+	if user != "" {
+		user += "@"
+	}
+	return fmt.Sprintf("sip:%s%s", user, u.local)
 }
 
 // contact uses the UA's advertised address when the dialog has no Contact.
@@ -68,7 +76,7 @@ func (u *UA) contact(value string) string {
 	if value != "" {
 		return value
 	}
-	return fmt.Sprintf("<sip:%s>", u.local)
+	return "<" + u.ContactURI("") + ">"
 }
 
 // Ack uses the original dialog routes for a successful re-INVITE.
@@ -152,7 +160,7 @@ func (u *UA) prack(c *call, resp *sip.Message) (*sip.Message, error) {
 		answer = d.answer
 		target = cmp.Or(target, d.target)
 	}
-	req := sip.NewInDialog("PRACK", c.invite, answer, c.uac, target, u.via(), d.cseq+1)
+	req := sip.NewInDialog("PRACK", c.invite, answer, c.uac, target, u.Via(), d.cseq+1)
 	req.Add("RAck", fmt.Sprintf("%d %d INVITE", rseq, tx.CSeq))
 	return req, nil
 }

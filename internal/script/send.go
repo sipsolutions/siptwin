@@ -93,7 +93,7 @@ func (e *Env) uaReply(L *lua.LState) int {
 	r := e.newRenderer(L, a, nil)
 
 	reason := stringOption(L, opts, "reason")
-	resp := sip.NewReply(req.msg, code, reason, a.sip.Tag(), a.sip.LocalAddr())
+	resp := sip.NewReply(req.msg, code, reason, a.sip.Tag(), a.sip.ContactURI(""))
 	applyOptions(L, r, resp, opts)
 	return a.sendReply(L, req, resp)
 }

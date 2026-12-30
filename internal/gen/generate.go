@@ -150,7 +150,7 @@ func replyCode(s *step, req *step) string {
 	// capture changes (headers) or omits (remove) among the headers it
 	// may change: Record-Route and Contact. The sdp and body options set
 	// Content-Type.
-	built := sip.NewReply(req.msg.SIP, code, "", s.ua.flow.tag, s.ua.addr)
+	built := sip.NewReply(req.msg.SIP, code, "", s.ua.flow.tag, "sip:"+s.ua.addr.String())
 	skip := maps.Clone(transactionHeaders)
 	skip["content-length"], skip["content-type"] = true, true
 	compared := map[string]bool{}

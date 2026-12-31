@@ -63,5 +63,5 @@ bob.rtp:stop()
 bob:reply(bye, 200)
 alice:expect { 200, method = "BYE" }
 
-check(alice.rtp:stats().received > 50, "alice got no media from bob")
+check(alice.rtp:stats().audible > 50, "alice does not hear bob's tone")
 check(bob.rtp:stats().received > 50, "bob got no media from alice")

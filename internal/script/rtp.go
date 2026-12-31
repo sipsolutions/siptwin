@@ -283,12 +283,13 @@ func rtpStop(L *lua.LState) int {
 	return 0
 }
 
-// a.rtp:stats() -> {sent, received, lost, src, payload_types, digits, rtcp}
+// a.rtp:stats() -> {sent, received, audible, lost, src, payload_types, digits, rtcp}
 func rtpStats(L *lua.LState) int {
 	st := checkRTP(L, 1).Stats()
 	t := L.NewTable()
 	t.RawSetString("sent", lua.LNumber(st.Sent))
 	t.RawSetString("received", lua.LNumber(st.Received))
+	t.RawSetString("audible", lua.LNumber(st.Audible))
 	t.RawSetString("lost", lua.LNumber(st.Lost))
 	if st.Source.IsValid() {
 		t.RawSetString("src", lua.LString(st.Source.String()))

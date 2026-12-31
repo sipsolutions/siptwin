@@ -1059,6 +1059,25 @@ check(a.received == a.sent and a.lost == 0, "alice got " .. a.received .. " of "
 	wantStatus(t, res, log, Pass)
 }
 
+// TestRTPAudible checks that stats().audible counts the packets of a tone
+// and none of silence, in both codecs.
+func TestRTPAudible(t *testing.T) {
+	for _, pt := range []string{"0", "8"} {
+		res, log := runLua(t, mediaSetup+`
+local function audio(port)
+  return sdp.parse("c=IN IP4 127.0.0.1\nm=audio " .. port .. " RTP/AVP `+pt+`\n")
+end
+bob.rtp:start { remote_sdp = audio(alice.rtp_port), send = "silence" }
+alice.rtp:start { remote_sdp = audio(bob.rtp_port), send = "tone" }
+local b = waitForPackets(`+pt+`, 5)
+local a = alice.rtp:stats()
+check(b.audible == b.received, "bob heard " .. b.audible .. " of " .. b.received .. " packets")
+check(a.received > 0 and a.audible == 0, "alice heard " .. a.audible .. " of " .. a.received .. " packets")
+`)
+		wantStatus(t, res, log, Pass)
+	}
+}
+
 // TestRTCP checks rtp:start{ rtcp = true }: alice and bob read each
 // other's reports, on the port after the RTP port, or on the RTP port when
 // both SDPs of each side carry a=rtcp-mux. RTCP sent on the RTP port to a

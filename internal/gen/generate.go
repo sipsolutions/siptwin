@@ -346,6 +346,7 @@ func headerText(s *step, skip map[string]bool, drop []int) string {
 		canon := sip.CanonicalName(h.Name)
 		switch {
 		case canon == "content-length" || skip[canon] || slices.Contains(drop, i):
+			continue
 		case canon == "route":
 			if !routesDone {
 				lines = append(lines, routeLines(s)...)

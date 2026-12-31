@@ -88,6 +88,7 @@ type Session struct {
 	lastSrc    netip.AddrPort
 	streams    map[uint32]*stream // receive statistics per SSRC
 	types      map[uint8]uint64   // packets received per payload type
+	audible    uint64             // PCMU and PCMA packets received that are not silence
 	events     []receivedEvent    // received DTMF, in arrival order
 	dtmf       *dtmfSend          // nil when no digits are queued
 
@@ -234,6 +235,7 @@ func (s *Session) Close() {
 type Stats struct {
 	Sent     uint64 // own RTP, and datagrams an echo or a replay sent but not as RTCP
 	Received uint64
+	Audible  uint64         // PCMU and PCMA packets that are not silence
 	Lost     uint64         // packets missing, per SSRC as in RFC 3550 A.3
 	Source   netip.AddrPort // where the last packet came from
 	// PayloadTypes counts the packets received per payload type.
@@ -247,7 +249,7 @@ type Stats struct {
 func (s *Session) Stats() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Stats{Sent: s.sent, Source: s.lastSrc, PayloadTypes: maps.Clone(s.types), Digits: s.digitsLocked(), RTCP: s.rtcp}
+	st := Stats{Sent: s.sent, Audible: s.audible, Source: s.lastSrc, PayloadTypes: maps.Clone(s.types), Digits: s.digitsLocked(), RTCP: s.rtcp}
 	for _, in := range s.streams {
 		st.Received += in.received
 		st.Lost += in.lost()
@@ -382,6 +384,9 @@ func (s *Session) read() {
 			in.update(p.seq)
 			in.arrive(p.timestamp, s.clock(now))
 			s.types[p.pt]++
+			if audible(p) {
+				s.audible++
+			}
 			if s.eventPT != 0 && p.pt == s.eventPT {
 				s.receiveEventLocked(p)
 			}

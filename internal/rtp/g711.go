@@ -105,3 +105,27 @@ func decodeALaw(code byte) int16 {
 	}
 	return int16(v)
 }
+
+// audibleLevel is the level above which a packet is not silence or faint
+// noise: 50 dB below the maximum, as the root mean square of its samples.
+const audibleLevel = 100
+
+// audible reports whether a packet carries sound. Only PCMU and PCMA are
+// decoded: another payload type is not audible.
+func audible(p packet) bool {
+	var decode func(byte) int16
+	switch p.pt {
+	case PCMU:
+		decode = decodeULaw
+	case PCMA:
+		decode = decodeALaw
+	default:
+		return false
+	}
+	energy := 0
+	for _, code := range p.payload {
+		sample := int(decode(code))
+		energy += sample * sample
+	}
+	return energy > audibleLevel*audibleLevel*len(p.payload)
+}

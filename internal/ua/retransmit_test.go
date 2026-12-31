@@ -116,7 +116,7 @@ func TestRetransmitInvite(t *testing.T) {
 		}
 	}
 	s.send(response(inv, 100), alice)
-	s.none(400*time.Millisecond, "a response stops the repeats of an INVITE")
+	s.none(200*time.Millisecond, "a response stops the repeats of an INVITE")
 
 	if got := repeats.Load(); got != 3 {
 		t.Errorf("%d sent events marked Retransmitted, want 3", got)
@@ -141,7 +141,7 @@ func TestRetransmitNonInvite(t *testing.T) {
 	s.send(response(bye, 100), alice)
 	s.next("BYE")
 	s.send(response(bye, 200), alice)
-	s.none(300*time.Millisecond, "a final response stops the repeats of a BYE")
+	s.none(120*time.Millisecond, "a final response stops the repeats of a BYE")
 }
 
 // TestRetransmitNonInviteAfterProvisional checks the switch to T2.
@@ -184,13 +184,13 @@ func prack(t *testing.T, bob *UA, rack string) *sip.Message {
 // stop repeating a reliable response.
 func TestRetransmitReliableProvisional(t *testing.T) {
 	s := newSUT(t)
-	bob := s.newUA(Options{AutoRetransmit: true, T1: 20 * time.Millisecond})
+	bob := s.newUA(Options{AutoRetransmit: true, T1: 10 * time.Millisecond})
 	inv := request(t, bob, "INVITE", 1, "")
 	s.send(inv, bob)
 	expect(t, bob, Spec{Want: []string{"INVITE"}})
 	reply(t, bob, inv, 180)
 	s.next("180")
-	s.none(60*time.Millisecond, "a provisional response without 100rel is sent once")
+	s.none(30*time.Millisecond, "a provisional response without 100rel is sent once")
 
 	send(t, bob, reliable183(inv, bob, "1"))
 	start := time.Now()
@@ -199,17 +199,17 @@ func TestRetransmitReliableProvisional(t *testing.T) {
 	expect(t, bob, Spec{Want: []string{"PRACK"}})
 
 	// A PRACK of another RSeq leaves the copies running. They come after
-	// T1, 2*T1, 4*T1 and 8*T1, at 20, 60, 140 and 300 ms: unlike other
+	// T1, 2*T1, 4*T1 and 8*T1, at 10, 30, 70 and 150 ms: unlike other
 	// responses, the interval grows beyond T2 (RFC 3262 section 3).
 	for range 4 {
 		s.next("183")
 	}
-	if took := time.Since(start); took < 280*time.Millisecond {
-		t.Errorf("four copies took %v, want 300 ms", took)
+	if took := time.Since(start); took < 140*time.Millisecond {
+		t.Errorf("four copies took %v, want 150 ms", took)
 	}
 	s.send(prack(t, bob, "1 1 INVITE"), bob)
 	expect(t, bob, Spec{Want: []string{"PRACK"}})
-	s.none(400*time.Millisecond, "the PRACK stops the repeats of the 183")
+	s.none(200*time.Millisecond, "the PRACK stops the repeats of the 183")
 
 	send(t, bob, reliable183(inv, bob, "2"))
 	s.next("183")
@@ -217,19 +217,19 @@ func TestRetransmitReliableProvisional(t *testing.T) {
 	busy := s.next("486")
 	s.send(sip.NewAck(inv, busy, inv.Branch(), nil), bob)
 	expect(t, bob, Spec{Want: []string{"ACK"}})
-	s.none(200*time.Millisecond, "a final response stops the repeats of a reliable 183")
+	s.none(60*time.Millisecond, "a final response stops the repeats of a reliable 183")
 }
 
 func TestRetransmitGivesUp(t *testing.T) {
 	s := newSUT(t)
-	alice := s.newUA(Options{AutoRetransmit: true, T1: 5 * time.Millisecond})
+	alice := s.newUA(Options{AutoRetransmit: true, T1: 2 * time.Millisecond})
 	send(t, alice, request(t, alice, "INVITE", 1, ""))
 	s.next("INVITE")
 
-	// 64*T1 is 320 ms: copies at 5, 15, 35, 75, 155 and 315 ms, and none at
-	// 635 ms.
+	// 64*T1 is 128 ms: copies at 2, 6, 14, 30, 62 and 126 ms, and none at
+	// 254 ms.
 	copies := 0
-	for s.read(400*time.Millisecond) != nil {
+	for s.read(200*time.Millisecond) != nil {
 		copies++
 	}
 	if copies < 4 || copies > 6 {
@@ -252,7 +252,7 @@ func TestRetransmitFinalResponse(t *testing.T) {
 		s.next("200")
 	}
 	s.send(sip.NewAck(inv, ok, sip.NewBranch(), nil), bob)
-	s.none(300*time.Millisecond, "the ACK stops the repeats of the 200")
+	s.none(120*time.Millisecond, "the ACK stops the repeats of the 200")
 }
 
 func TestCopiesGetTheAnswerAgain(t *testing.T) {

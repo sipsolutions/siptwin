@@ -135,7 +135,7 @@ func (e *Env) newUA(L *lua.LState) int {
 		Port:    rtpPort,
 		LocalIP: a.LocalAddr().Addr(),
 		CNAME:   name + "@" + a.LocalAddr().Addr().String(),
-		Tap:     e.Tap,
+		Tap:     e.TapUDP,
 	})
 	if err != nil {
 		a.Close()
@@ -157,7 +157,7 @@ func (e *Env) transport(L *lua.LState, opts *lua.LTable) (string, Tap) {
 	name, ok := lookupStringOption(L, opts, "transport")
 	switch {
 	case !ok || name == ua.UDP:
-		return ua.UDP, e.Tap
+		return ua.UDP, e.TapUDP
 	case name == ua.TCP || name == ua.TLS:
 		return name, e.TapTCP
 	}

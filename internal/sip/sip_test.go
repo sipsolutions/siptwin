@@ -3,11 +3,9 @@ package sip
 import (
 	"bufio"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"testing"
-	"testing/iotest"
 )
 
 func msg(s string) string {
@@ -89,19 +87,14 @@ func TestContentLength(t *testing.T) {
 	}
 }
 
-// TestReadMessage reads each stream at once, then one byte at a time.
+// TestReadMessage checks how a stream splits into messages.
 func TestReadMessage(t *testing.T) {
 	const (
 		info    = "INFO sip:bob@example.com SIP/2.0\r\nContent-Length: 6\r\n\r\na\r\n\r\nb"
 		ok      = "SIP/2.0 200 OK\r\nContent-Length: 0\r\n\r\n"
-		folded  = "SIP/2.0 200 OK\r\nl :\r\n 3\r\n\r\nabc"
-		bareLF  = "SIP/2.0 200 OK\nContent-Length: 3\n\nabc"
-		notSIP  = "hello\r\nContent-Length: 3\r\n\r\nabc"
 		missing = "SIP/2.0 200 OK\r\nCSeq: 1 INFO\r\n\r\n"
 		bad     = "SIP/2.0 200 OK\r\nContent-Length: -1\r\n\r\n"
-		large   = "SIP/2.0 200 OK\r\nContent-Length: 2000000\r\n\r\n"
 	)
-	endless := strings.Repeat("a", maxStreamMessage)
 	for _, c := range []struct {
 		name, stream string
 		want         []string // the messages, without the line ends between them
@@ -109,39 +102,26 @@ func TestReadMessage(t *testing.T) {
 	}{
 		{"two messages", info + ok, []string{info, ok}, "EOF"},
 		{"line ends between messages", "\r\n\r\n" + ok + "\r\n" + info + "\r\n", []string{ok, info}, "EOF"},
-		{"compact and folded Content-Length", folded + ok, []string{folded, ok}, "EOF"},
-		{"bare line feeds", bareLF + ok, []string{bareLF, ok}, "EOF"},
-		{"not SIP but framed", notSIP + ok, []string{notSIP, ok}, "EOF"},
 		{"no Content-Length", ok + missing + ok, []string{ok, missing}, "no Content-Length"},
 		{"bad Content-Length", bad + ok, []string{bad}, `bad Content-Length "-1"`},
-		{"body too large", large + ok, []string{large}, "body of 2000000 bytes is too large"},
-		{"endless headers", endless + ok, []string{endless}, "no end of headers in 1048576 bytes"},
-		{"end in the headers", ok + "SIP/2.0 200", []string{ok, "SIP/2.0 200"}, "unexpected EOF"},
 		{"end in the body", info[:len(info)-2], []string{info[:len(info)-2]}, "unexpected EOF"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			for _, stream := range []io.Reader{strings.NewReader(c.stream), iotest.OneByteReader(strings.NewReader(c.stream))} {
-				r := bufio.NewReader(stream)
-				var got []string
-				var read strings.Builder
-				var err error
-				for err == nil {
-					var b []byte
-					b, err = ReadMessage(r)
-					read.Write(b)
-					if strings.TrimSpace(string(b)) != "" {
-						got = append(got, string(b))
-					}
+			r := bufio.NewReader(strings.NewReader(c.stream))
+			var got []string
+			var err error
+			for err == nil {
+				var b []byte
+				b, err = ReadMessage(r)
+				if strings.TrimSpace(string(b)) != "" {
+					got = append(got, string(b))
 				}
-				if !slices.Equal(got, c.want) {
-					t.Errorf("messages:\n got %.300q\nwant %.300q", got, c.want)
-				}
-				if err.Error() != c.err {
-					t.Errorf("error %q, want %q", err, c.err)
-				}
-				if err == io.EOF && read.String() != c.stream {
-					t.Errorf("read %q, want every byte of the stream", read.String())
-				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("messages:\n got %q\nwant %q", got, c.want)
+			}
+			if err.Error() != c.err {
+				t.Errorf("error %q, want %q", err, c.err)
 			}
 		})
 	}

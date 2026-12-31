@@ -141,7 +141,7 @@ func playBothSides(t *testing.T, ladder []packet, legs []leg) ([]replayLeg, []ca
 	var bound []leg
 	pair := exchange(ctx, testAddr, twinAddr)
 	test := runner.New(runner.Options{
-		Vars: vars, Log: &testLog, Tap: w.Tap,
+		Vars: vars, Log: &testLog, TapUDP: w.TapUDP,
 		OnBind: func(local netip.AddrPort) netip.AddrPort {
 			peer := pair(local)
 			bound = append(bound, leg{local.String(), peer.String()})

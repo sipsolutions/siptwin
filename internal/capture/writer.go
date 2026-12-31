@@ -49,14 +49,14 @@ func Write(path string, datagrams []Datagram) error {
 		return err
 	}
 	for _, d := range datagrams {
-		w.Tap(d.Time, d.Src, d.Dst, d.Payload)
+		w.TapUDP(d.Time, d.Src, d.Dst, d.Payload)
 	}
 	return w.Close()
 }
 
-// Tap writes one datagram. Its signature matches the Tap option of UAs
+// TapUDP writes one datagram. Its signature matches the Tap option of UAs
 // and RTP sessions.
-func (w *Writer) Tap(at time.Time, src, dst netip.AddrPort, payload []byte) {
+func (w *Writer) TapUDP(at time.Time, src, dst netip.AddrPort, payload []byte) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	frame, err := udpFrame(src, dst, payload)
@@ -66,7 +66,7 @@ func (w *Writer) Tap(at time.Time, src, dst netip.AddrPort, payload []byte) {
 // maxSegment is the most TCP data an IPv4 packet holds.
 const maxSegment = 65535 - 20 - 20
 
-// TapTCP writes a message of a TCP connection, as Tap writes a datagram.
+// TapTCP writes a message of a TCP connection, as TapUDP writes a datagram.
 // The connection has no SYN or FIN in the file, only the sequence numbers
 // that let Wireshark follow it.
 func (w *Writer) TapTCP(at time.Time, src, dst netip.AddrPort, payload []byte) {

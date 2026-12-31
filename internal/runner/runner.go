@@ -23,7 +23,7 @@ type Options struct {
 	Vars    map[string]string                   // the script's vars table
 	Log     io.Writer                           // where log lines go; io.Discard when nil
 	Verbose bool                                // log full messages, not only first lines
-	Tap     script.Tap                          // captures SIP over UDP and RTP
+	TapUDP  script.Tap                          // captures SIP over UDP and RTP
 	TapTCP  script.Tap                          // captures SIP over TCP and TLS, decrypted
 	OnBind  func(netip.AddrPort) netip.AddrPort // may supply a peer once the SIP socket is bound
 }
@@ -81,7 +81,7 @@ func (r *Runner) Run(ctx context.Context, file string) Result {
 		Dir:        filepath.Dir(file),
 		Vars:       r.opts.Vars,
 		OldCallIDs: r.oldCallIDs,
-		Tap:        r.opts.Tap,
+		TapUDP:     r.opts.TapUDP,
 		TapTCP:     r.opts.TapTCP,
 		OnBind:     r.opts.OnBind,
 		OnEvent:    func(ev ua.Event) { r.log.event(name, ev) },

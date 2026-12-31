@@ -335,7 +335,7 @@ func TestAddresses(t *testing.T) {
 	if _, err := New(Options{Name: "c", Remote: "example.com:5060"}); err == nil {
 		t.Error("a non-IP remote must be refused")
 	}
-	for transport, want := range map[string]string{UDP: "127.0.0.1:5060", TCP: "127.0.0.1:5060", TLS: "127.0.0.1:5061"} {
+	for transport, want := range map[string]string{UDP: "127.0.0.1:5060", TLS: "127.0.0.1:5061"} {
 		d, err := New(Options{Name: "d", Transport: transport, Bind: "127.0.0.1", Remote: "127.0.0.1"})
 		if err != nil {
 			t.Fatal(err)

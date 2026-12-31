@@ -58,7 +58,7 @@ func listen(opts Options, bind, remote netip.AddrPort) (transport, netip.AddrPor
 	case TCP:
 		return listenTCP(bind, remote, nil)
 	case TLS:
-		config, err := tlsConfig(opts.TLS, localIP(bind.Addr(), remote))
+		config, err := tlsConfig(opts.TLS)
 		if err != nil {
 			return nil, netip.AddrPort{}, err
 		}
@@ -99,13 +99,11 @@ func localIP(bind netip.Addr, remote netip.AddrPort) netip.Addr {
 		// Connecting a UDP socket sends nothing; it only picks a route.
 		if c, err := net.Dial("udp4", remote.String()); err == nil {
 			defer c.Close()
-			return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+			return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr()
 		}
 	}
 	return netip.AddrFrom4([4]byte{127, 0, 0, 1})
 }
-
-func unmapped(a netip.AddrPort) netip.AddrPort { return netip.AddrPortFrom(a.Addr().Unmap(), a.Port()) }
 
 func (t *udp) connect(context.Context, netip.AddrPort) error { return nil }
 
@@ -119,7 +117,7 @@ func (t *udp) receive() (received, bool) {
 	if err != nil {
 		return received{}, false
 	}
-	return received{data: bytes.Clone(t.buf[:n]), src: unmapped(src), dst: t.local}, true
+	return received{data: bytes.Clone(t.buf[:n]), src: src, dst: t.local}, true
 }
 
 func (t *udp) close() { _ = t.conn.Close() }

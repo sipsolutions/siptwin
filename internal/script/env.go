@@ -31,7 +31,7 @@ type Env struct {
 	Dir        string // the scenario's directory, where relative paths start
 	Vars       map[string]string
 	OldCallIDs map[string]bool                     // Call-IDs of earlier files; read-only
-	Tap        Tap                                 // captures SIP over UDP and RTP
+	TapUDP     Tap                                 // captures SIP over UDP and RTP
 	TapTCP     Tap                                 // captures SIP over TCP and TLS, decrypted
 	OnBind     func(netip.AddrPort) netip.AddrPort // may supply a peer once the SIP socket is bound
 	OnEvent    func(ua.Event)

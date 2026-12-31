@@ -372,17 +372,17 @@ Requests within a dialog carry the remote target in the Request-URI and the rout
 
 ### TCP and TLS
 
-With `transport = "tcp"` or `"tls"`, a UA listens on its `bind` address and opens a connection when it sends to an address it has none with. Every connection stays open until the file ends, whichever side opened it:
+With `transport = "tcp"` or `"tls"`, a UA listens on its `bind` address and opens a connection, from a free port, when it sends to an address it has none with. The UA keeps every connection, whichever side opened it, until the SUT closes it or the file ends:
 
-- A request goes on the connection to `remote`, or to the address in `to`. A response goes on the connection its request came on.
+- A request goes on the connection to `remote`, or to the address in `to`. A response goes to the address its request came from.
 - The SUT can send on the UA's connection or open its own to the UA's Contact. `m.src` tells them apart: on the UA's connection it is the address the UA sent to.
-- When the SUT closes a connection, the log says so and waits go on, since the SUT may open another one. The next send opens a new connection.
+- When the SUT closes a connection, the log says so and waits go on, since the SUT may open another one. A request sent after that opens a new connection. One sent just before may be lost, and a response to a connection the SUT opened and closed is a FAIL.
 - A connection that is refused, not ready within 5 seconds, or broken during a send is a FAIL.
 - Every message received needs a Content-Length (RFC 3261 section 18.3). Without a valid one, the log shows the first line, and the UA closes the connection.
 
 Templates name the transport themselves: `Via: SIP/2.0/TCP ...` and `;transport=tcp` in the Contact, or `TLS` and `tls`. The messages that siptwin builds, such as those of `reply`, `bye` and `register`, follow the UA's transport. See [examples/tcp.lua](examples/tcp.lua).
 
-`raw = true` writes the bytes as they are, so a message can go in several sends or with a wrong Content-Length, and `a:send("\r\n\r\n", nil, { raw = true })` sends a keepalive. Keepalives received are ignored.
+`raw = true` writes the bytes as they are, so a message can go with a wrong Content-Length, or in several sends with `auto_retransmit = false`, and `a:send("\r\n\r\n", nil, { raw = true })` sends a keepalive. Keepalives received are ignored.
 
 `--pcap` records the messages as TCP segments, without the opening and closing of the connections, and decrypted for TLS. On ports other than 5060, Wireshark may need *Decode As... SIP*.
 

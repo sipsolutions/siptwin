@@ -18,7 +18,7 @@ import (
 
 const (
 	connectTimeout = 5 * time.Second // the TLS handshake included
-	writeTimeout   = 5 * time.Second // for a peer that stopped reading
+	writeTimeout   = time.Second     // for a peer that stopped reading
 )
 
 // tcp listens on the UA's address and keeps the connections opened from
@@ -26,11 +26,10 @@ const (
 // connect opens when there is none, from a port of its own: the listener
 // has the UA's.
 //
-// With a TLS configuration, every connection is encrypted.
+// For TLS, the listener and the dialer add the encryption.
 type tcp struct {
-	ln       *net.TCPListener
-	dialer   net.Dialer
-	tls      *tls.Config // nil for plain TCP
+	ln       net.Listener
+	dial     func(ctx context.Context, network, address string) (net.Conn, error)
 	incoming chan received
 	wg       sync.WaitGroup
 
@@ -42,13 +41,15 @@ type tcp struct {
 // listenTCP opens a listener on bind. It also returns the address the UA
 // writes in messages.
 func listenTCP(bind, remote netip.AddrPort, config *tls.Config) (*tcp, netip.AddrPort, error) {
-	ln, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(bind))
+	ln, err := net.Listen("tcp4", bind.String())
 	if err != nil {
 		return nil, netip.AddrPort{}, err
 	}
-	t := &tcp{ln: ln, tls: config, incoming: make(chan received), open: true}
-	if !bind.Addr().IsUnspecified() {
-		t.dialer.LocalAddr = net.TCPAddrFromAddrPort(netip.AddrPortFrom(bind.Addr(), 0))
+	dialer := &net.Dialer{Timeout: connectTimeout, LocalAddr: net.TCPAddrFromAddrPort(netip.AddrPortFrom(bind.Addr(), 0))}
+	t := &tcp{ln: ln, dial: dialer.DialContext, incoming: make(chan received), open: true}
+	if config != nil {
+		t.ln = tls.NewListener(ln, config) // the first read does the handshake
+		t.dial = (&tls.Dialer{NetDialer: dialer, Config: config}).DialContext
 	}
 	t.wg.Go(t.accept)
 	port := ln.Addr().(*net.TCPAddr).AddrPort().Port()
@@ -57,15 +58,11 @@ func listenTCP(bind, remote netip.AddrPort, config *tls.Config) (*tcp, netip.Add
 
 func (t *tcp) accept() {
 	for {
-		c, err := t.ln.AcceptTCP()
+		c, err := t.ln.Accept()
 		if err != nil {
 			return // the listener was closed
 		}
-		if t.tls != nil {
-			t.add(tls.Server(c, t.tls)) // the first read does the handshake
-		} else {
-			t.add(c)
-		}
+		t.add(c)
 	}
 }
 
@@ -125,34 +122,12 @@ func (t *tcp) connect(ctx context.Context, dst netip.AddrPort) error {
 	if t.connTo(dst) != nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
-	defer cancel()
-	c, err := t.dialer.DialContext(ctx, "tcp4", dst.String())
+	c, err := t.dial(ctx, "tcp4", dst.String())
 	if err != nil {
-		return err
-	}
-	if t.tls != nil {
-		if c, err = t.secure(ctx, c, dst); err != nil {
-			return err
-		}
+		return fmt.Errorf("cannot connect: %w", err)
 	}
 	t.add(c)
 	return nil
-}
-
-// secure does the TLS handshake of a connection the UA opened. The
-// certificate must be for the configured name, else for the IP of dst.
-func (t *tcp) secure(ctx context.Context, conn net.Conn, dst netip.AddrPort) (net.Conn, error) {
-	config := t.tls.Clone()
-	if config.ServerName == "" {
-		config.ServerName = dst.Addr().String()
-	}
-	c := tls.Client(conn, config)
-	if err := c.HandshakeContext(ctx); err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("TLS handshake: %w", err)
-	}
-	return c, nil
 }
 
 func (t *tcp) send(data []byte, dst netip.AddrPort) (netip.AddrPort, error) {
@@ -160,14 +135,8 @@ func (t *tcp) send(data []byte, dst netip.AddrPort) (netip.AddrPort, error) {
 	if c == nil {
 		return netip.AddrPort{}, errors.New("the connection is closed")
 	}
-	err := c.SetWriteDeadline(time.Now().Add(writeTimeout))
-	if err == nil {
-		_, err = c.Write(data)
-	}
-	if err != nil {
-		if secured, ok := c.(*tls.Conn); ok {
-			_ = secured.NetConn().Close() // so that drop does not wait to say goodbye
-		}
+	_ = c.SetWriteDeadline(time.Now().Add(writeTimeout)) // when it fails, so does Write
+	if _, err := c.Write(data); err != nil {
 		t.drop(c) // the peer may have part of the message
 		return netip.AddrPort{}, err
 	}
@@ -191,5 +160,5 @@ func (t *tcp) close() {
 	close(t.incoming)
 }
 
-func peerOf(c net.Conn) netip.AddrPort  { return unmapped(c.RemoteAddr().(*net.TCPAddr).AddrPort()) }
-func localOf(c net.Conn) netip.AddrPort { return unmapped(c.LocalAddr().(*net.TCPAddr).AddrPort()) }
+func peerOf(c net.Conn) netip.AddrPort  { return c.RemoteAddr().(*net.TCPAddr).AddrPort() }
+func localOf(c net.Conn) netip.AddrPort { return c.LocalAddr().(*net.TCPAddr).AddrPort() }

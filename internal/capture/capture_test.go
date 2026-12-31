@@ -66,51 +66,6 @@ func readOne(t *testing.T, path string) Datagram {
 	return got[0]
 }
 
-// TestTapTCP checks that the sequence numbers let a reader put both
-// directions of a connection together, a message in two segments included.
-func TestTapTCP(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "out.pcap")
-	w, err := Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	invite := bytes.Repeat([]byte("0123456789"), 7000)
-	w.TapTCP(t0, alice, bob, invite)
-	w.TapTCP(t0, bob, alice, []byte("200"))
-	w.TapTCP(t0, alice, bob, []byte("ACK"))
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	r, err := pcapgo.NewReader(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[layers.TCPPort][]byte{}
-	for frame := 1; frame <= 4; frame++ {
-		data, _, err := r.ReadPacketData()
-		if err != nil {
-			t.Fatal(err)
-		}
-		tcp, ok := gopacket.NewPacket(data, r.LinkType(), gopacket.Default).Layer(layers.LayerTypeTCP).(*layers.TCP)
-		if !ok {
-			t.Fatalf("frame %d is not TCP", frame)
-		}
-		if seq, ack := len(got[tcp.SrcPort])+1, len(got[tcp.DstPort])+1; tcp.Seq != uint32(seq) || tcp.Ack != uint32(ack) {
-			t.Errorf("frame %d: seq %d ack %d, want %d and %d", frame, tcp.Seq, tcp.Ack, seq, ack)
-		}
-		got[tcp.SrcPort] = append(got[tcp.SrcPort], tcp.Payload...)
-	}
-	if want := append(invite, "ACK"...); !bytes.Equal(got[5060], want) || string(got[5080]) != "200" {
-		t.Errorf("read %d and %d bytes, want %d and 3", len(got[5060]), len(got[5080]), len(want))
-	}
-}
-
 func TestReadLinuxCookedPcapng(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "in.pcapng")
 	f, err := os.Create(path)

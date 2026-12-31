@@ -136,7 +136,7 @@ func runCommand(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "siptwin run:", err)
 			return exitError
 		}
-		opts.Tap, opts.TapTCP = pcap.Tap, pcap.TapTCP
+		opts.TapUDP, opts.TapTCP = pcap.TapUDP, pcap.TapTCP
 	}
 
 	r := runner.New(opts)

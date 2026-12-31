@@ -2,11 +2,16 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
+	"github.com/gopacket/gopacket/pcapgo"
 
 	"github.com/sipsolutions/siptwin/internal/capture"
 	"github.com/sipsolutions/siptwin/internal/gen"
@@ -142,6 +147,49 @@ func TestRecordAndGenerate(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkOutputConflict(t, path, "gen", "--sut", sut, "-m", "-o", filepath.Join(dir, "media.lua"), path)
+}
+
+// TestRecordTCP checks that --pcap has the messages of a call over TCP, with
+// sequence numbers that let a reader follow each connection.
+func TestRecordTCP(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "call.pcap")
+	code, out, stderr := runCLI("run", "--pcap", path, "../../examples/tcp.lua")
+	if code != exitPass {
+		t.Fatalf("run code %d\n%s%s", code, out, stderr)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	r, err := pcapgo.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := map[gopacket.Flow]string{}
+	var all string
+	for {
+		data, _, err := r.ReadPacketData()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		tcp, ok := gopacket.NewPacket(data, r.LinkType(), gopacket.Default).Layer(layers.LayerTypeTCP).(*layers.TCP)
+		if !ok {
+			t.Fatal("a packet is not TCP")
+		}
+		flow := tcp.TransportFlow()
+		if want := uint32(len(sent[flow]) + 1); tcp.Seq != want {
+			t.Errorf("%v: sequence number %d, want %d", flow, tcp.Seq, want)
+		}
+		sent[flow] += string(tcp.Payload)
+		all += string(tcp.Payload)
+	}
+	if !strings.HasPrefix(all, "INVITE ") || !strings.Contains(all, "BYE ") {
+		t.Errorf("the capture must have the whole call:\n%s", all)
+	}
 }
 
 func checkOutputConflict(t *testing.T, input string, args ...string) {

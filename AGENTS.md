@@ -186,16 +186,12 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   Send requests to `remote` regardless of URI or Route and responses to the
   known request source. Honor explicit `to` overrides.
 - Over TCP and TLS, `Send` opens a missing connection before it takes the
-  capture lock, within 5 s and the script's context, handshake included.
-  Repeats and automatic replies use open connections only. Each connection
-  has a goroutine that feeds the UA's reader. A close by the SUT is logged
-  and never ends a wait. After a framing or write error close the
-  connection. Capture and log a message cut short, even by the UA's own
-  close.
-- TLS wraps the connections of the TCP transport. Verify the SUT's
-  certificate unless `verify = false`. Always send the UA's own when asked,
-  whatever CAs the SUT names, so that the SUT decides. Make a self-signed
-  one for a UA without `cert`.
+  capture lock, handshake included. Repeats and automatic replies use open
+  connections only. A close by the SUT is logged and never ends a wait.
+  After a framing or write error close the connection. Capture and log a
+  message cut short, even by the UA's own close.
+- Verify the SUT's certificate unless `verify = false`. Always send the UA's
+  own when asked, whatever CAs the SUT names, so that the SUT decides.
 - A failed `Send` is FAIL over every transport.
 - Capture before filtering. Ignore CRLF keepalives, log and drop malformed
   SIP, handle retransmissions and automatic replies, then queue messages

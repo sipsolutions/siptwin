@@ -7,7 +7,7 @@ It can also turn the pcap of a real call into a scenario to replay.
 It covers:
 
 - SIP over UDP, TCP or TLS, and IPv4;
-- one call per scenario file, with one or two legs;
+- calls with one or two legs, one or several per scenario file;
 - G.711 RTP (silence, a tone, a WAV file, captured packets or an echo), DTMF and RTCP.
 
 It is made for functional tests, not load tests. See [Limits](#limits) for what is unsupported.
@@ -28,7 +28,7 @@ It is made for functional tests, not load tests. See [Limits](#limits) for what 
 
 ## Install
 
-Requires Go 1.27 or later.
+Requires Go 1.27.5 or later.
 
 ```
 go install github.com/sipsolutions/siptwin/cmd/siptwin@latest
@@ -132,10 +132,10 @@ bob.rtp:start   { remote_sdp = inv.sdp, send = "echo" }
 sleep(2000)
 alice.rtp:stop()
 bob.rtp:stop()
-check(alice.rtp:stats().received > 0, "alice got no media from bob")
+check(alice.rtp:stats().audible > 0, "alice hears nothing from bob")
 ```
 
-alice sends a tone to the address in bob's SDP. bob sends each packet it gets to the address in alice's SDP, unchanged and as it arrives. `check` records a failure when its condition is false, and the script goes on.
+alice sends a tone to the address in bob's SDP. bob sends each packet it gets to the address in alice's SDP, unchanged and as it arrives. `audible` counts the packets alice got that are not silence. `check` records a failure when its condition is false, and the script goes on.
 
 
 ### 6. Alice hangs up
@@ -212,7 +212,9 @@ until resp.status >= 200
 
 `skip` names the messages that may arrive in the meantime and that the script does not care about: they are logged with `(skipped)`, and `expect` keeps waiting. Any message neither listed nor skipped fails the test. Here the SUT's 100 Trying is skipped, while 180 and 183 are listed because the script acts on them. `skip` takes methods too, as in `skip = { "OPTIONS" }`.
 
-Run `siptwin run -v answer=early examples/branch.lua` to see [Alice and Bob exchange early media](examples/branch.lua) between the 183 and the 200.
+A 101-199 response with `Require: 100rel` cannot be skipped: the SUT waits for its PRACK, so the test fails. List it, then answer it with `prack`.
+
+Run `siptwin run -v answer=early examples/branch.lua` to see alice and bob exchange early media between the 183 and the 200, as [examples/branch.lua](examples/branch.lua) does.
 
 
 ### Add or change headers and SDP
@@ -245,7 +247,7 @@ local bob = ua { name = "bob", bind = ":5070", remote = vars.sut }
 bob:register { user = "1001", password = vars.password }
 ```
 
-`register` returns the 200. When the SUT answers 401 or 407, it sends the REGISTER again, once, with digest credentials: MD5, SHA-256 or SHA-512-256 (RFC 8760), from the first challenge that offers one of them. Late responses to an earlier REGISTER of the UA are logged and skipped.
+`register` returns the 200. When the SUT answers 401 or 407, it sends the REGISTER again, once, with digest credentials: MD5, SHA-256 or SHA-512-256, from the first challenge that offers one of them. Late responses to an earlier REGISTER of the UA are logged and skipped.
 
 For other requests, the script answers the challenge with `m:authorize(challenge, user, password)`, as [examples/register.lua](examples/register.lua) does.
 
@@ -344,7 +346,7 @@ They may need editing if the SUT issues a fresh nonce.
 
 ### Media
 
-Each UA sends RTP to the live address and port of the first audio stream that both sides accepted. The captured SDP directions determine which UA sends, including during early media, hold and resume. Late offers, answered in the ACK or the PRACK (RFC 3262), are followed too.
+Each UA sends RTP to the live address and port of the first audio stream that both sides accepted. The captured SDP directions determine which UA sends, including during early media, hold and resume. Late offers, answered in the ACK or the PRACK, are followed too.
 
 The UAs send silence by default. With `-m`, they send the RTP of the capture:
 
@@ -367,7 +369,7 @@ The media files hold the captured voice, so they are as sensitive as the capture
 
 Requests are sent to the UA's `remote`, whatever their Request-URI and Route headers. Responses are sent to the source address of the request they answer. The `to = "ip[:port]"` option overrides both.
 
-Requests within a dialog carry the remote target in the Request-URI and the route set in Route headers. Every proxy is taken for a loose router: strict routing (RFC 3261 section 12.2.1.1) is unsupported.
+Requests within a dialog carry the remote target in the Request-URI and the route set in Route headers. Every proxy is taken for a loose router: strict routing is unsupported.
 
 
 ### TCP and TLS
@@ -376,52 +378,37 @@ With `transport = "tcp"` or `"tls"`, a UA listens on its `bind` address and open
 
 - A request goes on the connection to `remote`, or to the address in `to`. A response goes to the address its request came from.
 - The SUT can send on the UA's connection or open its own to the UA's Contact. `m.src` tells them apart: on the UA's connection it is the address the UA sent to.
-- When the SUT closes a connection, the log says so and waits go on, since the SUT may open another one. A request sent after that opens a new connection. One sent just before may be lost, and a response to a connection the SUT opened and closed is a FAIL.
+- When the SUT closes a connection, the log says so and waits go on, since the SUT may open another one. A request sent after that opens a new connection. One sent just before may be lost. If the SUT opened a connection and closed it, a response to a request from it is a FAIL.
 - A connection that is refused, not ready within 5 seconds, or broken during a send is a FAIL.
-- Every message received needs a Content-Length (RFC 3261 section 18.3). Without a valid one, the log shows the first line, and the UA closes the connection.
+- Every message received needs a Content-Length. Without a valid one, the log shows the first line, and the UA closes the connection. With one larger than the body, the UA waits for the rest, and the log shows the first line only when the connection closes.
 
 Templates name the transport themselves: `Via: SIP/2.0/TCP ...` and `;transport=tcp` in the Contact, or `TLS` and `tls`. The messages that siptwin builds, such as those of `reply`, `bye` and `register`, follow the UA's transport. See [examples/tcp.lua](examples/tcp.lua).
 
-`raw = true` writes the bytes as they are, so a message can go with a wrong Content-Length, or in several sends with `auto_retransmit = false`, and `a:send("\r\n\r\n", nil, { raw = true })` sends a keepalive. Keepalives received are ignored.
+With [`raw = true`](#sending), a message can also go in several sends, provided `auto_retransmit = false`, and `a:send("\r\n\r\n", nil, { raw = true })` sends a keepalive. Keepalives received are ignored.
 
 `--pcap` records the messages as TCP segments, without the opening and closing of the connections, and decrypted for TLS. On ports other than 5060, Wireshark may need *Decode As... SIP*.
 
-**TLS** works like TCP, with these options in `tls`:
+**TLS** works like TCP, with the certificates that the [`tls` option](#user-agents) names:
 
-```lua
-local alice = ua {
-  name = "alice", transport = "tls", bind = ":5061", remote = "10.0.0.2",   -- port 5061
-  tls = { ca = "roots.pem", server_name = "sbc.example.net" },
-}
-```
-
-| Option | Default | Meaning |
-|---|---|---|
-| `server_name` | the IP the UA connects to | The name the SUT's certificate must be for, also sent to the SUT. |
-| `ca` | the system's CAs | A PEM file with the CAs that may have issued it. |
-| `verify` | `true` | `false` accepts any certificate. |
-| `cert`, `key` | a self-signed certificate | PEM files with the UA's certificate, followed by any intermediate ones, and its key. |
-
-- Relative paths start at the scenario's directory.
-- A certificate that does not verify is a FAIL that says why.
-- The UA presents its own certificate on the connections the SUT opens, and to a SUT that asks for one. A SUT that verifies it refuses the self-signed one. It may do so after the UA's first message, and the log then gives the reason with `connection closed`.
+- A SUT certificate that does not verify is a FAIL that says why.
+- The UA presents its own certificate on the connections the SUT opens, and to a SUT that asks for one. A SUT that verifies it refuses the self-signed default. It may do so after the UA's first message, and the log then gives the reason with `connection closed`.
 - A connection the SUT opens is accepted without asking for its certificate.
 
 
 ### Retransmissions
 
-A UA repeats what it sends until the answer comes (RFC 3261 section 17):
+A UA repeats what it sends until the answer comes:
 
 | Message sent | Interval | Stops on |
 |---|---|---|
 | INVITE | `t1`, then doubles | any response |
 | Other requests, except ACK | `t1`, then doubles up to `t2`; always `t2` after a provisional response | a final response |
 | Final response to an INVITE | `t1`, then doubles up to `t2` | the ACK |
-| Reliable provisional response (RFC 3262) | `t1`, then doubles | the matching PRACK, or a final response to the INVITE in the same dialog |
+| Reliable provisional response | `t1`, then doubles | the matching PRACK, or a final response to the INVITE in the same dialog |
 
 Every repeat gives up after 64 times `t1`.
 
-Over TCP and TLS, only a 2xx to an INVITE and a reliable provisional response are repeated: a hop beyond the connection may use UDP (RFC 3261 section 13.3.1.4).
+Over TCP and TLS, only a 2xx to an INVITE and a reliable provisional response are repeated: a hop beyond the connection may use UDP.
 
 When the SUT repeats a message, the UA sends its last response or ACK again, and the copy never reaches the script. The log marks repeated messages with `(retransmission)`.
 
@@ -443,7 +430,7 @@ A file that passes is left as written: hanging up is up to the script. When a fi
 - **Messages still queued** are taken first, and a pending BYE or CANCEL of the SUT is answered with 200.
 - **An incoming INVITE** without a final response is rejected with 487. siptwin waits for the SUT's ACK of a failure response, so the ACK appears in the log.
 - **An outgoing INVITE** is canceled only after a provisional response such as 100 Trying or 180 Ringing. If no response arrived, siptwin moves on without waiting.
-- **An established dialog** gets any missing ACK, then a BYE to the latest Contact from a successful INVITE, re-INVITE or UPDATE. Each answering fork gets its own BYE. A UA that answered the INVITE sends its BYE once the SUT has acknowledged the 200 (RFC 3261 section 15), or at the end of the second if no ACK came.
+- **An established dialog** gets any missing ACK, then a BYE to the latest Contact from a successful INVITE, re-INVITE or UPDATE. Each answering fork gets its own BYE. A UA that answered the INVITE sends its BYE once the SUT has acknowledged the 200, or at the end of the second if no ACK came.
 
 Registrations are left as they are.
 
@@ -468,13 +455,31 @@ Mistakes raise a script error rather than pass unnoticed: an unknown option or f
 | `rtp_port` | a free even port | The RTP port. RTCP takes the next one. |
 | `auto_options` | `true` | Answer OPTIONS pings outside calls (see [Behavior](#behavior)). |
 | `auto_retransmit` | `true` | Handle [retransmissions](#retransmissions). |
-| `t1`, `t2` | 500, 4000 | The retransmission timers of RFC 3261 section 17. `t2` is at least `t1`. |
-| `tls` | none | The [TLS options](#tcp-and-tls), a table. |
+| `t1`, `t2` | 500, 4000 | The retransmission timers T1 and T2. `t2` is at least `t1`. |
+| `tls` | none | A table of TLS options (see below). |
 
 | Call | What it does |
 |---|---|
 | `a.name`, `a.local_ip`, `a.local_port`, `a.remote_ip`, `a.remote_port`, `a.rtp_port`, `a.call_id`, `a.tag` | The UA's values, also usable in templates. |
 | `a:new_call()` | Starts a new call: a new Call-ID and tag. |
+
+**`tls`** goes with `transport = "tls"`:
+
+```lua
+local alice = ua {
+  name = "alice", transport = "tls", bind = ":5061", remote = "10.0.0.2",   -- port 5061
+  tls = { ca = "roots.pem", server_name = "sbc.example.net" },
+}
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `server_name` | the IP the UA connects to | The name the SUT's certificate must be for, also sent to the SUT. |
+| `ca` | the system's CAs | A PEM file with the CAs that may have issued it. |
+| `verify` | `true` | `false` accepts any certificate. |
+| `cert`, `key` | a self-signed certificate | PEM files with the UA's certificate, followed by any intermediate ones, and its key. |
+
+Relative paths start at the scenario's directory.
 
 
 ### Sending
@@ -487,14 +492,14 @@ Mistakes raise a script error rather than pass unnoticed: an unknown option or f
 | `a:reply(req, code [, opts])` | Answers a request. |
 | `a:cancel(invite [, opts])` | Cancels an INVITE. |
 | `a:ack(invite, resp [, opts])` | Acknowledges the final response to an INVITE. |
-| `a:prack(resp [, opts])` | Acknowledges a reliable provisional response (RFC 3262). |
+| `a:prack(resp [, opts])` | Acknowledges a reliable provisional response. |
 | `a:bye(m [, opts])`, `a:reinvite(m [, opts])` | Sends a BYE or a re-INVITE in a dialog. |
 | `a:challenge(req [, {code, realm, algorithm}])` | Answers a request with a digest challenge, and returns it. |
 | `a:register{ user, password, domain, expires, timeout, to, headers, remove }` | Registers, answering a 401 or 407, and returns the 200. |
 
-**Templates.** A name in `{{...}}` is looked up in the variables table, then in the UA's values, then in the Lua globals. Lua locals are not visible: pass them, as in `alice:send(tpl, { ok = ok })`.
+**Templates.** A name in `{{...}}` is looked up in the variables table, then in the UA's values, then in the Lua globals. Lua locals are not visible: pass them, as in `alice:send(tpl, { ok = ok })`. A header line that expands to nothing is dropped, so `{{ok:route_set()}}` can stand alone on a line even without a route set. `{{"{{"}}` writes a literal `{{`.
 
-**Options of `send`.** `raw = true` sends the expanded text, or the edited message, exactly as it is, Content-Length included. The call returns nothing when the text is not valid SIP. `to` is another destination.
+**Options of `send`.** `raw = true` sends the expanded text, or the edited message, exactly as it is: Content-Length and line endings are not fixed, so a `[[...]]` text goes with LF instead of CRLF. The call returns nothing when the text is not valid SIP. `to` is another destination.
 
 **Options of the other calls.** `reply`, `cancel`, `ack`, `prack`, `bye` and `reinvite` take these:
 
@@ -575,7 +580,7 @@ Setting a direction with `set_attr` replaces any `sendrecv`, `sendonly`, `recvon
 | `rtcp` | `false` | Send [RTCP](#rtcp) reports. |
 | `rtcp_interval` | 5000 | The time between reports, at least 20. Requires `rtcp`. |
 
-Without `local_sdp`, `start` selects the same audio stream as `sdp.answer`. With it, `start` pairs the media sections of both SDPs by position (RFC 3264) and selects the first enabled audio stream with a common codec.
+Without `local_sdp`, `start` selects the same audio stream as `sdp.answer`. With it, `start` pairs the media sections of both SDPs by position and selects the first enabled audio stream with a common codec.
 
 **`send`** takes one of these:
 
@@ -598,7 +603,8 @@ A file keeps its own clock from the `start` that begins it. What comes due while
 |---|---|
 | `sent` | What the UA sent from its RTP port, echoed and replayed datagrams included, except the RTCP that `rtcp.sent` counts. |
 | `received` | RTP packets received. |
-| `lost` | RTP packets lost, counted per source (RFC 3550 appendix A.3). |
+| `audible` | PCMA and PCMU packets received that carry sound, not silence or faint noise (more than 50 dB below the maximum level). `audible > 0` fails when nothing arrives, or only silence. |
+| `lost` | RTP packets lost, counted per source. |
 | `src` | The source of the last RTP packet, nil until one arrives. |
 | `payload_types` | RTP packets received per payload type: `payload_types[8]` counts PCMA. A type that never arrived counts as 0. |
 | `digits` | The DTMF digits received, such as `"12#"`. |
@@ -609,15 +615,15 @@ A file keeps its own clock from the `start` that begins it. What comes due while
 
 ### RTCP
 
-A UA always reads the RTCP (RFC 3550) that reaches its RTCP port. It sends reports only with `rtcp = true` on `start`.
+A UA always reads the RTCP that reaches its RTCP port. It sends reports only with `rtcp = true` on `start`.
 
 **When.** The first report goes out one `rtcp_interval` after `start`. Reports continue until the file ends, after `rtp:stop` too, and the last one carries a BYE. A later `start` without `rtcp` stops them, with no BYE.
 
 **What.** A report is about the stream the UA sent last: its own or, during a replay, the source of the file's latest RTP packet, by its SSRC. It is an SR if that stream sent RTP since the last report, else an RR. It holds a block per source received since the last report, and the CNAME `name@local_ip`.
 
-**Where.** Reports go to the port and address of `a=rtcp` in `remote_sdp` (RFC 3605), else to the RTP port + 1. When the UA sends reports or echoes RTCP, `start` fails on an `a=rtcp` other than a port with an optional `IN IP4` address.
+**Where.** Reports go to the port and address of `a=rtcp` in `remote_sdp`, else to the RTP port + 1. When the UA sends reports or echoes RTCP, `start` fails on an `a=rtcp` other than a port with an optional `IN IP4` address.
 
-**rtcp-mux** (RFC 5761). RTCP shares the RTP port when the audio sections that `start` selects carry `a=rtcp-mux` in both `remote_sdp` and `local_sdp`. Otherwise, or without `local_sdp`, RTCP that reaches the RTP port counts as RTP, among `payload_types` 72 to 76. `sdp.answer` leaves `a=rtcp-mux` out: add it to the answer to accept it.
+**rtcp-mux.** RTCP shares the RTP port when the audio sections that `start` selects carry `a=rtcp-mux` in both `remote_sdp` and `local_sdp`. Otherwise, or without `local_sdp`, RTCP that reaches the RTP port counts as RTP, among `payload_types` 72 to 76. `sdp.answer` leaves `a=rtcp-mux` out: add it to the answer to accept it.
 
 An echo sends no report of its own, so `rtcp` does not go with `send = "echo"`.
 
@@ -665,10 +671,10 @@ local helpers = require "helpers"   -- lib/helpers.lua
 ## Limits
 
 - **Transport:** IPv4 only. `gen` reads SIP over UDP only.
-- **TLS:** version 1.2 or later, and on 1.2 an ECDHE cipher. A certificate is checked for a DNS name or an IP, not for a `sip:` URI (RFC 5922) or a Common Name. No SIPS URIs.
+- **TLS:** version 1.2 or later, and on 1.2 an ECDHE cipher. A certificate is checked for a DNS name or an IP, not for a `sip:` URI or a Common Name. No SIPS URIs.
 - **Media:** PCMA and PCMU only. WAV files are 8 kHz mono.
 - **SDP:** a multipart body is not read as SDP.
-- **RTCP:** no extended reports (RFC 3611), feedback (RFC 4585) or reduced-size packets (RFC 5506).
+- **RTCP:** no extended reports, feedback or reduced-size packets.
 - **Digest:** no `-sess` algorithms, auth-int or AKA.
 - **Routing:** loose routers only.
 - **`gen`:** BYE, PRACK and re-INVITE are written as templates. Values that a B2BUA copies from one leg to the other stay as captured.

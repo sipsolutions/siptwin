@@ -99,7 +99,7 @@ stays independent of the writers.
   or code that exists only for a linter.
 - Write the README in a neutral voice, without "you" or "we", and with SIP
   terms such as UA. Keep its title, `siptwin - SIPp reinvented`. Cite an
-  RFC where it names a format, such as RFC 4733 events.
+  RFC only where it names a format, such as RFC 4733 events.
 - Write one-line commit messages: a package, `fix` or `refactor`, then a
   verb in the third person, with `&` between items, as in
   `rtp: adds received PT & dtmf digits to stats`.
@@ -282,7 +282,9 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   nothing else. Count echoed and replayed datagrams as RTCP where a
   received one would be, else in `sent`. Only RTP counts in the RTP
   receive statistics. Count loss per SSRC and every payload type,
-  returning zero for unseen types.
+  returning zero for unseen types. Count as `audible` only PCMA and PCMU
+  packets above the silence level, so that `audible > 0` also fails when
+  nothing or an undecoded type arrives.
 - Read RTCP on its port, and on the RTP port by the second octet (RFC 5761
   section 4) only when the selected sections of both SDPs carry
   `a=rtcp-mux`. Check compound packets as in RFC 3550 appendix A.2; an

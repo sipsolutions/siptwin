@@ -167,7 +167,7 @@ Without a SUT, `-v sut=127.0.0.1:5070` sends alice's call directly to bob.
 Each file ends with one result:
 
 - **PASS**: every check passed.
-- **FAIL**: a `check`, an `expect` or `fail()` failed.
+- **FAIL**: a `check`, an `expect`, a send or `fail()` failed.
 - **ERROR**: the script is broken (a Lua error, a missing file), or the run was stopped (Ctrl-C, `--timeout`).
 
 The exit code is 0 when all files pass, 1 when one fails, and 2 on an error or when files were not run.

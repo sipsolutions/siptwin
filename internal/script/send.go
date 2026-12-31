@@ -52,21 +52,12 @@ func (e *Env) uaSend(L *lua.LState) int {
 func (e *Env) send(L *lua.LState, a *uaObj, data []byte, m *sip.Message, dst netip.AddrPort) int {
 	at, err := a.sip.Send(e.ctx, data, m, dst)
 	if err != nil {
-		e.sendFailed(L, a, err)
+		e.expectFailed(L, err.Error())
 	}
 	if m == nil {
 		return 0
 	}
 	return pushMessage(L, &messageObj{msg: m, at: at})
-}
-
-// sendFailed ends the file. Over TCP and TLS the SUT refused or broke the
-// connection, which is a failure of the test.
-func (e *Env) sendFailed(L *lua.LState, a *uaObj, err error) {
-	if a.sip.Transport() != ua.UDP {
-		e.expectFailed(L, err.Error())
-	}
-	L.RaiseError("%v", err)
 }
 
 // destination picks where a send goes: opts.to, else the UA's rule

@@ -64,7 +64,7 @@ func (e *Env) uaRegister(L *lua.LState) int {
 			}
 		}
 		if _, err := a.sip.Send(e.ctx, m.Bytes(), m, dst); err != nil {
-			e.sendFailed(L, a, err)
+			e.expectFailed(L, err.Error())
 		}
 		tx := m.TxKey()
 		spec.Transaction = &tx

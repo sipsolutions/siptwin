@@ -293,8 +293,7 @@ func (u *UA) read() {
 		}
 		select {
 		case u.inbox <- Incoming{Msg: m, Src: src, At: at, Retransmitted: copied}:
-		case <-u.done:
-			return
+		case <-u.done: // read on until the transport is closed
 		}
 	}
 }

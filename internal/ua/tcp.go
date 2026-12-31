@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"slices"
@@ -31,7 +32,6 @@ type tcp struct {
 	dialer   net.Dialer
 	tls      *tls.Config // nil for plain TCP
 	incoming chan received
-	done     chan struct{}
 	wg       sync.WaitGroup
 
 	mu    sync.Mutex
@@ -46,7 +46,7 @@ func listenTCP(bind, remote netip.AddrPort, config *tls.Config) (*tcp, netip.Add
 	if err != nil {
 		return nil, netip.AddrPort{}, err
 	}
-	t := &tcp{ln: ln, tls: config, incoming: make(chan received), done: make(chan struct{}), open: true}
+	t := &tcp{ln: ln, tls: config, incoming: make(chan received), open: true}
 	if !bind.Addr().IsUnspecified() {
 		t.dialer.LocalAddr = net.TCPAddrFromAddrPort(netip.AddrPortFrom(bind.Addr(), 0))
 	}
@@ -89,14 +89,13 @@ func (t *tcp) read(c net.Conn) {
 		if err != nil {
 			t.drop(c)
 		}
-		if errors.Is(err, net.ErrClosed) {
-			return // closed by the UA
+		if errors.Is(err, net.ErrClosed) { // by the UA
+			if len(data) == 0 {
+				return
+			}
+			err = io.ErrUnexpectedEOF
 		}
-		select {
-		case t.incoming <- received{data: data, src: peerOf(c), dst: localOf(c), closed: err}:
-		case <-t.done:
-			return
-		}
+		t.incoming <- received{data: data, src: peerOf(c), dst: localOf(c), closed: err}
 		if err != nil {
 			return
 		}
@@ -176,16 +175,11 @@ func (t *tcp) send(data []byte, dst netip.AddrPort) (netip.AddrPort, error) {
 }
 
 func (t *tcp) receive() (received, bool) {
-	select {
-	case r := <-t.incoming:
-		return r, true
-	case <-t.done:
-		return received{}, false
-	}
+	r, ok := <-t.incoming
+	return r, ok
 }
 
 func (t *tcp) close() {
-	close(t.done)
 	_ = t.ln.Close()
 	t.mu.Lock()
 	t.open = false
@@ -194,6 +188,7 @@ func (t *tcp) close() {
 	}
 	t.mu.Unlock()
 	t.wg.Wait()
+	close(t.incoming)
 }
 
 func peerOf(c net.Conn) netip.AddrPort  { return unmapped(c.RemoteAddr().(*net.TCPAddr).AddrPort()) }

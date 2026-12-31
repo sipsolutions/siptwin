@@ -190,11 +190,13 @@ and [behavior](README.md#behavior) describe the public contract and defaults.
   Repeats and automatic replies use open connections only. Each connection
   has a goroutine that feeds the UA's reader. A close by the SUT is logged
   and never ends a wait. After a framing or write error close the
-  connection. A failed `Send` is FAIL over TCP and TLS, and ERROR over UDP.
+  connection. Capture and log a message cut short, even by the UA's own
+  close.
 - TLS wraps the connections of the TCP transport. Verify the SUT's
   certificate unless `verify = false`. Always send the UA's own when asked,
   whatever CAs the SUT names, so that the SUT decides. Make a self-signed
   one for a UA without `cert`.
+- A failed `Send` is FAIL over every transport.
 - Capture before filtering. Ignore CRLF keepalives, log and drop malformed
   SIP, handle retransmissions and automatic replies, then queue messages
   with source and receive time. A full inbox must allow shutdown.
